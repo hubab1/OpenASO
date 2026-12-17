@@ -28,7 +28,7 @@ struct KeywordRankingChartView: View {
         Group {
             if isLoading {
                 KeywordRankingChartLoadingState(height: chartHeight)
-            } else if chartData.chartPoints.isEmpty {
+            } else if chartData.rankedSeries.isEmpty {
                 KeywordRankingChartEmptyState(height: chartHeight)
             } else {
                 HStack(alignment: .top, spacing: 14) {
@@ -41,41 +41,45 @@ struct KeywordRankingChartView: View {
                     )
                     .frame(width: legendWidth, height: chartHeight, alignment: .topLeading)
 
-                    Chart(chartData.chartPoints) { point in
-                        LineMark(
-                            x: .value("Date", point.date),
-                            y: .value("Rank", point.rank)
+                    // Draw each series in bulk. Only endpoints need individual
+                    // marks for their conditional annotations.
+                    Chart(chartData.rankedSeries) { line in
+                        LinePlot(
+                            line.points,
+                            x: .value("Date", \.date),
+                            y: .value("Rank", \.rank)
                         )
                         .interpolationMethod(.catmullRom)
                         .lineStyle(
                             StrokeStyle(
-                                lineWidth: lineWidth(for: point.seriesID),
+                                lineWidth: lineWidth(for: line.id),
                                 lineCap: .round,
                                 lineJoin: .round
                             )
                         )
-                        .opacity(opacity(for: point.seriesID))
-                        .foregroundStyle(by: .value("Keyword", point.seriesID))
+                        .opacity(opacity(for: line.id))
+                        .foregroundStyle(by: .value("Keyword", line.id))
 
-                        PointMark(
-                            x: .value("Date", point.date),
-                            y: .value("Rank", point.rank)
+                        PointPlot(
+                            line.points,
+                            x: .value("Date", \.date),
+                            y: .value("Rank", \.rank)
                         )
-                        .symbolSize(pointSize(for: point.seriesID))
-                        .opacity(opacity(for: point.seriesID))
-                        .foregroundStyle(by: .value("Keyword", point.seriesID))
+                        .symbolSize(pointSize(for: line.id))
+                        .opacity(opacity(for: line.id))
+                        .foregroundStyle(by: .value("Keyword", line.id))
 
-                        if shouldShowEndpointLabel(for: point) {
+                        if shouldShowEndpointLabel(for: line.id), let point = line.points.last {
                             PointMark(
                                 x: .value("Latest date", point.date),
                                 y: .value("Latest rank", point.rank)
                             )
-                            .symbolSize(pointSize(for: point.seriesID) + 18)
-                            .foregroundStyle(by: .value("Keyword", point.seriesID))
+                            .symbolSize(pointSize(for: line.id) + 18)
+                            .foregroundStyle(by: .value("Keyword", line.id))
                             .annotation(position: .leading, alignment: .center, spacing: 4) {
                                 Text("#\(point.rank)")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(chartData.colorBySeriesID[point.seriesID] ?? .secondary)
+                                    .foregroundStyle(chartData.colorBySeriesID[line.id] ?? .secondary)
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
                                     .background(.background.opacity(0.86), in: Capsule())
@@ -128,11 +132,8 @@ struct KeywordRankingChartView: View {
             )
         })
 
-        let latestDataDate = validSeries
-            .flatMap(\.points)
-            .map { normalizedChartDate(for: $0.date) }
-            .max()
-        let endDate = max(latestDataDate ?? normalizedChartDate(for: Date()), normalizedChartDate(for: Date()))
+        let latestDataDate = validSeries.flatMap(\.points).map(\.date).max() ?? .now
+        let endDate = normalizedChartDate(for: max(latestDataDate, .now))
 
         let rankedSeries = validSeries
             .map { keywordSeries in
@@ -146,36 +147,13 @@ struct KeywordRankingChartView: View {
             }
             .filter { !$0.points.isEmpty }
 
-        let chartPoints = rankedSeries.flatMap { keywordSeries in
-            keywordSeries.points.map { point in
-                KeywordRankingChartPoint(
-                    seriesID: keywordSeries.id,
-                    keyword: keywordSeries.keyword,
-                    date: point.date,
-                    rank: point.rank
-                )
-            }
-        }
-
-        let latestChartPoints: [KeywordRankingChartPoint] = rankedSeries.compactMap { keywordSeries in
-            guard let point = keywordSeries.points.max(by: { $0.date < $1.date }) else {
-                return nil
-            }
-
-            return KeywordRankingChartPoint(
-                seriesID: keywordSeries.id,
-                keyword: keywordSeries.keyword,
-                date: point.date,
-                rank: point.rank
-            )
-        }
-
+        let chartPoints = rankedSeries.flatMap(\.points)
         let seriesIDs = rankedSeries.map(\.id)
         let keywordColors = seriesIDs.indices.map { color(for: $0) }
         let showsPlatformIndicators = Set(rankedSeries.map(\.platform)).count > 1
 
         return KeywordRankingChartData(
-            chartPoints: chartPoints,
+            rankedSeries: rankedSeries,
             legendItems: rankedSeries.map { keywordSeries in
                 KeywordRankingChartLegendItem(
                     id: keywordSeries.id,
@@ -184,9 +162,9 @@ struct KeywordRankingChartView: View {
                     platform: showsPlatformIndicators ? keywordSeries.platform : nil
                 )
             },
-            latestRankBySeriesID: Dictionary(latestChartPoints.map { ($0.seriesID, $0.rank) }, uniquingKeysWith: { _, latest in latest }),
-            latestPointIDs: Set(latestChartPoints.map(\.id)),
-            latestPointCount: latestChartPoints.count,
+            latestRankBySeriesID: Dictionary(uniqueKeysWithValues: rankedSeries.compactMap { line in
+                line.points.last.map { (line.id, $0.rank) }
+            }),
             seriesIDs: seriesIDs,
             keywordColors: keywordColors,
             colorBySeriesID: Dictionary(zip(seriesIDs, keywordColors), uniquingKeysWith: { first, _ in first }),
@@ -280,19 +258,12 @@ struct KeywordRankingChartView: View {
         focusedSeriesID == seriesID ? 24 : 12
     }
 
-    private func shouldShowEndpointLabel(for point: KeywordRankingChartPoint) -> Bool {
-        guard chartData.latestPointIDs.contains(point.id) else {
-            return false
-        }
-
-        if let focusedSeriesID {
-            return focusedSeriesID == point.seriesID
-        }
-
-        return chartData.latestPointCount <= 5
+    private func shouldShowEndpointLabel(for seriesID: String) -> Bool {
+        if let focusedSeriesID { return focusedSeriesID == seriesID }
+        return chartData.rankedSeries.count <= 5
     }
 
-    private static func xScaleDomain(for chartPoints: [KeywordRankingChartPoint]) -> ClosedRange<Date> {
+    private static func xScaleDomain(for chartPoints: [KeywordRankingChartSeries.Point]) -> ClosedRange<Date> {
         let dates = chartPoints.map(\.date)
         guard let minDate = dates.min(), let maxDate = dates.max() else {
             let today = Date()
@@ -308,14 +279,14 @@ struct KeywordRankingChartView: View {
         return minDate...maxDate
     }
 
-    private static func yScaleDomain(for chartPoints: [KeywordRankingChartPoint]) -> [Int] {
+    private static func yScaleDomain(for chartPoints: [KeywordRankingChartSeries.Point]) -> [Int] {
         let ranks = chartPoints.map(\.rank)
         let minRank = ranks.min() ?? 1
         let maxRank = ranks.max() ?? 10
         return [maxRank + 1, Swift.max(0, minRank - 1)]
     }
 
-    private static func yAxisValues(for chartPoints: [KeywordRankingChartPoint]) -> [Int] {
+    private static func yAxisValues(for chartPoints: [KeywordRankingChartSeries.Point]) -> [Int] {
         let ranks = chartPoints.map(\.rank)
         guard let minRank = ranks.min(), let maxRank = ranks.max() else {
             return [1, 5, 10]
@@ -427,23 +398,10 @@ struct KeywordRankingChartSeries: Identifiable {
     }
 }
 
-private struct KeywordRankingChartPoint: Identifiable {
-    let seriesID: String
-    let keyword: String
-    let date: Date
-    let rank: Int
-
-    var id: String {
-        "\(seriesID)-\(date.timeIntervalSince1970)-\(rank)"
-    }
-}
-
 private struct KeywordRankingChartData {
-    let chartPoints: [KeywordRankingChartPoint]
+    let rankedSeries: [KeywordRankingChartSeries]
     let legendItems: [KeywordRankingChartLegendItem]
     let latestRankBySeriesID: [String: Int]
-    let latestPointIDs: Set<String>
-    let latestPointCount: Int
     let seriesIDs: [String]
     let keywordColors: [Color]
     let colorBySeriesID: [String: Color]

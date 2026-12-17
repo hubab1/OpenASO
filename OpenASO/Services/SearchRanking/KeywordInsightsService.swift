@@ -55,18 +55,53 @@ final class KeywordInsightsService {
         let position: Int
     }
 
-    // A workspace can retain ranking history and top-app summaries for hundreds of
-    // keywords. Keeping the current view plus two recent variants is enough for
-    // fast navigation without allowing filter/date changes to retain eight copies.
-    private static let cacheLimit = 3
+    // Date ranges overlap. Retain the widest loaded history for each of
+    // three recent views and slice it when the user narrows the chart.
+    private struct CachedWorkspace {
+        let id: KeywordWorkspaceProjection.MaterializationID
+        let cutoff: Date?
+        var workspace: Workspace
 
-    private var cachedWorkspaces: [KeywordWorkspaceProjection.MaterializationID: Workspace] = [:]
-    private var cacheOrder: [KeywordWorkspaceProjection.MaterializationID] = []
+        func matchesScope(_ other: KeywordWorkspaceProjection.MaterializationID) -> Bool {
+            id.appStoreID == other.appStoreID
+                && id.storefrontFilterID == other.storefrontFilterID
+                && id.platformFilterID == other.platformFilterID
+        }
+
+        func covers(_ other: KeywordWorkspaceProjection.MaterializationID, since start: Date?) -> Bool {
+            matchesScope(other)
+                && id.refreshToken == other.refreshToken
+                && id.backgroundStoreRevision == other.backgroundStoreRevision
+                && id.tracks == other.tracks
+                && (cutoff ?? .distantPast) <= (start ?? .distantPast)
+        }
+    }
+
+    private static let cacheLimit = 3
+    private var cache: [CachedWorkspace] = []
 
     func cachedWorkspace(
-        for materializationID: KeywordWorkspaceProjection.MaterializationID
+        for id: KeywordWorkspaceProjection.MaterializationID
     ) -> Workspace? {
-        cachedWorkspaces[materializationID]
+        guard let range = TrendDateRange.allCases.first(where: { $0.id == id.dateRangeID }) else { return nil }
+        let cutoff = range.cutoffDate
+        guard let index = cache.firstIndex(where: { $0.covers(id, since: cutoff) }) else { return nil }
+        let entry = cache.remove(at: index)
+        cache.append(entry)
+        guard let cutoff else { return entry.workspace }
+
+        return Workspace(rowsByIdentityKey: entry.workspace.rowsByIdentityKey.mapValues { row in
+            // History is chronological. Keep the latest rank and competitors
+            // even if a dormant keyword has no points in the selected range.
+            guard let first = row.trendSnapshots.first, first.searchedAt < cutoff else { return row }
+            return Workspace.Row(
+                metrics: row.metrics,
+                refreshStatus: row.refreshStatus,
+                latestSnapshot: row.latestSnapshot,
+                trendSnapshots: Array(row.trendSnapshots.drop(while: { $0.searchedAt < cutoff })),
+                rankingApps: row.rankingApps
+            )
+        })
     }
 
     func workspace(
@@ -78,7 +113,6 @@ final class KeywordInsightsService {
         fallbackModelContext: ModelContext
     ) async throws -> Workspace {
         if let cachedWorkspace = cachedWorkspace(for: materializationID) {
-            touch(materializationID)
             return cachedWorkspace
         }
 
@@ -104,7 +138,10 @@ final class KeywordInsightsService {
             )
         }
 
-        cache(workspace, for: materializationID)
+        try Task.checkCancellation()
+        cache.removeAll { $0.matchesScope(materializationID) }
+        cache.append(CachedWorkspace(id: materializationID, cutoff: cutoffDate, workspace: workspace))
+        if cache.count > Self.cacheLimit { cache.removeFirst() }
         return workspace
     }
 
@@ -156,23 +193,6 @@ final class KeywordInsightsService {
         return workspace.rowsByIdentityKey
     }
 
-    private func cache(
-        _ workspace: Workspace,
-        for materializationID: KeywordWorkspaceProjection.MaterializationID
-    ) {
-        cachedWorkspaces[materializationID] = workspace
-        touch(materializationID)
-
-        while cacheOrder.count > Self.cacheLimit {
-            cachedWorkspaces[cacheOrder.removeFirst()] = nil
-        }
-    }
-
-    private func touch(_ materializationID: KeywordWorkspaceProjection.MaterializationID) {
-        cacheOrder.removeAll { $0 == materializationID }
-        cacheOrder.append(materializationID)
-    }
-
     private func mergeUpdatedRowsIntoCache(
         _ rowsByIdentityKey: [String: Workspace.Row],
         appStoreID: Int64,
@@ -180,14 +200,15 @@ final class KeywordInsightsService {
     ) {
         guard !rowsByIdentityKey.isEmpty else { return }
 
-        for materializationID in cacheOrder where materializationID.appStoreID == appStoreID
-            && materializationID.dateRangeID == dateRangeID {
-            guard let cachedWorkspace = cachedWorkspaces[materializationID] else { continue }
-            var mergedRows = cachedWorkspace.rowsByIdentityKey
-            for (identityKey, row) in rowsByIdentityKey where mergedRows[identityKey] != nil {
-                mergedRows[identityKey] = row
+        // A partial update for a shorter range cannot repair a longer
+        // history. Invalidate that entry rather than truncating its rows.
+        cache.removeAll { $0.id.appStoreID == appStoreID && $0.id.dateRangeID != dateRangeID }
+        for index in cache.indices where cache[index].id.appStoreID == appStoreID {
+            var merged = cache[index].workspace.rowsByIdentityKey
+            for (key, row) in rowsByIdentityKey where merged[key] != nil {
+                merged[key] = row
             }
-            cachedWorkspaces[materializationID] = Workspace(rowsByIdentityKey: mergedRows)
+            cache[index].workspace = Workspace(rowsByIdentityKey: merged)
         }
     }
 
@@ -310,40 +331,34 @@ final class KeywordInsightsService {
         cutoffDate: Date?,
         in modelContext: ModelContext
     ) throws -> [CrawlRecord] {
-        let crawls: [RankingCrawlRecord]
+        let predicate: Predicate<RankingCrawlRecord>
         if let cutoffDate {
-            let descriptor = FetchDescriptor<RankingCrawlRecord>(
-                predicate: #Predicate { crawl in
-                    queryKeys.contains(crawl.queryKey) && crawl.observedAt >= cutoffDate
-                },
-                sortBy: [
-                    SortDescriptor(\RankingCrawlRecord.queryKey, order: .forward),
-                    SortDescriptor(\RankingCrawlRecord.observedAt, order: .forward)
-                ]
-            )
-            crawls = try modelContext.fetch(descriptor)
+            predicate = #Predicate { queryKeys.contains($0.queryKey) && $0.observedAt >= cutoffDate }
         } else {
-            let descriptor = FetchDescriptor<RankingCrawlRecord>(
-                predicate: #Predicate { crawl in
-                    queryKeys.contains(crawl.queryKey)
-                },
-                sortBy: [
-                    SortDescriptor(\RankingCrawlRecord.queryKey, order: .forward),
-                    SortDescriptor(\RankingCrawlRecord.observedAt, order: .forward)
-                ]
-            )
-            crawls = try modelContext.fetch(descriptor)
+            predicate = #Predicate { queryKeys.contains($0.queryKey) }
         }
-        return crawls.filter { !$0.isTrackedRecovery }.map {
-            CrawlRecord(
-                persistentID: $0.persistentModelID,
-                queryKey: $0.queryKey,
-                observationKey: $0.observationKey,
-                observedAt: $0.observedAt,
-                source: $0.source,
-                resultCount: $0.resultCount
-            )
+        let descriptor = FetchDescriptor<RankingCrawlRecord>(
+            predicate: predicate,
+            sortBy: [
+                SortDescriptor(\RankingCrawlRecord.queryKey),
+                SortDescriptor(\RankingCrawlRecord.observedAt)
+            ]
+        )
+        // Keep scalar summaries, without retaining every SwiftData model
+        // until the last history row has been read.
+        var records: [CrawlRecord] = []
+        try modelContext.enumerate(descriptor, batchSize: 1_000) { crawl in
+            guard !crawl.isTrackedRecovery else { return }
+            records.append(CrawlRecord(
+                persistentID: crawl.persistentModelID,
+                queryKey: crawl.queryKey,
+                observationKey: crawl.observationKey,
+                observedAt: crawl.observedAt,
+                source: crawl.source,
+                resultCount: crawl.resultCount
+            ))
         }
+        return records
     }
 
     private nonisolated static func fetchLatestCrawls(

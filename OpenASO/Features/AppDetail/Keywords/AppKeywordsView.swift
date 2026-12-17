@@ -182,32 +182,37 @@ struct AppKeywordsView: View {
         let storefrontLookup = Dictionary(
             uniqueKeysWithValues: storefrontDefinitions.map { ($0.code, $0) }
         )
-        let primedWorkspace = services.keywordInsightsService.cachedWorkspace(
-            for: targetMaterializationID
-        )
-        workspaceModel.prime(
-            id: targetMaterializationID,
-            rows: makeRows(
-                from: platformTracks,
-                workspace: primedWorkspace,
-                storefrontLookup: storefrontLookup
-            ),
-            filters: filters
-        )
+        let cached = services.keywordInsightsService.cachedWorkspace(for: targetMaterializationID)
+        if cached == nil {
+            workspaceModel.prime(
+                id: targetMaterializationID,
+                rows: makeRows(
+                    from: platformTracks,
+                    workspace: nil,
+                    storefrontLookup: storefrontLookup
+                ),
+                filters: filters
+            )
+        }
 
         let errorMessage = await workspaceModel.materialize(
             id: targetMaterializationID,
             initialFilters: filters
         ) {
             try Task.checkCancellation()
-            let workspace = try await services.keywordInsightsService.workspace(
-                for: targetMaterializationID,
-                tracks: platformTracks,
-                appStoreID: trackedApp.appStoreID,
-                dateRange: selectedDateRange,
-                using: services.backgroundModelStore,
-                fallbackModelContext: modelContext
-            )
+            let workspace: KeywordInsightsService.Workspace
+            if let cached {
+                workspace = cached
+            } else {
+                workspace = try await services.keywordInsightsService.workspace(
+                    for: targetMaterializationID,
+                    tracks: platformTracks,
+                    appStoreID: trackedApp.appStoreID,
+                    dateRange: selectedDateRange,
+                    using: services.backgroundModelStore,
+                    fallbackModelContext: modelContext
+                )
+            }
             return makeRows(
                 from: platformTracks,
                 workspace: workspace,

@@ -305,7 +305,7 @@ struct KeywordWorkspaceProjectionTests {
             keyword: query.term,
             storefront: query.storefront,
             platform: query.platform,
-            observedAt: Date(timeIntervalSince1970: 1_900_000_000),
+            observedAt: Date.now.addingTimeInterval(-45 * 86_400),
             source: .appStoreWeb,
             resultCount: 100,
             query: query
@@ -314,7 +314,7 @@ struct KeywordWorkspaceProjectionTests {
             keyword: query.term,
             storefront: query.storefront,
             platform: query.platform,
-            observedAt: Date(timeIntervalSince1970: 1_900_086_400),
+            observedAt: Date.now.addingTimeInterval(-14 * 86_400),
             source: .appStoreWeb,
             resultCount: 100,
             query: query
@@ -373,19 +373,20 @@ struct KeywordWorkspaceProjectionTests {
         rankings.forEach(modelContext.insert)
         try modelContext.save()
 
-        let materializationID = KeywordWorkspaceProjection.MaterializationID(
-            refreshToken: 0,
-            backgroundStoreRevision: 0,
-            appStoreID: appStoreID,
-            storefrontFilterID: "all",
-            platformFilterID: "all",
-            dateRangeID: TrendDateRange.allTime.id,
-            tracks: [
-                .init(
-                    identityKey: track.identityKey
-                )
-            ]
-        )
+        func request(
+            _ range: TrendDateRange, token: Int = 0, revision: Int = 0, notes: String = ""
+        ) -> KeywordWorkspaceProjection.MaterializationID {
+            .init(
+                refreshToken: token,
+                backgroundStoreRevision: revision,
+                appStoreID: appStoreID,
+                storefrontFilterID: "all",
+                platformFilterID: "all",
+                dateRangeID: range.id,
+                tracks: [.init(identityKey: track.identityKey, notes: notes)]
+            )
+        }
+        let materializationID = request(.allTime)
         let service = KeywordInsightsService()
         let workspace = try await service.workspace(
             for: materializationID,
@@ -404,7 +405,35 @@ struct KeywordWorkspaceProjectionTests {
         #expect(row.rankingApps.map(\.position) == [1, 3])
         #expect(row.rankingApps.first?.iconURLString == competitor.iconURLString)
         #expect(row.rankingApps.last?.iconURLString == nil)
-        #expect(service.cachedWorkspace(for: materializationID) != nil)
+        for range in TrendDateRange.allCases {
+            let id = request(range)
+            let slice = try #require(service.cachedWorkspace(for: id))
+            let fresh = try await KeywordInsightsService().workspace(
+                for: id, tracks: [track], appStoreID: appStoreID, dateRange: range,
+                using: nil, fallbackModelContext: modelContext
+            )
+            let sliced = try #require(slice.rowsByIdentityKey[track.identityKey])
+            let expected = try #require(fresh.rowsByIdentityKey[track.identityKey])
+            #expect(sliced.trendSnapshots == expected.trendSnapshots)
+            #expect(sliced.latestSnapshot == expected.latestSnapshot)
+            #expect(sliced.rankingApps == expected.rankingApps)
+        }
+        #expect(service.cachedWorkspace(for: request(.last7Days, token: 1)) == nil)
+        #expect(service.cachedWorkspace(for: request(.last7Days, revision: 1)) == nil)
+        #expect(service.cachedWorkspace(for: request(.last7Days, notes: "updated")) == nil)
+
+        _ = try await service.updatedRows(
+            for: [track.identityKey], appStoreID: appStoreID, dateRange: .last7Days,
+            using: nil, fallbackModelContext: modelContext
+        )
+        #expect(service.cachedWorkspace(for: materializationID) == nil)
+        _ = try await service.workspace(
+            for: request(.last7Days), tracks: [track], appStoreID: appStoreID,
+            dateRange: .last7Days, using: nil, fallbackModelContext: modelContext
+        )
+        #expect(service.cachedWorkspace(for: request(.last7Days)) != nil)
+        #expect(service.cachedWorkspace(for: request(.last30Days)) == nil)
+        #expect(service.cachedWorkspace(for: materializationID) == nil)
     }
 
     @Test
