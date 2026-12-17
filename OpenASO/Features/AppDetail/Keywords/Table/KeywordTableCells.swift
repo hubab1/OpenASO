@@ -265,35 +265,14 @@ struct AppsInRankingCell: View {
                 Text("-")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(row.rankingApps) { result in
-                    let isTrackedApp = result.appStoreID == trackedAppStoreID
-
-                    AppIconImageView(
-                        appStoreID: result.appStoreID,
-                        storefrontCode: row.track.storefront,
-                        preferredIconURLString: result.iconURLString,
-                        size: 24,
-                        cornerRadius: 6,
-                        modelContext: modelContext,
-                        appCatalogService: appCatalogService,
-                        appIconStore: appIconStore
-                    )
-                    .background {
-                        if isTrackedApp {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.18))
-                                .padding(-3)
-                        }
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(
-                                isTrackedApp ? Color.accentColor : Color.clear,
-                                lineWidth: 3
-                            )
-                    )
-                    .shadow(color: isTrackedApp ? Color.accentColor.opacity(0.35) : .clear, radius: 4)
-                }
+                RankingIconStrip(
+                    apps: row.rankingApps,
+                    trackedAppStoreID: trackedAppStoreID,
+                    storefront: row.track.storefront,
+                    modelContext: modelContext,
+                    appCatalogService: appCatalogService,
+                    appIconStore: appIconStore
+                )
 
                 if let remainingRankingAppCount = row.remainingRankingAppCount, remainingRankingAppCount > 0 {
                     Text("+\(remainingRankingAppCount)")
@@ -304,6 +283,84 @@ struct AppsInRankingCell: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One drawing surface per row keeps scrolling independent of the number of
+/// image views, animations and clipping layers in the ranking.
+private struct RankingIconStrip: View {
+    let apps: [KeywordRankingAppSummary]
+    let trackedAppStoreID: Int64
+    let storefront: String
+    let modelContext: ModelContext
+    let appCatalogService: AppCatalogService
+    let appIconStore: AppIconStore
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var images: [Int64: CGImage] = [:]
+
+    private struct Request: Equatable {
+        let apps: [KeywordRankingAppSummary]
+        let storefront: String
+        let scale: CGFloat
+    }
+
+    var body: some View {
+        Canvas { context, _ in
+            for (index, app) in apps.enumerated() {
+                let rect = CGRect(x: 2 + CGFloat(index) * 29, y: 2, width: 24, height: 24)
+                let shape = Path(roundedRect: rect, cornerRadius: 6, style: .continuous)
+                if let image = images[app.appStoreID] {
+                    var clipped = context
+                    clipped.clip(to: shape)
+                    clipped.draw(Image(decorative: image, scale: displayScale), in: rect)
+                } else {
+                    context.fill(shape, with: .color(.secondary.opacity(0.12)))
+                }
+                if app.appStoreID == trackedAppStoreID {
+                    context.stroke(shape, with: .color(.accentColor), lineWidth: 3)
+                }
+            }
+        }
+        .frame(width: CGFloat(apps.count) * 29 - 1, height: 28)
+        .accessibilityLabel(apps.map(\.name).joined(separator: ", "))
+        .task(id: Request(apps: apps, storefront: storefront, scale: displayScale)) {
+            images = [:]
+            await loadIcons()
+        }
+    }
+
+    private func loadIcons() async {
+        let scale = displayScale
+        let resolveURL: @MainActor @Sendable (Int64) async -> String? = { id in
+            try? await appCatalogService.storeApp(
+                appStoreID: id, storefrontCode: storefront, in: modelContext
+            )?.iconURLString
+        }
+        await withTaskGroup(of: (Int64, CGImage?).self) { group in
+            for app in apps {
+                group.addTask { [appIconStore] in
+                    let id = app.appStoreID
+                    guard !Task.isCancelled else { return (id, nil) }
+                    let url: String?
+                    if let preferred = app.iconURLString, !preferred.isEmpty {
+                        url = preferred
+                    } else {
+                        url = await resolveURL(id)
+                    }
+                    guard let url, !Task.isCancelled else { return (id, nil) }
+                    let image = try? await appIconStore.image(
+                        for: id, iconURLString: url, pointSize: 24, displayScale: scale
+                    )
+                    return (id, image)
+                }
+            }
+            // A network miss must not hold back icons that were already cached.
+            for await (id, image) in group {
+                guard !Task.isCancelled else { return }
+                if let image { images[id] = image }
+            }
+        }
     }
 }
 

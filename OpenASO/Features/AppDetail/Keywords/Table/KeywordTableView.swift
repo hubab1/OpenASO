@@ -43,6 +43,11 @@ struct KeywordTableView: View, Equatable {
             && lhs.chartSelectionScope == rhs.chartSelectionScope
     }
 
+    private struct PresentationRevision: Equatable {
+        let content: Int
+        let sort: Int
+    }
+
     private var sortedRows: [KeywordWorkspaceRow] {
         presentationModel.rows.map(\.row)
     }
@@ -129,11 +134,10 @@ struct KeywordTableView: View, Equatable {
         .onAppear {
             updatePresentationRows(forceSort: true)
         }
-        .onChange(of: contentRevision) {
-            updatePresentationRows(forceSort: false)
-        }
-        .onChange(of: sortRevision) {
-            updatePresentationRows(forceSort: true)
+        // A new workspace advances both counters in one publication.
+        // Build the chart series and sort the rows only once.
+        .onChange(of: PresentationRevision(content: contentRevision, sort: sortRevision)) { old, new in
+            updatePresentationRows(forceSort: old.sort != new.sort)
         }
         .onChange(of: sortOrder) {
             updatePresentationRows(forceSort: true)
