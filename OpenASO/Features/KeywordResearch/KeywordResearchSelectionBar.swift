@@ -68,6 +68,8 @@ struct KeywordResearchSelectionBar: View {
 
 /// Copies to the app that was open last. The menu next to it has all others.
 private struct KeywordResearchCopyButton: View {
+    @Environment(\.isEnabled) private var isEnabled
+
     let app: KeywordResearchCopyApp
     let otherApps: [KeywordResearchCopyApp]
     let isMainAction: Bool
@@ -95,8 +97,10 @@ private struct KeywordResearchCopyButton: View {
                 Button("\(app.name)…") { copy(app) }
             }
         } label: {
-            // A text gives it the height of the button next to it.
+            // A text gives it the height of the button next to it, but macOS 15
+            // does not dim it by itself.
             Text(Image(systemName: "chevron.down"))
+                .foregroundStyle(isEnabled ? .primary : .tertiary)
         }
         .menuIndicator(.hidden)
         .fixedSize()

@@ -76,7 +76,7 @@ struct AppKeywordsView: View {
                 if content != .table {
                     // It covers the table, which stays for the next app.
                     KeywordPagePlaceholder(
-                        content: content, appName: app.name, country: storefront, keywordCount: page.keywordCount
+                        content: content, app: app, country: storefront, keywordCount: page.keywordCount
                     ) {
                         services.keywordWorkspaces.show(workspace.appStoreID, in: windowID)
                     }

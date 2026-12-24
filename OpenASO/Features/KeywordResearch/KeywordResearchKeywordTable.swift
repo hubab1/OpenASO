@@ -15,7 +15,7 @@ struct KeywordResearchKeywordTable: View {
     private struct CellState: Equatable {
         let tickedIDs: Set<UUID>
         let isNarrow: Bool
-        let isPopularityConnected: Bool
+        let connectionProblem: String?
     }
 
     private typealias Row = KeywordResearchKeywordRow
@@ -24,9 +24,9 @@ struct KeywordResearchKeywordTable: View {
     /// the rest among the columns, up to their largest width.
     private let columns: [RowTableColumn<KeywordResearchKeywordRow>] = [
         RowTableColumn(" ", min: 18, ideal: 18, max: 18, help: "Selected"),
-        RowTableColumn("Keyword", sortedBy: Row.byKeyword, min: 150, ideal: 150),
-        RowTableColumn("Country", sortedBy: Row.byCountry, min: 58, ideal: 66, max: 190),
-        RowTableColumn("Popularity", sortedBy: Row.byPopularity, min: 84, ideal: 84, max: 100),
+        RowTableColumn("Keyword", sortedBy: Row.byKeyword, min: 154, ideal: 154),
+        RowTableColumn("Country", sortedBy: Row.byCountry, min: 66, ideal: 66, max: 190),
+        RowTableColumn("Popularity", sortedBy: Row.byPopularity, min: 80, ideal: 80, max: 100),
         RowTableColumn(
             "Top Apps", sortedBy: Row.byFirstApp, min: 144, ideal: 144, max: 160,
             help: "The first five apps in the App Store search"
@@ -35,7 +35,7 @@ struct KeywordResearchKeywordTable: View {
     ]
 
     var body: some View {
-        let isPopularityConnected = services.hasAppleAdsPopularityConnection
+        let connectionProblem = connectionProblem
         RowTable(
             model.rows,
             columns: columns,
@@ -44,7 +44,7 @@ struct KeywordResearchKeywordTable: View {
             rowHeight: 46,
             listID: model.project.id,
             cellState: CellState(
-                tickedIDs: model.tickedIDs, isNarrow: isNarrow, isPopularityConnected: isPopularityConnected
+                tickedIDs: model.tickedIDs, isNarrow: isNarrow, connectionProblem: connectionProblem
             ),
             menu: menu,
             perform: perform
@@ -54,7 +54,7 @@ struct KeywordResearchKeywordTable: View {
             }
             KeywordResearchKeywordCell(keyword: row.keyword)
             KeywordResearchCountryCell(keyword: row.keyword, isNarrow: isNarrow)
-            KeywordResearchPopularityCell(row: row, isConnected: isPopularityConnected)
+            KeywordResearchPopularityCell(row: row, connectionProblem: connectionProblem)
             KeywordResearchTopAppsCell(row: row) { perform(.showRankingApps(row.keyword)) }
                 // Cells don't inherit these, and the icons need them.
                 .environment(services)
@@ -69,6 +69,13 @@ struct KeywordResearchKeywordTable: View {
         .copying { $0.map(\.keyword.term).joined(separator: "\n") }
         .rowLabel { $0.accessibilityLabel(isTicked: model.tickedIDs.contains($0.id)) }
         .onGeometryChange(for: Bool.self) { $0.size.width < 840 } action: { isNarrow = $0 }
+    }
+
+    private var connectionProblem: String? {
+        if services.hasAppleAdsPopularityConnection { return nil }
+        return services.appleAdsWebSessionStore.hasSession
+            ? "Your Apple Ads sign-in has expired."
+            : "Connect Apple Ads to see popularity."
     }
 
     private func menu(for rows: [KeywordResearchKeywordRow]) -> [RowTableMenuItem] {

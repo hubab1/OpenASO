@@ -24,6 +24,10 @@ struct RowTableTests {
         var deleted: [Int] = []
         var ticked: [Int] = []
         var rowHeight: CGFloat = 20
+        /// Of the text column, which has none in most tests.
+        var idealTextWidth: CGFloat = 100
+        var textFillsWidth = false
+        var takesFocus = false
         var hasThirdColumn = false
     }
 
@@ -38,7 +42,9 @@ struct RowTableTests {
                     RowTableColumn("Number", sortedBy: KeyPathComparator(\Item.id), min: 50, ideal: 100, alignment: .trailing)
                 ]
                     + (content.hasThirdColumn ? [RowTableColumn("Third", min: 50, ideal: 90)] : [])
-                    + [RowTableColumn("Text", min: 50, ideal: 100)],
+                    + [RowTableColumn(
+                        "Text", min: 50, ideal: content.idealTextWidth, fillsWidth: content.textFillsWidth
+                    )],
                 selection: allowsSelection ? $content.selection : nil,
                 sortOrder: $content.sortOrder,
                 rowHeight: content.rowHeight,
@@ -57,6 +63,7 @@ struct RowTableTests {
             .headerMenu { $content.hiddenColumns.menuItems(for: ["Number", "Text"]) }
             .rowLabel { "Row \($0.id)" }
             .scrolls(to: content.scrollTarget)
+            .takingFocus(content.takesFocus)
             .environment(\.isCovered, content.isCovered)
         }
     }
@@ -175,13 +182,16 @@ struct RowTableTests {
     }
 
     @Test
-    func aCoveredTableIsHidden() async throws {
-        let (_, scrollView) = try show()
+    func aCoveredTableIsHiddenAndTakesTheFocusAgainWhenItComesBack() async throws {
+        content.takesFocus = true
+        let (table, scrollView) = try show()
         #expect(!scrollView.isHidden)
         content.isCovered = true
         try await eventually { scrollView.isHidden }
+        #expect(window.firstResponder !== table)
         content.isCovered = false
         try await eventually { !scrollView.isHidden }
+        #expect(window.firstResponder === table)
     }
 
     @Test
@@ -191,8 +201,10 @@ struct RowTableTests {
         try await eventually { offset(of: table, in: scrollView) > 0 }
         #expect(table.rows(in: table.visibleRect).contains(60))
 
-        content.scrollTarget = 5
-        try await eventually { table.rows(in: table.visibleRect).contains(5) }
+        // The last row that fits below the first one.
+        let rowsHeight = scrollView.contentView.bounds.height - scrollView.contentView.contentInsets.top
+        content.scrollTarget = Int(rowsHeight / 20) - 1
+        try await eventually { offset(of: table, in: scrollView) == 0 }
 
         // The person scrolls away, and other changes leave the position alone.
         table.scrollRowToVisible(90)
@@ -222,6 +234,196 @@ struct RowTableTests {
         content.rowHeight = 50
         try await eventually { table.rowHeight == 50 }
         #expect(self.distance(ofRow: 70, in: table, scrollView) == 0)
+    }
+
+    @Test
+    func otherRowHeightsKeepTheBeginningOfTheListWhenTheSelectedRowStillFits() async throws {
+        let (table, scrollView) = try show()
+        content.selection = [2]
+        try await eventually { table.selectedRowIndexes == [2] }
+
+        content.rowHeight = 60
+        try await eventually { table.rowHeight == 60 }
+        #expect(offset(of: table, in: scrollView) == 0)
+
+        // Now the first rows have to go.
+        content.rowHeight = 150
+        try await eventually { table.rowHeight == 150 }
+        let rowsHeight = scrollView.contentView.bounds.height - scrollView.contentView.contentInsets.top
+        #expect(offset(of: table, in: scrollView) > 0)
+        #expect(self.distance(ofRow: 2, in: table, scrollView) <= rowsHeight - 150)
+    }
+
+    @Test(arguments: [60, 900])
+    func aColumnTakesTheWidthThatTheOthersLeave(idealWidth: CGFloat) throws {
+        content.textFillsWidth = true
+        content.idealTextWidth = idealWidth
+        let (table, scrollView) = try show()
+        // The margin after the last cell is as wide as the one before the first.
+        func freeWidth() -> CGFloat {
+            scrollView.contentView.bounds.width
+                - table.frameOfCell(atColumn: 1, row: 0).maxX - table.frameOfCell(atColumn: 0, row: 0).minX
+        }
+
+        for width: CGFloat in [400, 700, 450] {
+            window.setContentSize(CGSize(width: width, height: 300))
+            window.layoutIfNeeded()
+            #expect(freeWidth() == 0)
+            #expect(table.tableColumns[0].width == 100)
+        }
+
+        // Scroll bars that are always visible need a part of the width.
+        scrollView.scrollerStyle = .overlay
+        window.layoutIfNeeded()
+        let width = scrollView.contentView.bounds.width
+        scrollView.scrollerStyle = .legacy
+        window.layoutIfNeeded()
+        #expect(scrollView.contentView.bounds.width < width)
+        #expect(freeWidth() == 0)
+    }
+
+    @Test
+    func theTableTakesTheFocusButNotFromAField() throws {
+        var table = try show().table
+        #expect(window.firstResponder !== table)
+
+        content.takesFocus = true
+        table = try show().table
+        #expect(window.firstResponder === table)
+
+        let field = NSTextField(string: "meeting notes")
+        window.contentView = field
+        window.makeFirstResponder(field)
+        let editor = try #require(window.firstResponder)
+        let page = NSHostingView(rootView: TestView(content: content, allowsSelection: true))
+        page.frame = field.bounds
+        field.addSubview(page)
+        window.layoutIfNeeded()
+        #expect(findTable(in: page)?.numberOfRows == 100)
+        #expect(window.firstResponder === editor)
+    }
+
+    @Test
+    func theTableTakesTheFocusFromAControlThatOnlyComesFirst() throws {
+        final class Control: NSView {
+            override var acceptsFirstResponder: Bool { true }
+        }
+
+        content.takesFocus = true
+        let control = Control(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        window.isReleasedWhenClosed = false
+        window.contentView = control
+        #expect(window.makeFirstResponder(control))
+        let page = NSHostingView(rootView: TestView(content: content, allowsSelection: true))
+        page.frame = control.bounds
+        control.addSubview(page)
+        window.layoutIfNeeded()
+        #expect(window.firstResponder === findTable(in: page))
+    }
+
+    @Test
+    func assistiveAppsFindInACellWhatItsRowShowsThere() throws {
+        let row = NamedElements(frame: CGRect(x: 0, y: 0, width: 400, height: 20))
+        window.contentView = row
+        func cell(from start: CGFloat, to end: CGFloat) -> RowTableAccessibilityCell {
+            let cell = RowTableAccessibilityCell(content: row)
+            cell.frame = CGRect(x: start, y: 0, width: end - start, height: 20)
+            row.addSubview(cell)
+            return cell
+        }
+        func names(_ cell: RowTableAccessibilityCell) -> [String?]? {
+            cell.accessibilityChildren()?.map { ($0 as? NamedElement)?.name }
+        }
+
+        #expect(names(cell(from: 0, to: 100)) == ["Rank 1"])
+        #expect(names(cell(from: 110, to: 300)) == ["Otter", "Tracked"])
+        #expect(cell(from: 310, to: 400).isEmpty)
+        // Clicks go to the row.
+        #expect(cell(from: 0, to: 100).hitTest(CGPoint(x: 50, y: 10)) == nil)
+    }
+
+    /// A row with three elements.
+    private final class NamedElements: NSView {
+        override func accessibilityChildren() -> [Any]? {
+            [("Rank 1", 20), ("Otter", 120), ("Tracked", 200)].map { name, x in
+                let frame = convert(CGRect(x: x, y: 5, width: 40, height: 10), to: nil)
+                return NamedElement(name: name, frame: window?.convertToScreen(frame) ?? .zero)
+            }
+        }
+    }
+
+    private final class NamedElement: NSObject, NSAccessibilityElementProtocol {
+        let name: String
+        private let frame: NSRect
+
+        init(name: String, frame: NSRect) {
+            self.name = name
+            self.frame = frame
+        }
+
+        func accessibilityFrame() -> NSRect { frame }
+        func accessibilityParent() -> Any? { nil }
+    }
+
+    @Test
+    func picturesInARowScrollSidewaysAndLeaveTheRestToTheTable() async throws {
+        let row = RowTableHostingView(rootView: ScrollView(.horizontal) { Color.clear.frame(width: 1000, height: 100) })
+        row.frame = CGRect(x: 0, y: 0, width: 400, height: 100)
+        let table = ScrollCounter(frame: row.frame)
+        table.addSubview(row)
+        window.contentView = table
+        window.layoutIfNeeded()
+        let strip = try #require(findScrollView(in: row))
+        func scroll(_ events: (x: Int, y: Int, phase: Int)...) async throws {
+            for event in events {
+                try row.scrollWheel(with: scrollEvent(event.x, event.y, phase: event.phase, at: CGPoint(x: 200, y: 50)))
+                // SwiftUI needs a moment between two events.
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+
+        try await scroll((0, -10, phase: 0))
+        #expect(table.count == 1)
+        try await scroll((-10, 0, phase: 0))
+        try await eventually { strip.contentView.bounds.minX > 0 }
+        #expect(table.count == 1)
+
+        // The fingers touch the trackpad, move and leave it. The beginning decides, also when they go another way later.
+        let position = strip.contentView.bounds.minX
+        try await scroll((0, 0, phase: 128), (0, -5, phase: 1), (-9, 0, phase: 2), (0, 0, phase: 4))
+        #expect(table.count == 5)
+        #expect(strip.contentView.bounds.minX == position)
+        try await scroll((0, 0, phase: 128), (-5, -1, phase: 1), (0, -9, phase: 2), (-5, 0, phase: 2), (0, 0, phase: 4))
+        try await eventually { strip.contentView.bounds.minX > position }
+        #expect(table.count == 6)
+    }
+
+    private func findScrollView(in view: NSView) -> NSScrollView? {
+        view as? NSScrollView ?? view.subviews.lazy.compactMap(findScrollView).first
+    }
+
+    /// - Parameter phase: 128 when the fingers touch the trackpad, 1 for the beginning, 2 for a movement, 4 for the end
+    ///   and 0 for a mouse wheel.
+    private func scrollEvent(_ x: Int, _ y: Int, phase: Int, at point: CGPoint) throws -> NSEvent {
+        let event = try #require(CGEvent(
+            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(y), wheel2: Int32(x), wheel3: 0
+        ))
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: phase == 0 ? 0 : 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
+        // An event without a window has its place on the screen, which counts from the top here and from the bottom there.
+        event.location = .zero
+        let screenHeight = try #require(NSEvent(cgEvent: event)).locationInWindow.y
+        event.location = CGPoint(x: point.x, y: screenHeight - point.y)
+        return try #require(NSEvent(cgEvent: event))
+    }
+
+    /// Counts the events that are left for the table.
+    private final class ScrollCounter: NSView {
+        var count = 0
+
+        override func scrollWheel(with event: NSEvent) {
+            count += 1
+        }
     }
 
     @Test

@@ -34,20 +34,23 @@ struct KeywordRankingAppsModelTests {
     }
 
     @Test
-    func theSearchFindsNamesSubtitlesAndDevelopersAndKeepsEverythingElse() {
+    func theSearchFindsWhatTheRowsShowAndKeepsEverythingElse() {
         let model = model([
             .sample(1, rank: 1, name: "Otter", subtitle: "Voice notes"),
             .sample(2, rank: 2, name: "Café Notes"),
             .sample(3, rank: 3, name: "Granola"),
         ])
         model.toggleTicks(of: [3])
+        #expect(!model.isSearching)
 
         model.searchText = " cafe "
         #expect(model.rows.map(\.id) == [2])
+        #expect(model.isSearching)
         model.searchText = "notes"
         #expect(model.rows.map(\.id) == [1, 2])
-        model.searchText = "developer 3"
-        #expect(model.rows.map(\.id) == [3])
+        // The row of the first app shows its subtitle in place of the developer.
+        model.searchText = "developer"
+        #expect(model.rows.map(\.id) == [2, 3])
         model.searchText = "nothing like this"
         #expect(model.rows.isEmpty)
         #expect(model.apps.count == 3)

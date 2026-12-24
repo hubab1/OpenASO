@@ -203,7 +203,9 @@ struct KeywordResearchRefresherTests {
         // The second answer had nothing new.
         #expect(log.saved == ["3"])
         #expect(log.finishCount == 1)
-        #expect(refresher.popularityNotes == [american[1].id: "Apple Ads has no popularity for this keyword."])
+        #expect(refresher.popularityNotes == [
+            american[1].id: "Apple Ads didn't send popularity for this keyword. The next refresh asks again."
+        ])
         #expect(refresher.failure.isEmpty)
     }
 

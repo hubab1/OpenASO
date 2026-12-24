@@ -88,13 +88,23 @@ struct KeywordResearchWorkspaceView: View {
                 perform: perform
             )
         } else if projectsModel.hasLoaded {
-            ContentUnavailableView {
-                Label("No Projects Yet", systemImage: "lightbulb")
-            } description: {
-                Text("Collect keyword ideas, see how popular they are and which apps already rank for them.")
-            } actions: {
-                Button("New Project…") { perform(.newProject) }
-                    .buttonStyle(.borderedProminent)
+            VStack(spacing: 0) {
+                // The last project could not be brought back.
+                if let failure = projectsModel.changeFailure {
+                    MessageRow(error: failure, close: projectsModel.closeChangeFailure)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                    Divider()
+                }
+                ContentUnavailableView {
+                    Label("No Projects Yet", systemImage: "lightbulb")
+                } description: {
+                    Text("Collect keyword ideas, see how popular they are and which apps already rank for them.")
+                } actions: {
+                    Button("New Project…") { perform(.newProject) }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxHeight: .infinity)
             }
         } else if let failure = projectsModel.loadFailure {
             KeywordResearchLoadFailureView("Projects Could Not Be Opened", error: failure, tryAgain: load)

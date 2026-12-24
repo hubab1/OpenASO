@@ -224,7 +224,7 @@ final class KeywordResearchRefresher {
         for keyword in keywords {
             guard let outcome = outcomes[keyword.generation] else { continue }
             popularityNotes[keyword.id] = switch (outcome.disposition, outcome.issue?.code) {
-            case (.notFound, _): "Apple Ads has no popularity for this keyword."
+            case (.notFound, _): "Apple Ads didn't send popularity for this keyword. The next refresh asks again."
             case (_, .unsupportedStorefront): outcome.issue?.message
             default: nil
             }

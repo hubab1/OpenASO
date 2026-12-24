@@ -301,7 +301,8 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             }
             if oldContent.columns.map(\.title) != newContent.columns.map(\.title) {
                 updateColumns()
-                fitColumns()
+                // Tables that shrink or fill their columns do so at the end.
+                if !content.shrinksColumns, !content.columns.contains(where: \.fillsWidth) { fitColumns() }
             }
             if oldContent.rowHeight != newContent.rowHeight {
                 changeRowHeight(to: newContent.rowHeight)
@@ -328,9 +329,10 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             finishLayout()
         }
 
-        /// When the page that covered the table is gone.
+        /// When the page that covered the table is gone. Somebody who goes through the pages with the keyboard keeps the
+        /// focus where it is.
         func comesBack() {
-            needsFocus = content.takesFocus
+            needsFocus = content.takesFocus && tableView.window?.firstResponder === tableView.window
         }
 
         /// What has to wait until the table has a size, a window or rows.
@@ -341,11 +343,12 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             takeFocus()
         }
 
-        /// Does not take the focus from a field in which a person types already.
+        /// Does not take the focus from a field in which a person types already. Any other control only has it because
+        /// the system gives it to the first one of a window.
         private func takeFocus() {
             guard needsFocus, let window = tableView.window else { return }
             needsFocus = false
-            if window.firstResponder === window { window.makeFirstResponder(tableView) }
+            if !(window.firstResponder is NSText) { window.makeFirstResponder(tableView) }
         }
 
         /// Puts the row in the middle, as soon as the table has it and has a size. The first rows stay at the top.
@@ -415,6 +418,10 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                 tableColumn.minWidth = column.minWidth
                 tableColumn.maxWidth = column.maxWidth
                 tableColumn.width = column.idealWidth
+                // VoiceOver reads the title, and a column of tick boxes has none.
+                if column.title.allSatisfy(\.isWhitespace) {
+                    tableColumn.headerCell.setAccessibilityTitle(column.help)
+                }
                 tableColumn.headerToolTip = column.help
                 tableColumn.headerCell.alignment = column.alignment == .trailing ? .right : .left
                 if let symbol = column.symbol { tableColumn.headerCell.show(symbol, title: column.title) }
@@ -426,6 +433,11 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                 tableView.addTableColumn(tableColumn)
                 tableView.moveColumn(tableView.numberOfColumns - 1, toColumn: index)
             }
+            needsColumnFit = true
+            filledWidth = nil
+            tableView.columnAutoresizingStyle = content.columns.contains(where: \.fillsWidth)
+                ? .noColumnAutoresizing
+                : .uniformColumnAutoresizingStyle
         }
 
         /// `sizeToFit` can leave the columns half a point too wide, which would
@@ -435,11 +447,6 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             for tableColumn in tableView.tableColumns {
                 tableColumn.width = tableColumn.width.rounded(.down)
             }
-            needsColumnFit = true
-            filledWidth = nil
-            tableView.columnAutoresizingStyle = content.columns.contains(where: \.fillsWidth)
-                ? .noColumnAutoresizing
-                : .uniformColumnAutoresizingStyle
         }
 
         /// Only once, because the table itself follows when the page changes its width later.
@@ -448,7 +455,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                   let pageWidth = tableView.enclosingScrollView?.contentView.bounds.width, pageWidth > 0
             else { return }
             needsColumnFit = false
-            tableView.sizeToFit()
+            fitColumns()
         }
 
         /// Makes the rows as wide as the page, whenever that has changed its width.
@@ -880,6 +887,13 @@ private final class RowTableScrollView: NSScrollView {
     override func layout() {
         super.layout()
         didLayout()
+    }
+
+    /// Scroll bars that are always visible take their width from the page without a new layout.
+    override func tile() {
+        let width = contentView.bounds.width
+        super.tile()
+        if contentView.bounds.width != width { needsLayout = true }
     }
 }
 

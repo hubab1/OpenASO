@@ -5,7 +5,7 @@ struct KeywordPagePlaceholder: View {
     @Environment(AppDetailOptions.self) private var options
 
     let content: KeywordPageContent
-    let appName: String
+    let app: AppDetailRefreshAppSnapshot
     let country: StorefrontFilter
     let keywordCount: Int
     let readAgain: () -> Void
@@ -24,21 +24,13 @@ struct KeywordPagePlaceholder: View {
                     Button("Try Again", action: readAgain)
                 }
             case .noKeywords:
-                ContentUnavailableView {
-                    Label("No Keywords Yet", systemImage: "text.magnifyingglass")
-                } description: {
-                    Text("Add words people type to find apps like yours, and see where \(appName) ranks for them.")
-                } actions: {
-                    Button("Add Keywords", systemImage: "plus") { options.isAddingKeywords = true }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                }
+                FirstStepsView(app: app) { options.isAddingKeywords = true }
             case .noneInCountry(let otherCount):
                 ContentUnavailableView {
                     Label("No Keywords in \(country.shortTitle)", systemImage: "globe")
                 } description: {
                     Text(KeywordPageContent.noneInCountryText(
-                        appName: appName, country: country.shortTitle, otherCount: otherCount
+                        appName: app.name, country: country.shortTitle, otherCount: otherCount
                     ))
                 } actions: {
                     Button("Show All Countries") { options.storefrontCode = nil }

@@ -639,6 +639,7 @@
 		76CC6F3C5B4769157C908257 /* KeywordTableTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A91A215C9FE6AF9A6FF44DD /* KeywordTableTextTests.swift */; };
 		A7DC1C8F36D33519F6201927 /* KeywordTableColumnTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85E750B87EED2D9F40DC38BD /* KeywordTableColumnTests.swift */; };
 		1A9BD99CE1A59D3388CC51D4 /* RowTableColumnTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C828793A58C7369F4050FF68 /* RowTableColumnTests.swift */; };
+		89F4755E36885E0736975794 /* ToolbarMainButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = E22EEE3CB2E470D2B92CE6AE /* ToolbarMainButton.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1197,6 +1198,7 @@
 		5A91A215C9FE6AF9A6FF44DD /* KeywordTableTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordTableTextTests.swift; sourceTree = "<group>"; };
 		85E750B87EED2D9F40DC38BD /* KeywordTableColumnTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordTableColumnTests.swift; sourceTree = "<group>"; };
 		C828793A58C7369F4050FF68 /* RowTableColumnTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowTableColumnTests.swift; sourceTree = "<group>"; };
+		E22EEE3CB2E470D2B92CE6AE /* ToolbarMainButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolbarMainButton.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1690,6 +1692,7 @@
 				F5904B5EBC8D68B3F4533B44 /* SearchField.swift */,
 				1470DD77A077CC5EFCED09D5 /* SheetLayout.swift */,
 				02EA20DB8E597423217084F2 /* StatusStyle.swift */,
+				E22EEE3CB2E470D2B92CE6AE /* ToolbarMainButton.swift */,
 				C0DEC0DE0000000000000007 /* Tooltip.swift */,
 				C0DEC0DE0000000000000005 /* IconButton.swift */,
 				C0DEC0DE0000000000000003 /* PinIconButton.swift */,
@@ -2145,6 +2148,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				89F4755E36885E0736975794 /* ToolbarMainButton.swift in Sources */,
 				3A73D897C8FBF2299A655B65 /* RowTableHostingView.swift in Sources */,
 				CC368AF45336EF78BE6E310B /* AppsInRankingCell.swift in Sources */,
 				4B492C86E11049FC920C5BCF /* KeywordPopularityNote.swift in Sources */,

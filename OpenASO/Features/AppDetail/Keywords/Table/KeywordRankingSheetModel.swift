@@ -55,7 +55,7 @@ final class KeywordRankingSheetModel {
     /// Nothing that only the sheet shows goes on without it. Downloads do, because the sidebar shows them too.
     func close() {
         checks.stopChecking()
-        preview.cancel()
+        preview.close()
     }
 
     // MARK: Checks

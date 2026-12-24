@@ -45,7 +45,8 @@ struct KeywordResearchCountryCell: View {
 
 struct KeywordResearchPopularityCell: View {
     let row: KeywordResearchKeywordRow
-    let isConnected: Bool
+    /// Why Apple Ads can't be asked at the moment.
+    let connectionProblem: String?
 
     var body: some View {
         if let popularity = row.results.popularity {
@@ -56,7 +57,7 @@ struct KeywordResearchPopularityCell: View {
                 .accessibilityLabel("Loading popularity")
         } else {
             PopularityBar(value: nil)
-                .help(row.popularityNote ?? (isConnected ? "No popularity yet" : "Connect Apple Ads to see popularity."))
+                .help(connectionProblem ?? row.popularityNote ?? "No popularity yet")
         }
     }
 

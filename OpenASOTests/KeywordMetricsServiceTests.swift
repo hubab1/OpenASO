@@ -889,7 +889,7 @@ struct KeywordMetricsServiceTests {
         #expect(result.outcomes.first?.disposition == .failed)
         #expect(result.skippedCount == 0)
         #expect(result.failureCount == 1)
-        #expect(result.firstErrorMessage?.contains(AppleAdsPopularityFallbackMessaging.webConnectionRequired) == true)
+        #expect(result.firstErrorMessage?.contains("Connect Web Access in Settings") == true)
         #expect(stored.popularityScore == 74)
         #expect(stored.statusMessage == "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)")
         #expect(progressUpdates == [
@@ -913,7 +913,7 @@ struct KeywordMetricsServiceTests {
 
         #expect(secondResult.outcomes.first?.disposition == .failed)
         #expect(secondResult.failureCount == 1)
-        #expect(retainedFallbackPrompt?.contains(AppleAdsPopularityFallbackMessaging.webConnectionRequired) == true)
+        #expect(retainedFallbackPrompt?.contains("Connect Web Access in Settings") == true)
     }
 
     @Test

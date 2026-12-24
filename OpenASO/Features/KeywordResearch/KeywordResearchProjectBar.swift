@@ -49,13 +49,13 @@ struct KeywordResearchProjectBar: View {
             Button("Edit Project…") { perform(.editProject) }
             Button("Delete Project…") { perform(.deleteProject) }
         } label: {
-            // The same arrow as the country next to it.
-            HStack(spacing: 6) {
-                Text(shortProjectName)
-                Image(systemName: "chevron.down")
-                    .imageScale(.small)
-                    .foregroundStyle(.secondary)
-            }
+            // The same arrow as the country next to it. As an image of its own,
+            // macOS 15 would put it in front of the name.
+            let arrow = Text(Image(systemName: "chevron.down"))
+                .font(.system(size: 10))
+                .baselineOffset(1)
+                .foregroundStyle(.secondary)
+            Text("\(shortProjectName)  \(arrow)")
         }
         .menuIndicator(.hidden)
         .accessibilityLabel("Project")
@@ -143,7 +143,7 @@ private struct KeywordResearchAddKeywordsButton: View {
                 .labelStyle(.titleAndIcon)
         }
         if isMainAction {
-            button.buttonStyle(.borderedProminent)
+            button.toolbarMainButton()
         } else {
             button
         }

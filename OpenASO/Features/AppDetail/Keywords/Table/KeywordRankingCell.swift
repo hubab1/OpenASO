@@ -133,8 +133,7 @@ private struct RankCell: View {
                 .frame(minWidth: 30, alignment: .trailing)
         }
         .frame(width: 58, alignment: .trailing)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Rank \(rank)")
+        .readAloud(as: "Rank \(rank)")
     }
 }
 
@@ -168,8 +167,7 @@ private struct AppCell: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .help("\(row.name)\n\(row.detail)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([row.name, row.tag?.rawValue, row.detail].compactMap { $0 }.joined(separator: ", "))
+        .readAloud(as: [row.name, row.tag?.rawValue, row.detail].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var name: Text {
@@ -220,8 +218,7 @@ private struct AverageRatingCell: View {
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text.map { "Average rating \($0)" } ?? "Average rating not known")
+        .readAloud(as: text.map { "Average rating \($0)" } ?? "Average rating not known")
     }
 
     private var text: String? {
@@ -258,8 +255,7 @@ private struct NewRatingsCell: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .help(newRatings.explanation)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(newRatings.explanation)
+        .readAloud(as: newRatings.explanation)
     }
 }
 
@@ -282,6 +278,15 @@ private struct NewRatingBars: Shape {
                 )
             }
         }
+    }
+}
+
+private extension View {
+    /// Makes one text of a cell for VoiceOver.
+    func readAloud(as text: String) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isStaticText)
     }
 }
 
