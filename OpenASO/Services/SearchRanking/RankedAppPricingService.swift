@@ -33,11 +33,11 @@ enum RankedAppPricingError: LocalizedError, Equatable, Sendable {
         case .invalidAppStoreID:
             "One or more App Store IDs are invalid."
         case .invalidStorefront:
-            "Choose a supported App Store storefront."
+            "Choose a country with an App Store."
         case .tooManyApps(let maximum):
-            "Pricing can be loaded for at most \(maximum) apps at once."
+            "Prices can be checked for at most \(maximum) apps at once."
         case .malformedResponse:
-            "The App Store pricing response could not be verified."
+            "OpenASO couldn't read the prices from the App Store. Try again later."
         }
     }
 }

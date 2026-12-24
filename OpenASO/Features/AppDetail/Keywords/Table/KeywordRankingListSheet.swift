@@ -121,7 +121,6 @@ private struct KeywordRankingSheetContent: View {
                     .environment(\.isCovered, !showsPrices)
                     .opacity(showsPrices ? 1 : 0)
                     .disabled(!showsPrices)
-                    .accessibilityHidden(!showsPrices)
                 }
                 if model.isLoadingOtherCheck {
                     KeywordRankingLoadingCover()

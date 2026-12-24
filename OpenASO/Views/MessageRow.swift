@@ -30,18 +30,21 @@ struct MessageRow: View {
 
     private let kind: Kind
     private let text: ErrorText
+    private let note: String?
     private let action: Action?
     private let otherAction: Action?
     private let close: (() -> Void)?
 
     @State private var showsDetails = false
 
+    /// - Parameter note: A sentence in grey behind the message that says why it is so.
     init(
-        _ kind: Kind, _ message: String, details: String? = nil, action: Action? = nil, otherAction: Action? = nil,
-        close: (() -> Void)? = nil
+        _ kind: Kind, _ message: String, note: String? = nil, details: String? = nil,
+        action: Action? = nil, otherAction: Action? = nil, close: (() -> Void)? = nil
     ) {
         self.kind = kind
         text = ErrorText(message, details: details)
+        self.note = note
         self.action = action
         self.otherAction = otherAction
         self.close = close
@@ -59,7 +62,7 @@ struct MessageRow: View {
                 .accessibilityLabel(kind.accessibilityLabel)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(text.message)
+                message
                 if showsDetails, let details = text.details {
                     Text(details).captionText()
                 }
@@ -99,6 +102,11 @@ struct MessageRow: View {
                 AccessibilityNotification.Announcement(text.message).post()
             }
         }
+    }
+
+    private var message: Text {
+        guard let note else { return Text(text.message) }
+        return Text("\(text.message)  \(Text(note).foregroundStyle(.secondary))")
     }
 }
 

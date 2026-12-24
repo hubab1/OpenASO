@@ -3675,13 +3675,13 @@ struct OpenASOMCPServiceTests {
                         makeHTTPURLResponse(url: url, statusCode: 200)
                     )
                 }
-                if url.absoluteString == "https://apps.apple.com/us/app/id10" {
+                if url.absoluteString == "https://apps.apple.com/us/app/id10?l=en" {
                     return (
                         Data(visibleHTML.utf8),
                         makeHTTPURLResponse(url: url, statusCode: 200)
                     )
                 }
-                if url.absoluteString == "https://apps.apple.com/gb/app/id10" {
+                if url.absoluteString == "https://apps.apple.com/gb/app/id10?l=en" {
                     return (
                         Data(),
                         makeHTTPURLResponse(url: url, statusCode: 503)

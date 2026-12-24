@@ -29,6 +29,20 @@ struct RowTableTests {
         var textFillsWidth = false
         var takesFocus = false
         var hasThirdColumn = false
+        var cellState = 0
+    }
+
+    /// A cell whose number tests can read.
+    private struct NumberCell: NSViewRepresentable {
+        let number: Int
+
+        func makeNSView(context: Context) -> NSTextField {
+            NSTextField(labelWithString: "")
+        }
+
+        func updateNSView(_ field: NSTextField, context: Context) {
+            field.integerValue = number
+        }
     }
 
     private struct TestView: View {
@@ -36,25 +50,25 @@ struct RowTableTests {
         let allowsSelection: Bool
 
         var body: some View {
+            let cellState = content.cellState
+
             RowTable(
                 content.ids.map(Item.init),
                 columns: [
                     RowTableColumn("Number", sortedBy: KeyPathComparator(\Item.id), min: 50, ideal: 100, alignment: .trailing)
                 ]
                     + (content.hasThirdColumn ? [RowTableColumn("Third", min: 50, ideal: 90)] : [])
-                    + [RowTableColumn(
-                        "Text", min: 50, ideal: content.idealTextWidth, fillsWidth: content.textFillsWidth
-                    )],
+                    + [RowTableColumn("Text", min: 50, ideal: content.idealTextWidth, fillsWidth: content.textFillsWidth)],
                 selection: allowsSelection ? $content.selection : nil,
                 sortOrder: $content.sortOrder,
                 rowHeight: content.rowHeight,
                 listID: content.listID,
-                cellState: content.hasThirdColumn,
+                cellState: [cellState, content.hasThirdColumn ? 1 : 0],
                 perform: { (_: Never) in }
             ) { item, _ in
                 Text(item.id, format: .number)
                 if content.hasThirdColumn { Text("Third") }
-                Text("Row")
+                NumberCell(number: cellState)
             }
             .onOpen { content.opened = $0.map(\.id) }
             .onDelete { content.deleted = $0.map(\.id) }
@@ -179,6 +193,21 @@ struct RowTableTests {
         let (table, _) = try show(allowsSelection: false)
         #expect(table.delegate?.tableView?(table, shouldSelectRow: 0) == false)
         #expect(table.selectionHighlightStyle == .none)
+    }
+
+    @Test
+    func visibleRowsFollowTheCellState() async throws {
+        let (table, _) = try show()
+        try await eventually { Set(numbers(in: table)) == [0] }
+
+        content.cellState = 1
+        try await eventually { Set(numbers(in: table)) == [1] }
+        content.cellState = 2
+        try await eventually { Set(numbers(in: table)) == [2] }
+    }
+
+    private func numbers(in view: NSView) -> [Int] {
+        (view as? NSTextField).map { [$0.integerValue] } ?? view.subviews.flatMap(numbers)
     }
 
     @Test

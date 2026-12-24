@@ -38,6 +38,15 @@ struct CountrySectionsTests {
     }
 
     @Test
+    func leavesOutCountriesThatWereChosenBefore() {
+        let sections = CountrySections(counts: ["us": 15, "de": 6], excluded: ["de", "fr"])
+
+        #expect(sections.used.map(\.code) == ["us"])
+        #expect(sections.others.count == StorefrontCatalog.definitions.count - 3)
+        #expect(!sections.others.contains { $0.code == "fr" })
+    }
+
+    @Test
     func unknownCodesStillGetAName() {
         #expect(StorefrontCatalog.country("US").name == "United States")
         #expect(StorefrontCatalog.country("aq").name == Locale.current.localizedString(forRegionCode: "aq"))
@@ -253,6 +262,32 @@ struct MainNavigationTests {
         navigation.closeKeywordDraft(didAdd: false)
         #expect(navigation.page == .appleAds)
         #expect(navigation.keywordDraft == nil)
+    }
+
+    @Test
+    func theSelectedKeywordsStayWhileAnotherPageIsOpen() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.open(first)
+        navigation.keywordSelection = MainNavigation.KeywordSelection([("meeting notes", "de")])
+
+        navigation.open(.appleAds)
+        navigation.open(first)
+        #expect(navigation.keywordSelection?.keywords == ["meeting notes"])
+
+        navigation.open(second)
+        #expect(navigation.keywordSelection == nil)
+    }
+
+    @Test
+    func selectedKeywordsHaveTheCountryThatMostOfThemHave() {
+        let selection = MainNavigation.KeywordSelection([
+            ("meeting notes", "us"), ("Voice Memo", "de"), ("voice memo", "fr"), ("ai notetaker", "de")
+        ])
+
+        #expect(selection?.keywords == ["meeting notes", "Voice Memo", "ai notetaker"])
+        #expect(selection?.storefrontCode == "de")
+        #expect(MainNavigation.KeywordSelection([("a", "us"), ("b", "de")])?.storefrontCode == "us")
+        #expect(MainNavigation.KeywordSelection([]) == nil)
     }
 
     @Test

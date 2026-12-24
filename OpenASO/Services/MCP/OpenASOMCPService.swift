@@ -2013,7 +2013,7 @@ final class OpenASOMCPService: Sendable {
     ]
     if visibleProductAppStoreID != nil {
       notes.append(
-        "Visible purchases come from the public App Store page, may be incomplete, and are limited to one selected app per request."
+        "Visible purchases come from the public App Store page, may be incomplete, and are limited to one selected app per request. Their names are the English ones where the app has them, and a page whose purchases can't be read is a failure, not an empty list."
       )
     }
 
