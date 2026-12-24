@@ -55,6 +55,7 @@ struct KeywordResearchWorkspaceView: View {
                     KeywordResearchToolbar(model: model, perform: perform)
                 }
             }
+            .focusedSceneValue(\.pageRefresh, pageRefresh)
             .task(id: services.backgroundModelStoreRevision) { await load() }
             .onChange(of: isWindowActive) {
                 // Another window can have changed the projects.
@@ -110,6 +111,16 @@ struct KeywordResearchWorkspaceView: View {
             KeywordResearchLoadFailureView("Projects Could Not Be Opened", error: failure, tryAgain: load)
         } else {
             DelayedProgressView(title: "Loading projects…")
+        }
+    }
+
+    /// For the menu bar. Nil when there is nothing to check.
+    private var pageRefresh: PageRefreshAction? {
+        guard let model = projectsModel.openProject, !model.keywords.isEmpty else { return nil }
+        return PageRefreshAction(isRunning: model.refresher.isRunning) {
+            perform(.refreshAll)
+        } stop: {
+            model.refresher.stop()
         }
     }
 

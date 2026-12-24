@@ -7,6 +7,7 @@ struct SearchField: View {
     @Binding var text: String
     let maximumLines: Int
     var isFocused: FocusState<Bool>.Binding?
+    private var answersFind = false
 
     @FocusState private var ownFocus: Bool
     @Environment(\.isEnabled) private var isEnabled
@@ -27,6 +28,13 @@ struct SearchField: View {
         _text = text
         self.maximumLines = maximumLines
         self.isFocused = isFocused
+    }
+
+    /// The command "Find" in the menu bar puts the cursor into this field.
+    func answeringFind() -> SearchField {
+        var field = self
+        field.answersFind = true
+        return field
     }
 
     private var allowsLines: Bool { maximumLines > 1 }
@@ -72,6 +80,11 @@ struct SearchField: View {
         .opacity(isEnabled ? 1 : 0.5)
         .contentShape(.rect)
         .onTapGesture { focus.wrappedValue = true }
+        .background {
+            if answersFind, isEnabled {
+                Color.clear.focusedSceneValue(\.findAction, FindAction { focus.wrappedValue = true })
+            }
+        }
     }
 
     /// Corrects the text view that AppKit lays over a field with several lines while people type in it.

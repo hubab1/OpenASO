@@ -207,8 +207,9 @@ struct OpenASOApp: App {
             return WindowPlacement(size: fittedSize)
         }
         .commands {
+            AppCommands()
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates...", action: updaterController.checkForUpdates)
+                Button("Check for Updates…", action: updaterController.checkForUpdates)
                     .keyboardShortcut("u", modifiers: [.command, .option])
             }
         }

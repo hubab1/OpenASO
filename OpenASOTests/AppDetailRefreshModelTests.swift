@@ -70,15 +70,16 @@ struct AppDetailRefreshModelTests {
         await network.waitUntilUsed()
         _ = try await model.add(try await makeRequest(["savings"], ["us"], app: 2), services: services)
 
-        model.stop(ofApp: 1)
-        let jobs = services.refreshProgressStore.jobs
-        #expect(jobs.filter(\.isStopping).map(\.appStoreIDs) == [[1]])
-        #expect(!model.isStopping)
-        try await eventually { services.refreshProgressStore.jobs.map(\.appStoreIDs) == [[2]] }
+        #expect(services.refreshProgressStore.checkedAppID == 1)
 
-        model.stop()
+        model.stop(ofApp: 1)
+        #expect(services.refreshProgressStore.jobs.filter(\.isStopping).map(\.appStoreIDs) == [[1]])
+        #expect(!model.isStopping)
+
+        // The other app is checked as if nothing happened. Its error shows that it was.
         await network.resume()
         try await eventually { !model.isBusy(services) }
+        #expect(model.problems.keys.map(\.self) == [2])
     }
 
     @Test
@@ -225,7 +226,8 @@ struct AppDetailRefreshModelTests {
         await workspace.reload()
         #expect(Set(workspace.failedChecks.map(\.keywordID)) == ids)
         #expect(workspace.failedChecks.allSatisfy { !$0.reason.isEmpty && !$0.reason.hasPrefix("Ranking failed") })
-        #expect(model.problems.isEmpty)
+        #expect(model.problems.keys.map(\.self) == [1])
+        #expect(Set((model.problems[1]?.keywords ?? [:]).keys) == ids)
     }
 
     @Test

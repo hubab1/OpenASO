@@ -5,6 +5,7 @@ struct RootView: View {
 
     @State private var navigation = MainNavigation()
     @State private var undoOffer = UndoOffer()
+    @State private var allApps = AllAppsModel()
     @State private var keywordResearchDetailModelCache =
         KeywordResearchProjectDetailModelCache()
 
@@ -17,6 +18,8 @@ struct RootView: View {
                 switch navigation.page {
                 case .app:
                     RootDetailView(selectedApp: navigation.selectedApp, appCount: navigation.appCount)
+                case .allApps:
+                    AllAppsView(model: allApps)
                 case .keywordResearch:
                     KeywordResearchWorkspaceLauncher(
                         detailModelCache: keywordResearchDetailModelCache
@@ -30,6 +33,8 @@ struct RootView: View {
         .navigationTitle("OpenASO")
         .environment(navigation)
         .environment(undoOffer)
+        .environment(services.appRefresh)
+        .mainWindowCommands(MainWindowContext(navigation: navigation, services: services))
         .task {
             guard !Self.isRunningUnderTests else {
                 return

@@ -14,6 +14,7 @@ struct AppleAdsOwnedAppsView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 SearchField("Search apps by name, developer or ID", text: $model.searchText)
+                    .answeringFind()
                     .disabled(model.apps?.isEmpty ?? true)
                 messages
             }

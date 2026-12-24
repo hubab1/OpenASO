@@ -9,6 +9,11 @@ import SwiftData
 final class KeywordWorkspaceStore {
     /// How many keywords each app tracks, for the sidebar.
     private(set) var keywordCounts: [Int64: Int] = [:]
+    /// What the last check of each app found, for the sidebar. Nil until it was
+    /// read. An app without keywords is missing.
+    private(set) var checkSummaries: [Int64: AppCheckSummary]?
+    /// Grows after every read of all apps, so that pages over all apps follow.
+    private(set) var readCount = 0
 
     @ObservationIgnored private let modelStore: BackgroundModelStore?
     @ObservationIgnored private let searchLimit: Int
@@ -87,10 +92,13 @@ final class KeywordWorkspaceStore {
             repeat {
                 round = change
                 for appStoreID in shownApps.reversed() where isOpen(appStoreID) { await read(appStoreID) }
-                for appStoreID in await readApps() where round == change && canKeep(appStoreID) {
+                let apps = await readApps()
+                let summaryDuration = await ContinuousClock().measure { await readSummaries() }
+                for appStoreID in apps where round == change && canKeep(appStoreID) {
                     await read(appStoreID)
                 }
-                if round != change { try? await Task.sleep(for: .seconds(1)) }
+                // With thousands of keywords the pause is longer, so that a refresh keeps most of the Mac's power.
+                if round != change { try? await Task.sleep(for: max(.seconds(1), summaryDuration * 4)) }
             } while round != change
             readTask = nil
         }
@@ -117,6 +125,17 @@ final class KeywordWorkspaceStore {
         if counts != keywordCounts { keywordCounts = counts }
         workspaces = workspaces.filter { counts[$0.key] != nil || isOpen($0.key) }
         return apps.map(\.id)
+    }
+
+    /// Reads the last two checks of every keyword at once.
+    private func readSummaries() async {
+        let summaries = try? await modelStore?.read {
+            AppCheckSummary.summaries(of: try AllAppsCheckReader.read(.lastTwoChecks, in: $0))
+        }
+        // Without them the sidebar shows the number of keywords.
+        let newSummaries = summaries ?? checkSummaries ?? [:]
+        if newSummaries != checkSummaries { checkSummaries = newSummaries }
+        readCount += 1
     }
 
     // MARK: - Memory

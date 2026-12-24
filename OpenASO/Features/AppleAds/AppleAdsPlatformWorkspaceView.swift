@@ -32,6 +32,7 @@ private struct AppleAdsPage: View {
                     AppleAdsToolbar(model: model, isNarrow: isNarrow)
                 }
                 .navigationSubtitle(isNarrow ? "" : weekText)
+                .focusedSceneValue(\.pageRefresh, PageRefreshAction(isRunning: !model.canRefresh, start: model.refresh))
             } else {
                 AppleAdsConnectView()
             }

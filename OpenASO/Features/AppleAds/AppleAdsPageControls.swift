@@ -127,7 +127,6 @@ private struct AppleAdsRefreshButton: View {
                     if model.isLoading { ProgressView().controlSize(.small) }
                 }
         }
-        .keyboardShortcut("r")
         .disabled(!model.canRefresh)
         .help(help)
     }

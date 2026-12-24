@@ -27,7 +27,6 @@ struct SidebarAppRow: View {
                 HStack(spacing: 5) {
                     SidebarAppStatusLine(appStoreID: app.appStoreID)
                         .captionText()
-                        .lineLimit(1)
                     SidebarProblemSign(appStoreID: app.appStoreID)
                 }
             }

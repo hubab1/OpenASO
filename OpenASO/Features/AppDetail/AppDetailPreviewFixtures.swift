@@ -20,6 +20,8 @@ private struct AppDetailPreviewHarness: View {
     var body: some View {
         AppDetailView(trackedApp: trackedApp)
             .openASOPreviewEnvironment(previewContainer)
+            .environment(MainNavigation())
+            .environment(AppDetailRefreshModel())
             .frame(width: 1400, height: 760)
     }
 

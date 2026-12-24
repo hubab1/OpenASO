@@ -14,11 +14,15 @@ struct AppRefreshProblemTests {
         #expect(AppRefreshProblem(makeResult(["a": nil, "b": nil]), of: request, after: old) == nil)
     }
 
-    /// The page counts failed keywords itself, also those of the nightly refresh.
     @Test
-    func failedKeywordsAreNoProblemOfTheRefresh() {
+    func failedKeywordsAreRememberedWithTheirReason() throws {
         let request = makeRequest(["a", "b"], ratings: true)
-        #expect(AppRefreshProblem(makeResult(["a": .rateLimited, "b": nil]), of: request, after: nil) == nil)
+        let problem = try #require(
+            AppRefreshProblem(makeResult(["a": .rateLimited, "b": nil]), of: request, after: nil)
+        )
+        #expect(problem.keywords == ["a": ErrorText(OpenASOError.rateLimited)])
+        #expect(problem.ratings == nil)
+        #expect(problem.summary == "1 of 2 keywords could not be updated")
     }
 
     @Test

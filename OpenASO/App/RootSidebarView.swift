@@ -35,6 +35,7 @@ struct RootSidebarView: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            SidebarAllAppsRow()
             appList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             SidebarFooter(trackedApps: trackedApps) {
@@ -63,6 +64,15 @@ struct RootSidebarView: View {
         }
         .onChange(of: navigation.requestedAppStoreID) {
             updateNavigation()
+        }
+        .onChange(of: navigation.sheetRequest) { _, request in
+            switch request {
+            case .addApp: isPresentingAddApp = true
+            case .newFolder: presentNewFolder()
+            case .mcpServer: isPresentingMCPServer = true
+            case nil: return
+            }
+            navigation.sheetRequest = nil
         }
         .alert(item: $currentAlert) { alert in
             Alert(

@@ -70,6 +70,10 @@ struct AppRefreshProgress: Identifiable, Sendable {
     var totalUnits: Int {
         keywordProgress.total + metricsProgress.total + ratingsProgress.total + reviewsProgress.total
     }
+
+    fileprivate var checkedAppID: Int64? {
+        phase.isRunning && [.pending, .running].contains(keywordProgress.status) ? appStoreID : nil
+    }
 }
 
 /// The refreshes that run or wait, and what they have done.
@@ -85,11 +89,15 @@ final class AppRefreshProgressStore: Sendable {
         didSet {
             let isRunning = activeRefresh?.phase.isRunning == true
             if isRunning != isRefreshRunning { isRefreshRunning = isRunning }
+            let checkedAppID = activeRefresh?.checkedAppID
+            if checkedAppID != self.checkedAppID { self.checkedAppID = checkedAppID }
             if let jobID = activeRefresh?.jobID, jobID != activeJobID { activeJobID = jobID }
             updateFraction()
         }
     }
     private(set) var isRefreshRunning = false
+    /// The app whose ranks are being fetched. Changes less often than `activeRefresh`.
+    private(set) var checkedAppID: Int64?
     private(set) var pendingAppRefreshCount = 0
 
     /// In the order in which people started them.

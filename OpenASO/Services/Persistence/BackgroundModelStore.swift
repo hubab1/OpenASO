@@ -1,3 +1,4 @@
+import AppKit
 import CoreData
 import Dispatch
 import Foundation
@@ -62,8 +63,9 @@ actor BackgroundModelStore {
         readsInProgress.indices.min { readsInProgress[$0] < readsInProgress[$1] } ?? 0
     }
 
-    /// Emits when this or another OpenASO process saves. Changes that come
-    /// while the last one is still being handled count as one.
+    /// Emits when this or another OpenASO process saves, and when the app
+    /// becomes active, because a message can get lost while the Mac sleeps.
+    /// Changes that come while the last one is still being handled count as one.
     nonisolated func changes() -> AsyncStream<Void> {
         let storeURL = modelContainer.configurations.first?.url
         let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -73,7 +75,13 @@ actor BackgroundModelStore {
             guard notification.userInfo?[NSPersistentStoreURLKey] as? URL == storeURL else { return }
             continuation.yield()
         }
-        continuation.onTermination = { _ in NotificationCenter.default.removeObserver(observer) }
+        nonisolated(unsafe) let activation = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
+        ) { _ in continuation.yield() }
+        continuation.onTermination = { _ in
+            NotificationCenter.default.removeObserver(observer)
+            NotificationCenter.default.removeObserver(activation)
+        }
         return changes
     }
 }

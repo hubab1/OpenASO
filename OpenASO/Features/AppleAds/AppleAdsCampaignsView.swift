@@ -10,6 +10,7 @@ struct AppleAdsCampaignsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     SearchField("Search campaigns by name or ID", text: $model.searchText)
+                        .answeringFind()
                     statusPicker
                 }
                 .disabled(model.list?.campaigns.isEmpty ?? true)

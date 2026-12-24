@@ -38,6 +38,7 @@ struct KeywordTableView: View {
         }
 
         rowTable(columns)
+            .showsRequestedKeyword(in: workspace, scrollTarget: $scrollTarget)
             .onChange(of: page.rows) {
                 guard !table.selection.isEmpty else { return }
                 deselectMissingKeywords()

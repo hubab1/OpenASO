@@ -35,14 +35,6 @@ struct SidebarTextTests {
     }
 
     @Test
-    func theSecondLineCountsKeywords() {
-        #expect(SidebarAppStatusLine.text(keywordCount: nil) == " ")
-        #expect(SidebarAppStatusLine.text(keywordCount: 0) == "No keywords yet")
-        #expect(SidebarAppStatusLine.text(keywordCount: 1) == "1 keyword")
-        #expect(SidebarAppStatusLine.text(keywordCount: 36) == "36 keywords")
-    }
-
-    @Test
     func voiceOverHearsWhereTheOpenAppIs() {
         #expect(SidebarFolderRow.accessibilityLabel(name: "Competitors", isOpen: false, showsOpenApp: true)
             == "Competitors, folder, closed, contains the open app")

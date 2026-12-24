@@ -46,8 +46,8 @@ struct AppDetailView: View {
         }
         .addKeywordsSheet(to: app, workspace: workspace, options: options, refresh: refresh)
         .appDetailTransfer(transfer, app: app, refresh: refresh)
+        .openAppCommands(OpenAppContext(app: app, options: options, transfer: transfer))
         .environment(options)
-        .environment(refresh)
         .onChange(of: app.appStoreID) { options.clearForNextApp() }
         .onChange(of: options.workspaceView, initial: true) { _, workspaceView in
             services.analyticsService.capture(.workspaceViewed(workspaceView))

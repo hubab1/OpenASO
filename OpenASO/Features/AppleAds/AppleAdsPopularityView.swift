@@ -84,6 +84,7 @@ private struct AppleAdsPopularityFields: View {
                 "meeting notes, voice memo", label: "Search Terms", text: $model.text,
                 maximumLines: 4, isFocused: $isFocused
             )
+            .answeringFind()
             CountryPicker(selection: $model.countryCode)
             Picker("Period", selection: $model.weekCount) {
                 ForEach(AppleAdsPopularityModel.weekCounts, id: \.self) { count in
