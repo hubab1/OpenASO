@@ -51,7 +51,7 @@ struct BackgroundRefreshInfrastructureTests {
 
         #expect(controller.status == .enabled)
         #expect(controller.isEnabled)
-        #expect(controller.lastErrorMessage == nil)
+        #expect(controller.lastError == nil)
         #expect(registrationCount == 1)
 
         await controller.reconcile(isEnabled: true)
@@ -147,17 +147,93 @@ struct BackgroundRefreshInfrastructureTests {
     }
 
     @Test
-    func automaticRefreshDefaultsToFiveAMAndPreservesSavedTimes() {
+    func theAppDoesNotRefreshByItselfWhileMacOSHasNotAnswered() async {
+        let controller = BackgroundRefreshAgentController(
+            client: BackgroundRefreshAgentServiceClient(
+                status: { .notFound },
+                register: {},
+                unregister: {},
+                openSystemSettings: {}
+            ),
+            defaults: makeBackgroundRefreshDefaults(),
+            registrationVersion: "1-10"
+        )
+
+        #expect(controller.status == nil)
+        #expect(controller.isEnabled)
+
+        await controller.refreshStatus()
+        #expect(controller.status == .notFound)
+        #expect(!controller.isEnabled)
+    }
+
+    @Test
+    func aSwitchTurnedOffWhileMacOSIsStillRegisteringStaysOff() async {
+        var serviceStatus = BackgroundRefreshAgentStatus.notRegistered
+        var controller: BackgroundRefreshAgentController?
+        controller = BackgroundRefreshAgentController(
+            client: BackgroundRefreshAgentServiceClient(
+                status: { serviceStatus },
+                register: {
+                    serviceStatus = .enabled
+                    await controller?.reconcile(isEnabled: false)
+                },
+                unregister: { serviceStatus = .notRegistered },
+                openSystemSettings: {}
+            ),
+            defaults: makeBackgroundRefreshDefaults(),
+            registrationVersion: "1-10"
+        )
+
+        await controller?.reconcile(isEnabled: true)
+
+        #expect(serviceStatus == .notRegistered)
+        #expect(controller?.status == .notRegistered)
+        #expect(controller?.isReconciling == false)
+    }
+
+    @Test
+    func aRefusedRegistrationIsExplainedAndKeepsTheTechnicalText() async {
+        let controller = BackgroundRefreshAgentController(
+            client: BackgroundRefreshAgentServiceClient(
+                status: { .notRegistered },
+                register: { throw URLError(.noPermissionsToReadFile) },
+                unregister: {},
+                openSystemSettings: {}
+            ),
+            defaults: makeBackgroundRefreshDefaults(),
+            registrationVersion: "1-10"
+        )
+
+        await controller.reconcile(isEnabled: true)
+
+        #expect(controller.status == .notRegistered)
+        #expect(controller.lastError?.message == "macOS didn't accept the background item of OpenASO.")
+        #expect(controller.lastError?.details != nil)
+    }
+
+    @Test
+    func automaticRefreshDefaultsToFiveAMAndKeepsTheSavedHour() {
         let defaults = makeBackgroundRefreshDefaults()
         let newSettings = AppSettingsStore(defaults: defaults)
 
         #expect(newSettings.refreshHour == 5)
-        #expect(newSettings.refreshMinute == 0)
 
-        newSettings.saveRefreshTime(hour: 8, minute: 45)
-        let reloadedSettings = AppSettingsStore(defaults: defaults)
-        #expect(reloadedSettings.refreshHour == 8)
-        #expect(reloadedSettings.refreshMinute == 45)
+        newSettings.saveRefreshHour(8)
+        #expect(newSettings.refreshHour == 8)
+        #expect(AppSettingsStore(defaults: defaults).refreshHour == 8)
+    }
+
+    /// Older versions saved minutes, but the refresh only ever started at a full hour.
+    @Test(arguments: [(1410, 23), (525, 8), (59, 0), (420, 7)])
+    func savedMinutesAreRoundedDownToTheHour(savedMinutes: Int, hour: Int) {
+        let defaults = makeBackgroundRefreshDefaults()
+        defaults.set(savedMinutes, forKey: "dailyRefresh.timeMinutes")
+
+        let settings = AppSettingsStore(defaults: defaults)
+
+        #expect(settings.refreshHour == hour)
+        #expect(settings.scheduleConfiguration.refreshTimeMinutes == hour * 60)
     }
 
     @Test

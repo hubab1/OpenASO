@@ -53,16 +53,21 @@ struct AppleAdsCredentials: Equatable, Sendable {
             && !credentials.privateKey.isEmpty
     }
 
+    /// What Apple checks. The ad account can change without a new check.
+    fileprivate var keyParts: [String] {
+        [clientID, teamID, keyID, privateKey]
+    }
+
     var privateKeyValidationIssue: String? {
         let key = trimmed.privateKey
         guard !key.isEmpty else { return nil }
 
         if key.contains("-----BEGIN PUBLIC KEY-----") {
-            return "This is a public key. Paste the matching private .p8 key so OpenASO can sign Apple Ads requests."
+            return "This is the public key, which goes into Apple Ads. Paste the text of private-key.pem here."
         }
 
         if key.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") {
-            return "Encrypted private keys are not supported. Export the unencrypted Apple-issued .p8 key."
+            return "This key is protected with a password. Create one without a password, as described above."
         }
 
         let hasPKCS8PrivateKey = key.contains("-----BEGIN PRIVATE KEY-----")
@@ -70,7 +75,7 @@ struct AppleAdsCredentials: Equatable, Sendable {
         let hasECPrivateKey = key.contains("-----BEGIN EC PRIVATE KEY-----")
             && key.contains("-----END EC PRIVATE KEY-----")
         guard hasPKCS8PrivateKey || hasECPrivateKey else {
-            return "Paste the complete Apple-issued private .p8 key, including its BEGIN and END lines."
+            return "Paste the private key you created (private-key.pem), including the BEGIN and END lines."
         }
 
         return nil
@@ -86,6 +91,8 @@ final class AppleAdsCredentialStore {
         static let keyID = "appleAds.keyID"
         static let orgID = "appleAds.orgID"
         static let adAccountID = "appleAds.adAccountID"
+        static let adAccounts = "appleAds.adAccounts"
+        static let lastCheck = "appleAds.lastCheck"
     }
 
     private let defaults: UserDefaults
@@ -97,6 +104,10 @@ final class AppleAdsCredentialStore {
     private let webLoginCredentialsAccount = "login-credentials"
 
     private(set) var apiCredentials: AppleAdsCredentials
+    /// Nil for a key that was never checked, such as one that an older version saved.
+    private(set) var lastAPICheck: SavedKeyCheck?
+    /// The ad accounts that Apple listed at the last check.
+    private(set) var adAccounts: [AppleAdsPlatformAccount]
     private(set) var webLoginCredentials: AppleAdsWebLoginCredentials
 
     init(
@@ -122,6 +133,8 @@ final class AppleAdsCredentialStore {
             orgID: defaults.string(forKey: DefaultsKey.orgID) ?? environment.orgID,
             adAccountID: defaults.string(forKey: DefaultsKey.adAccountID) ?? environment.adAccountID
         )
+        self.lastAPICheck = defaults.codable(SavedKeyCheck.self, forKey: DefaultsKey.lastCheck)
+        self.adAccounts = defaults.codable([AppleAdsPlatformAccount].self, forKey: DefaultsKey.adAccounts) ?? []
         self.webLoginCredentials = keychainItemPresence.contains(service: webLoginKeychainService, account: webLoginCredentialsAccount)
             ? Self.readWebLoginCredentials(
                 service: webLoginKeychainService,
@@ -139,13 +152,16 @@ final class AppleAdsCredentialStore {
         webLoginCredentials.isComplete
     }
 
-    func saveAPICredentials(_ credentials: AppleAdsCredentials) throws {
+    /// Without `adAccounts` and `check`, those of the same key stay. The Apple Ads page saves the key again when
+    /// a person chooses another ad account.
+    func saveAPICredentials(
+        _ credentials: AppleAdsCredentials,
+        adAccounts: [AppleAdsPlatformAccount]? = nil,
+        check: SavedKeyCheck? = nil
+    ) throws {
         let trimmedCredentials = credentials.trimmed
-        defaults.set(trimmedCredentials.clientID, forKey: DefaultsKey.clientID)
-        defaults.set(trimmedCredentials.teamID, forKey: DefaultsKey.teamID)
-        defaults.set(trimmedCredentials.keyID, forKey: DefaultsKey.keyID)
-        defaults.set(trimmedCredentials.orgID, forKey: DefaultsKey.orgID)
-        defaults.set(trimmedCredentials.adAccountID, forKey: DefaultsKey.adAccountID)
+        let isNewKey = trimmedCredentials.keyParts != apiCredentials.keyParts
+        // The key comes first. When the Keychain refuses it, the IDs of the old key must stay as they are.
         try Self.saveSecret(
             trimmedCredentials.privateKey,
             service: keychainService,
@@ -153,10 +169,34 @@ final class AppleAdsCredentialStore {
             keychain: keychain
         )
         keychainItemPresence.markPresent(service: keychainService, account: privateKeyAccount)
+        defaults.set(trimmedCredentials.clientID, forKey: DefaultsKey.clientID)
+        defaults.set(trimmedCredentials.teamID, forKey: DefaultsKey.teamID)
+        defaults.set(trimmedCredentials.keyID, forKey: DefaultsKey.keyID)
+        defaults.set(trimmedCredentials.orgID, forKey: DefaultsKey.orgID)
+        defaults.set(trimmedCredentials.adAccountID, forKey: DefaultsKey.adAccountID)
         self.apiCredentials = trimmedCredentials
+        if adAccounts != nil || isNewKey { saveAdAccounts(adAccounts ?? []) }
+        if check != nil || isNewKey { recordAPICheck(check) }
+    }
+
+    func recordAPICheck(_ check: SavedKeyCheck?) {
+        defaults.setCodable(check, forKey: DefaultsKey.lastCheck)
+        lastAPICheck = check
+    }
+
+    func saveAdAccounts(_ accounts: [AppleAdsPlatformAccount]) {
+        defaults.setCodable(accounts.isEmpty ? nil : accounts, forKey: DefaultsKey.adAccounts)
+        adAccounts = accounts
+    }
+
+    func selectAdAccount(_ accountID: Int64) {
+        defaults.set(String(accountID), forKey: DefaultsKey.adAccountID)
+        apiCredentials.adAccountID = String(accountID)
     }
 
     func clearAPICredentials() {
+        recordAPICheck(nil)
+        saveAdAccounts([])
         defaults.removeObject(forKey: DefaultsKey.clientID)
         defaults.removeObject(forKey: DefaultsKey.teamID)
         defaults.removeObject(forKey: DefaultsKey.keyID)
@@ -170,7 +210,7 @@ final class AppleAdsCredentialStore {
     func saveWebLoginCredentials(_ credentials: AppleAdsWebLoginCredentials) throws {
         let trimmedCredentials = credentials.trimmed
         guard trimmedCredentials.isComplete else {
-            throw OpenASOError.providerUnavailable("Enter your Apple ID username and password.")
+            throw OpenASOError.providerUnavailable("Enter your Apple Account and its password.")
         }
 
         let data = try JSONEncoder().encode(trimmedCredentials)
@@ -179,7 +219,7 @@ final class AppleAdsCredentialStore {
             keychainItemPresence.markPresent(service: webLoginKeychainService, account: webLoginCredentialsAccount)
             self.webLoginCredentials = trimmedCredentials
         } catch {
-            throw OpenASOError.providerUnavailable("Could not save Apple Ads login credentials to Keychain.")
+            throw OpenASOError.providerUnavailable("Your Keychain didn't accept the login. Unlock it and try again.")
         }
     }
 
@@ -199,7 +239,7 @@ final class AppleAdsCredentialStore {
         do {
             try keychain.save(secretData, service: service, account: account)
         } catch {
-            throw OpenASOError.providerUnavailable("Could not save Apple Ads private key to Keychain.")
+            throw OpenASOError.providerUnavailable("Your Keychain didn't accept the private key. Unlock it and try again.")
         }
     }
 

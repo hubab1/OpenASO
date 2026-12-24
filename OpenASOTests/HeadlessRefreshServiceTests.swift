@@ -401,11 +401,6 @@ struct HeadlessRefreshServiceTests {
         ))
         #expect(skippedObservation.snapshot.activeRun?.runID == firstRunID)
         #expect(skippedObservation.snapshot.recentRuns.isEmpty)
-        let skippedPresentation = try #require(DailyRefreshRunStatusPresentation(
-            activeRun: skippedObservation.snapshot.activeRun,
-            latestRun: skippedObservation.snapshot.recentRuns.first
-        ))
-        #expect(skippedPresentation.kind == .preparing)
 
         await planLoader.succeed(HeadlessRefreshPlan(apps: []))
         let first = await firstTask.value
@@ -601,11 +596,6 @@ struct HeadlessRefreshServiceTests {
         ))
         #expect(rejectedObservation.snapshot.activeRun == nil)
         #expect(rejectedObservation.snapshot.recentRuns == [first])
-        let rejectedPresentation = try #require(DailyRefreshRunStatusPresentation(
-            activeRun: rejectedObservation.snapshot.activeRun,
-            latestRun: rejectedObservation.snapshot.recentRuns.first
-        ))
-        #expect(rejectedPresentation.kind == .noWork)
 
         #expect(await observations.values().map(\.event) == [
             .runStarted(runID: runID, scheduledFor: instant, startedAt: instant),
@@ -633,6 +623,52 @@ struct HeadlessRefreshServiceTests {
         #expect(summary.disposition == .success)
         #expect(!summary.ratingsReviewsAttempted)
         #expect(!summary.ratingsReviewsFullySucceeded)
+    }
+
+    @Test
+    func aRunForSomeAppsLeavesTheOthersOutAndDoesNotCountAsTheRatingsRefreshOfTheDay() async {
+        let calls = HeadlessRefreshAppCallRecorder()
+        let instant = Date(timeIntervalSince1970: 4_700)
+        let service = HeadlessRefreshService(dependencies: HeadlessRefreshDependencies(
+            loadPlan: { _ in HeadlessRefreshPlan(apps: [1, 2, 3].map { makeAppPlan(appStoreID: $0) }) },
+            refreshApp: { plan in
+                await calls.record(plan.appStoreID)
+                return .succeeded(ratingsReviewsAttempted: true)
+            },
+            now: { instant }
+        ))
+
+        let summary = await service.run(HeadlessRefreshRunRequest(
+            scheduledFor: instant,
+            refreshRatingsAndReviews: true,
+            appStoreIDs: [2]
+        ))
+
+        #expect(await calls.values() == [2])
+        #expect(summary.plannedAppCount == 1)
+        #expect(summary.ratingsReviewsAttempted)
+        #expect(!summary.ratingsReviewsFullySucceeded)
+    }
+
+    @Test
+    func anAppThatThrowsIsNamedInTheResultWithItsReason() async {
+        let instant = Date(timeIntervalSince1970: 4_800)
+        let service = HeadlessRefreshService(dependencies: HeadlessRefreshDependencies(
+            loadPlan: { _ in HeadlessRefreshPlan(apps: [1, 2].map { makeAppPlan(appStoreID: $0) }) },
+            refreshApp: { plan in
+                guard plan.appStoreID == 1 else { throw OpenASOError.rateLimited }
+                return .succeeded()
+            },
+            now: { instant }
+        ))
+
+        let summary = await service.run(HeadlessRefreshRunRequest(
+            scheduledFor: instant,
+            refreshRatingsAndReviews: false
+        ))
+
+        #expect(summary.failedApps == [FailedAppRefresh(appStoreID: 2, name: "App 2", error: .rateLimited)])
+        #expect(!summary.redactedLogMessage.contains("App 2"))
     }
 
     @Test

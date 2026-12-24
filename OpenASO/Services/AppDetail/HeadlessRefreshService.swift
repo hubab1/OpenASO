@@ -4,15 +4,19 @@ struct HeadlessRefreshRunRequest: Hashable, Sendable {
     let id: UUID
     let scheduledFor: Date
     let refreshRatingsAndReviews: Bool
+    /// The only apps to refresh. Nil stands for all apps.
+    let appStoreIDs: Set<Int64>?
 
     init(
         id: UUID = UUID(),
         scheduledFor: Date,
-        refreshRatingsAndReviews: Bool
+        refreshRatingsAndReviews: Bool,
+        appStoreIDs: Set<Int64>? = nil
     ) {
         self.id = id
         self.scheduledFor = scheduledFor
         self.refreshRatingsAndReviews = refreshRatingsAndReviews
+        self.appStoreIDs = appStoreIDs
     }
 }
 
@@ -75,6 +79,7 @@ struct HeadlessRefreshAppExecutionResult: Hashable, Sendable {
     let ratingsReviewsAttempted: Bool
     let ratingsReviewsFullySucceeded: Bool
     let issue: HeadlessRefreshIssue?
+    var failedApp: FailedAppRefresh?
 
     init(
         disposition: HeadlessRefreshAppDisposition,
@@ -204,37 +209,43 @@ struct HeadlessRefreshAppAdapter: Sendable {
         _ plan: HeadlessRefreshAppPlan
     ) async throws -> HeadlessRefreshAppExecutionResult {
         try Task.checkCancellation()
-        let metadataStatus: AppMetadataRefreshStatus
+        let metadata: Result<AppMetadataRefreshResult, OpenASOError>
         do {
-            metadataStatus = try await refreshMetadata(plan.metadataRequest).status
+            metadata = .success(try await refreshMetadata(plan.metadataRequest))
         } catch {
             if error is CancellationError || Task.isCancelled {
                 throw CancellationError()
             }
-            metadataStatus = .failed
+            metadata = .failure(.map(error))
         }
 
         try Task.checkCancellation()
-        let detailResult: AppDetailRefreshResult?
+        let detail: Result<AppDetailRefreshResult, OpenASOError>
         do {
             let result = try await refreshDetail(plan.appDetailRequest)
             if result.wasCancelled {
                 throw CancellationError()
             }
-            detailResult = result
+            detail = .success(result)
         } catch {
             if error is CancellationError || Task.isCancelled {
                 throw CancellationError()
             }
-            detailResult = nil
+            detail = .failure(.map(error))
         }
         try Task.checkCancellation()
 
-        return HeadlessRefreshAppResultAdapter.map(
-            metadataStatus: metadataStatus,
-            detailResult: detailResult,
+        var result = HeadlessRefreshAppResultAdapter.map(
+            metadataStatus: (try? metadata.get().status) ?? .failed,
+            detailResult: try? detail.get(),
             request: plan.appDetailRequest
         )
+        result.failedApp = FailedAppRefresh(
+            app: plan.appDetailRequest.app,
+            metadata: metadata,
+            detail: detail
+        )
+        return result
     }
 }
 
@@ -254,6 +265,7 @@ struct HeadlessRefreshRunSummary: Hashable, Sendable {
     let ratingsReviewsFullySucceeded: Bool
     let issue: HeadlessRefreshIssue?
     var research = HeadlessRefreshResearchCounts()
+    var failedApps: [FailedAppRefresh] = []
 
     var redactedLogMessage: String {
         let elapsedSeconds = finishedAt.timeIntervalSince(startedAt)
@@ -525,7 +537,10 @@ actor HeadlessRefreshService {
 
         do {
             try Task.checkCancellation()
-            let plan = try await dependencies.loadPlan(request)
+            var plan = try await dependencies.loadPlan(request)
+            if let appStoreIDs = request.appStoreIDs {
+                plan = HeadlessRefreshPlan(apps: plan.apps.filter { appStoreIDs.contains($0.appStoreID) })
+            }
             try Task.checkCancellation()
             updateActiveRun(id: request.id) { activeRun in
                 activeRun.phase = .refreshing
@@ -563,7 +578,7 @@ actor HeadlessRefreshService {
                     throw error
                 }
 
-                let result: HeadlessRefreshAppExecutionResult
+                var result: HeadlessRefreshAppExecutionResult
                 do {
                     result = try await dependencies.refreshApp(appPlan)
                 } catch {
@@ -580,6 +595,11 @@ actor HeadlessRefreshService {
                     result = HeadlessRefreshAppExecutionResult(
                         disposition: .failure,
                         issue: HeadlessRefreshIssue(kind: .appRefreshFailed)
+                    )
+                    result.failedApp = FailedAppRefresh(
+                        appStoreID: appPlan.appStoreID,
+                        name: appPlan.appDetailRequest.app.name,
+                        error: .map(error)
                     )
                 }
 
@@ -708,10 +728,12 @@ actor HeadlessRefreshService {
             failedAppCount: results.count { $0.disposition == .failure },
             ratingsReviewsAttempted: !ratingsReviewsResults.isEmpty,
             ratingsReviewsFullySucceeded: !ratingsReviewsResults.isEmpty
+                && request.appStoreIDs == nil
                 && ratingsReviewsResults.count == plannedAppCount
                 && ratingsReviewsResults.allSatisfy(\.ratingsReviewsFullySucceeded),
             issue: issue,
-            research: activeRun?.research ?? HeadlessRefreshResearchCounts()
+            research: activeRun?.research ?? HeadlessRefreshResearchCounts(),
+            failedApps: results.compactMap(\.failedApp)
         )
         recentRuns.insert(summary, at: 0)
         completedRunsByID[request.id] = CompletedRun(

@@ -29,6 +29,7 @@ final class AppStoreConnectCredentialStore {
     private enum DefaultsKey {
         static let issuerID = "appStoreConnect.issuerID"
         static let keyID = "appStoreConnect.keyID"
+        static let lastCheck = "appStoreConnect.lastCheck"
     }
 
     private let defaults: UserDefaults
@@ -38,6 +39,8 @@ final class AppStoreConnectCredentialStore {
     private let privateKeyAccount = "private-key"
 
     private(set) var credentials: AppStoreConnectCredentials
+    /// Nil for a key that was never checked, such as one that an older version saved.
+    private(set) var lastCheck: SavedKeyCheck?
 
     init(
         defaults: UserDefaults = .openASOShared,
@@ -56,16 +59,16 @@ final class AppStoreConnectCredentialStore {
                 ? Self.readSecret(service: keychainService, account: privateKeyAccount, keychain: keychain) ?? ""
                 : ""
         )
+        self.lastCheck = defaults.codable(SavedKeyCheck.self, forKey: DefaultsKey.lastCheck)
     }
 
     var hasCompleteCredentials: Bool {
         credentials.isComplete
     }
 
-    func save(_ credentials: AppStoreConnectCredentials) throws {
+    func save(_ credentials: AppStoreConnectCredentials, check: SavedKeyCheck? = nil) throws {
         let trimmedCredentials = credentials.trimmed
-        defaults.set(trimmedCredentials.issuerID, forKey: DefaultsKey.issuerID)
-        defaults.set(trimmedCredentials.keyID, forKey: DefaultsKey.keyID)
+        // The key comes first. When the Keychain refuses it, the IDs of the old key must stay as they are.
         try Self.saveSecret(
             trimmedCredentials.privateKey,
             service: keychainService,
@@ -73,10 +76,19 @@ final class AppStoreConnectCredentialStore {
             keychain: keychain
         )
         keychainItemPresence.markPresent(service: keychainService, account: privateKeyAccount)
+        defaults.set(trimmedCredentials.issuerID, forKey: DefaultsKey.issuerID)
+        defaults.set(trimmedCredentials.keyID, forKey: DefaultsKey.keyID)
         self.credentials = trimmedCredentials
+        recordCheck(check)
+    }
+
+    func recordCheck(_ check: SavedKeyCheck?) {
+        defaults.setCodable(check, forKey: DefaultsKey.lastCheck)
+        lastCheck = check
     }
 
     func clear() {
+        recordCheck(nil)
         defaults.removeObject(forKey: DefaultsKey.issuerID)
         defaults.removeObject(forKey: DefaultsKey.keyID)
         keychain.delete(service: keychainService, account: privateKeyAccount)
@@ -93,7 +105,7 @@ final class AppStoreConnectCredentialStore {
         do {
             try keychain.save(Data(secret.utf8), service: service, account: account)
         } catch {
-            throw OpenASOError.providerUnavailable("Could not save App Store Connect private key to Keychain.")
+            throw OpenASOError.providerUnavailable("Your Keychain didn't accept the private key. Unlock it and try again.")
         }
     }
 

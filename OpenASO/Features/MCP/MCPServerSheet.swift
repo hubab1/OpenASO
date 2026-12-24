@@ -21,6 +21,9 @@ struct MCPServerSheet: View {
         self.home = home
     }
 
+    private var controller: OpenASOMCPServerController { services.mcpServerController }
+    private var settingsStore: AppSettingsStore { services.settingsStore }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 18) {

@@ -59,6 +59,47 @@ enum DailyRefreshDuePolicy {
         )
     }
 
+    /// When the next daily refresh really starts. Returns `now` when one is due and nothing has to be waited for.
+    ///
+    /// - Parameter startsOnFullHours: The background item looks only at the start of each hour. A refresh that
+    ///   became due in between waits for the next full hour.
+    static func nextRefresh(
+        configuration: DailyRefreshScheduleConfiguration,
+        lastClaimedAt: Date?,
+        now: Date,
+        calendar: Calendar,
+        startsOnFullHours: Bool
+    ) -> Date? {
+        var date = now
+        // The next check is not always a refresh, for example when today's ran before the time was changed.
+        // Four steps reach the day after.
+        for _ in 0..<4 {
+            let decision = evaluate(
+                configuration: configuration,
+                lastClaimedAt: lastClaimedAt,
+                now: date,
+                calendar: calendar
+            )
+            if decision.dueSlot != nil {
+                guard startsOnFullHours, date == now,
+                      let nextFullHour = calendar.nextDate(
+                          after: now,
+                          matching: DateComponents(minute: 0, second: 0),
+                          matchingPolicy: .nextTime
+                      )
+                else {
+                    return date
+                }
+                date = nextFullHour
+            } else if let nextCheckAt = decision.nextCheckAt {
+                date = nextCheckAt
+            } else {
+                return nil
+            }
+        }
+        return nil
+    }
+
     private static func scheduledDate(
         on date: Date,
         minutesFromMidnight: Int,
@@ -173,7 +214,9 @@ struct DailyRefreshScheduler: Sendable {
 
     func run() async {
         while !Task.isCancelled {
-            let iteration = await runSingleCheck()
+            // A refresh that has started also finishes when the window closes or the schedule changes.
+            // It counts as today's refresh, so nothing would make up for it.
+            let iteration = await Task { await runSingleCheck() }.value
             guard !Task.isCancelled else { return }
 
             guard let nextCheckAt = iteration.nextCheckAt else { return }

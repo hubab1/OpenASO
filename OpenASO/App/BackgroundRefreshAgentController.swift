@@ -11,41 +11,39 @@ enum BackgroundRefreshAgentStatus: String, Hashable, Sendable {
 
 @MainActor
 struct BackgroundRefreshAgentServiceClient {
-    let status: () -> BackgroundRefreshAgentStatus
-    let register: () throws -> Void
+    let status: () async -> BackgroundRefreshAgentStatus
+    let register: () async throws -> Void
     let unregister: () async throws -> Void
     let openSystemSettings: () -> Void
 
+    /// macOS can take seconds to answer right after login, so nothing here waits on the main thread.
     static func live(plistName: String) -> Self {
-        let service = SMAppService.agent(plistName: plistName)
-        return Self(
+        Self(
             status: {
-                switch service.status {
-                case .enabled:
-                    .enabled
-                case .requiresApproval:
-                    .requiresApproval
-                case .notFound:
-                    .notFound
-                case .notRegistered:
-                    .notRegistered
-                @unknown default:
-                    .notFound
-                }
+                await Task.detached {
+                    switch SMAppService.agent(plistName: plistName).status {
+                    case .enabled:
+                        BackgroundRefreshAgentStatus.enabled
+                    case .requiresApproval:
+                        .requiresApproval
+                    case .notFound:
+                        .notFound
+                    case .notRegistered:
+                        .notRegistered
+                    @unknown default:
+                        .notFound
+                    }
+                }.value
             },
             register: {
-                try service.register()
+                try await Task.detached {
+                    try SMAppService.agent(plistName: plistName).register()
+                }.value
             },
             unregister: {
-                try await withCheckedThrowingContinuation { continuation in
-                    service.unregister { error in
-                        if let error {
-                            continuation.resume(throwing: error)
-                        } else {
-                            continuation.resume()
-                        }
-                    }
-                }
+                try await Task.detached {
+                    try await SMAppService.agent(plistName: plistName).unregister()
+                }.value
             },
             openSystemSettings: {
                 SMAppService.openSystemSettingsLoginItems()
@@ -56,7 +54,7 @@ struct BackgroundRefreshAgentServiceClient {
 
 struct InAppDailyRefreshConfiguration: Hashable, Sendable {
     let schedule: DailyRefreshScheduleConfiguration
-    let agentStatus: BackgroundRefreshAgentStatus
+    let agentStatus: BackgroundRefreshAgentStatus?
 }
 
 @MainActor
@@ -70,12 +68,16 @@ final class BackgroundRefreshAgentController {
     private let defaults: UserDefaults
     private let registrationVersion: String
 
-    private(set) var status: BackgroundRefreshAgentStatus
+    /// Nil until macOS has answered for the first time.
+    private(set) var status: BackgroundRefreshAgentStatus?
     private(set) var isReconciling = false
-    private(set) var lastErrorMessage: String?
+    private(set) var lastError: ErrorText?
+    private var wantsAgent = false
 
+    /// Also true while the status is unknown. Otherwise OpenASO would start a refresh of its own that the
+    /// background item is about to do.
     var isEnabled: Bool {
-        status == .enabled
+        status == .enabled || status == nil
     }
 
     convenience init(
@@ -103,49 +105,63 @@ final class BackgroundRefreshAgentController {
         self.client = client
         self.defaults = defaults
         self.registrationVersion = registrationVersion
-        status = client.status()
     }
 
-    func refreshStatus() {
-        status = client.status()
+    func refreshStatus() async {
+        status = await client.status()
     }
 
     func reconcile(isEnabled: Bool) async {
+        wantsAgent = isEnabled
         guard !isReconciling else { return }
         isReconciling = true
-        lastErrorMessage = nil
-        defer {
-            refreshStatus()
-            isReconciling = false
+        defer { isReconciling = false }
+
+        // The switch may be turned again while macOS still works on the last change. The last wish counts.
+        var isApplied: Bool?
+        while isApplied != wantsAgent {
+            isApplied = wantsAgent
+            await apply(isEnabled: wantsAgent)
         }
+    }
 
+    /// Publishes only the final status. A half-finished change would start a refresh inside OpenASO.
+    private func apply(isEnabled: Bool) async {
+        lastError = nil
         do {
-            refreshStatus()
-            if !isEnabled {
-                if status == .enabled || status == .requiresApproval {
-                    try await client.unregister()
-                }
-                defaults.removeObject(forKey: DefaultsKey.registeredVersion)
-                return
-            }
-
-            let savedVersion = defaults.string(forKey: DefaultsKey.registeredVersion)
-            if status == .enabled, savedVersion == registrationVersion {
-                return
-            }
-
-            if status == .enabled {
-                try await client.unregister()
-            }
-
-            refreshStatus()
-            if status == .notRegistered || status == .notFound {
-                try client.register()
-                defaults.set(registrationVersion, forKey: DefaultsKey.registeredVersion)
+            if isEnabled {
+                try await registerIfNeeded()
+            } else {
+                try await unregister()
             }
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastError = ErrorText(
+                "macOS didn't accept the background item of OpenASO.",
+                details: error.localizedDescription
+            )
         }
+        await refreshStatus()
+    }
+
+    private func registerIfNeeded() async throws {
+        var current = await client.status()
+        if current == .enabled {
+            guard defaults.string(forKey: DefaultsKey.registeredVersion) != registrationVersion else { return }
+            try await client.unregister()
+            current = await client.status()
+        }
+        if current == .notRegistered || current == .notFound {
+            try await client.register()
+            defaults.set(registrationVersion, forKey: DefaultsKey.registeredVersion)
+        }
+    }
+
+    private func unregister() async throws {
+        let current = await client.status()
+        if current == .enabled || current == .requiresApproval {
+            try await client.unregister()
+        }
+        defaults.removeObject(forKey: DefaultsKey.registeredVersion)
     }
 
     func openSystemSettings() {

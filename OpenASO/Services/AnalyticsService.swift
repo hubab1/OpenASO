@@ -13,16 +13,18 @@ enum MCPServerPort {
 
 struct BackgroundRefreshRunRecord: Codable, Equatable, Sendable {
   let scheduledFor: Date
-  let finishedAt: Date
-  let disposition: String
-  let plannedAppCount: Int
-  let completedAppCount: Int
+  var finishedAt: Date
+  var disposition: String
+  var plannedAppCount: Int
+  var completedAppCount: Int
   let successfulAppCount: Int
   let partialFailureAppCount: Int
   let failedAppCount: Int
   let issueMessage: String?
   /// Keywords of research projects. Nil if there were none.
   let research: HeadlessRefreshResearchCounts?
+  /// The apps that were not fully updated. Nil in records of older versions, which did not keep them.
+  var failedApps: [FailedAppRefresh]?
 
   init(summary: HeadlessRefreshRunSummary) {
     scheduledFor = summary.scheduledFor
@@ -35,6 +37,7 @@ struct BackgroundRefreshRunRecord: Codable, Equatable, Sendable {
     failedAppCount = summary.failedAppCount
     issueMessage = summary.issue?.message
     research = summary.research.planned > 0 ? summary.research : nil
+    failedApps = summary.failedApps
   }
 
   init(
@@ -129,7 +132,7 @@ final class AppSettingsStore {
     self.popularityContextStorefrontCode = Self.normalizedStorefrontCode(
       storedPopularityContextStorefrontCode)
     self.isAutomaticRefreshEnabled = storedIsEnabled ?? Self.defaultIsAutomaticRefreshEnabled
-    self.refreshTimeMinutes = Self.normalized(
+    self.refreshTimeMinutes = Self.fullHour(
       minutes: storedMinutes ?? Self.defaultRefreshTimeMinutes)
     self.lastRefreshTriggeredAt = storedLastRefreshTriggeredAt
     self.lastAutomaticRefreshClaimedAt = migratedLastAutomaticRefreshClaimedAt
@@ -187,41 +190,15 @@ final class AppSettingsStore {
     refreshTimeMinutes / 60
   }
 
-  var refreshMinute: Int {
-    refreshTimeMinutes % 60
-  }
-
   func setAutomaticRefreshEnabled(_ isEnabled: Bool) {
     defaults.set(isEnabled, forKey: DefaultsKey.isAutomaticRefreshEnabled)
     isAutomaticRefreshEnabled = isEnabled
   }
 
-  func saveRefreshTime(hour: Int, minute: Int) {
-    let minutes = Self.normalized(minutes: hour * 60 + minute)
+  func saveRefreshHour(_ hour: Int) {
+    let minutes = Self.fullHour(minutes: hour * 60)
     defaults.set(minutes, forKey: DefaultsKey.refreshTimeMinutes)
     refreshTimeMinutes = minutes
-  }
-
-  func saveRefreshTime(from date: Date, calendar: Calendar = .current) {
-    let components = calendar.dateComponents([.hour, .minute], from: date)
-    saveRefreshTime(
-      hour: components.hour ?? Self.defaultRefreshTimeMinutes / 60,
-      minute: components.minute ?? 0
-    )
-  }
-
-  func refreshTimeDate(relativeTo referenceDate: Date = .now, calendar: Calendar = .current) -> Date
-  {
-    let decision = DailyRefreshDuePolicy.evaluate(
-      configuration: DailyRefreshScheduleConfiguration(
-        isAutomaticRefreshEnabled: true,
-        refreshTimeMinutes: refreshTimeMinutes
-      ),
-      lastClaimedAt: nil,
-      now: referenceDate,
-      calendar: calendar
-    )
-    return decision.dueSlot?.scheduledFor ?? decision.nextCheckAt ?? referenceDate
   }
 
   func hasTriggeredRefresh(on date: Date, calendar: Calendar = .current) -> Bool {
@@ -332,8 +309,10 @@ final class AppSettingsStore {
     mcpServerPort = normalizedPort
   }
 
-  private static func normalized(minutes: Int) -> Int {
-    min(max(minutes, 0), (24 * 60) - 1)
+  /// The background item runs at the start of each hour. Minutes that an older version saved would
+  /// start the refresh an hour later than promised.
+  private static func fullHour(minutes: Int) -> Int {
+    min(max(minutes, 0) / 60, 23) * 60
   }
 
   private static func loadBackgroundRefreshRun(
