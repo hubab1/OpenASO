@@ -122,7 +122,13 @@ final class AppMetadataRefreshProgressStore {
         let presentationScope: PresentationScope
         var storefronts: [StorefrontRow]
         var result: AppMetadataRefreshResult?
-        var message: String?
+        /// Why it could not finish.
+        var error: ErrorText?
+
+        /// The countries that another try has to load. Some of the information may be there already.
+        var openStorefronts: [String] {
+            storefronts.filter { $0.state != .completed(.succeeded) }.map(\.storefront)
+        }
 
         var completedStorefrontCount: Int {
             storefronts.count {
@@ -131,10 +137,6 @@ final class AppMetadataRefreshProgressStore {
             }
         }
     }
-
-    static let cancellationMessage = "Stopped; changes already completed may have been kept."
-    static let interruptedStorefrontMessage =
-        "Stopped while this storefront was refreshing. Some changes may already have been kept."
 
     private(set) var status: Status = .idle
     private(set) var batch: Batch?
@@ -145,6 +147,14 @@ final class AppMetadataRefreshProgressStore {
 
     @ObservationIgnored
     private var revisionHandler: RevisionHandler
+
+    /// Called with an app when some of its information was saved.
+    @ObservationIgnored
+    var didUpdate: (_ appStoreID: Int64) -> Void = { _ in }
+
+    /// Takes a result without problems off the screen.
+    @ObservationIgnored
+    private let resultTimer = ResultTimer()
 
     @ObservationIgnored
     private var refreshTask: Task<Void, Never>?
@@ -222,7 +232,7 @@ final class AppMetadataRefreshProgressStore {
             presentationScope: presentationScope,
             storefronts: [],
             result: nil,
-            message: nil
+            error: nil
         )
 
         let operation = refreshOperation
@@ -266,14 +276,24 @@ final class AppMetadataRefreshProgressStore {
         return true
     }
 
+    /// Loads only the countries that are not up to date.
     @discardableResult
     func retry() -> Bool {
         guard status.isTerminal, let batch else { return false }
-        clearTerminalBatch()
-        return start(
-            batch.request,
-            presentationScope: batch.presentationScope
+        let openStorefronts = batch.openStorefronts
+        let request = openStorefronts.isEmpty ? batch.request : AppMetadataRefreshRequest(
+            appStoreID: batch.request.appStoreID,
+            requestedStorefronts: openStorefronts,
+            includesDefaultStorefront: false,
+            includesTrackedStorefronts: false
         )
+        clearTerminalBatch()
+        return start(request, presentationScope: batch.presentationScope)
+    }
+
+    /// Keeps the result as long as the pointer is over it.
+    func holdResult(_ isHeld: Bool) {
+        resultTimer.hold(isHeld)
     }
 
     @discardableResult
@@ -340,7 +360,7 @@ final class AppMetadataRefreshProgressStore {
         }
         batch.storefronts = result.storefronts.map(StorefrontRow.completed)
         batch.result = result
-        batch.message = nil
+        batch.error = nil
         self.batch = batch
 
         status = switch result.status {
@@ -349,6 +369,7 @@ final class AppMetadataRefreshProgressStore {
         case .failed: .failed
         }
         endGeneration(generation)
+        if status == .succeeded { clearSoon() }
     }
 
     private func finishFailure(_ error: Error, generation: UUID) {
@@ -367,20 +388,22 @@ final class AppMetadataRefreshProgressStore {
         if hadActiveStorefront {
             bumpRevision(for: batch.request.appStoreID)
         }
-        batch.message = Self.failureMessage(for: error)
+        batch.error = ErrorText(error)
         self.batch = batch
         status = .failed
         endGeneration(generation)
     }
 
     private func finishCancellation(generation: UUID) {
-        guard activeGeneration == generation, var batch else { return }
+        guard activeGeneration == generation else { return }
         markUnfinishedRowsForCancellation()
-        batch = self.batch ?? batch
-        batch.message = Self.cancellationMessage
-        self.batch = batch
         status = .cancelled
         endGeneration(generation)
+        clearSoon()
+    }
+
+    private func clearSoon() {
+        resultTimer.start { [weak self] in _ = self?.dismiss() }
     }
 
     private func markUnfinishedRowsForCancellation() {
@@ -408,6 +431,7 @@ final class AppMetadataRefreshProgressStore {
             return
         }
         bumpRevision(for: appStoreID)
+        didUpdate(appStoreID)
     }
 
     private func bumpRevision(for appStoreID: Int64) {
@@ -424,20 +448,12 @@ final class AppMetadataRefreshProgressStore {
     }
 
     private func clearTerminalBatch() {
+        resultTimer.stop()
         activeGeneration = nil
         refreshTask = nil
         revisionedStorefronts = []
         batch = nil
         status = .idle
-    }
-
-    private static func failureMessage(for error: Error) -> String {
-        if let localizedError = error as? LocalizedError,
-           let description = localizedError.errorDescription,
-           !description.isEmpty {
-            return description
-        }
-        return String(describing: error)
     }
 }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The running work and its results, above the button "Add App".
+/// The running work and its results, above the button "Add App". Every window shows the same.
 ///
 /// Progress changes many times a second. These views keep that away from the
 /// rest of the sidebar.
@@ -10,8 +10,9 @@ struct SidebarActivityView: View {
     let trackedApps: [TrackedApp]
 
     var body: some View {
-        SidebarMetadataRefreshActivityView(trackedApps: trackedApps)
-        SidebarRefreshActivityView()
+        SidebarRefreshCard()
+        SidebarRefreshProblemCards(trackedApps: trackedApps)
+        SidebarInformationCard()
         ScreenshotDownloadStatusView(progressStore: services.screenshotDownloadProgressStore, placement: .sidebar)
     }
 }

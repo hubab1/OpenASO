@@ -263,6 +263,20 @@ struct RankingRefreshCoordinatorTests {
             RankingRefreshProgressValue(completed: 2, total: 3, failureCount: 2),
             RankingRefreshProgressValue(completed: 3, total: 3, failureCount: 2),
         ])
+
+        // A check that works takes the reason away.
+        _ = await RankingRefreshCoordinator(
+            rankingProvider: QueryRankingProvider(responses: [
+                QueryRankingProvider.key(term: "pages", storefront: "us", platform: .iphone): .page(
+                    SearchRankingPage(items: [rankingItem(position: 1, appStoreID: 998, platform: .iphone)], source: .iTunesFallback)
+                ),
+            ]),
+            appCatalogService: AppCatalogService(appResolver: StubAppResolver())
+        ).refresh(tracks: [fixture.firstTrack, fixture.secondTrack], in: modelContext)
+        let laterStatuses = try TrackedKeywordRefreshStatusStore.snapshots(
+            for: [fixture.firstTrack.identityKey, fixture.secondTrack.identityKey], in: modelContext
+        )
+        #expect(laterStatuses.values.allSatisfy { $0.rankingMessage == nil })
     }
 
     @Test

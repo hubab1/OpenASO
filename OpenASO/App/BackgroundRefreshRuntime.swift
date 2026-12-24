@@ -66,13 +66,7 @@ enum BackgroundRefreshRuntime {
             }
 
             let summary = await services.runAutomaticHeadlessRefresh(
-                HeadlessRefreshRunRequest(
-                    scheduledFor: claim.scheduledFor,
-                    refreshRatingsAndReviews: claim.refreshRatingsAndReviews
-                )
-            )
-            settingsStore.recordBackgroundRefreshRun(
-                BackgroundRefreshRunRecord(summary: summary)
+                HeadlessRefreshRunRequest(claim), recordsIn: settingsStore
             )
             switch summary.disposition {
             case .failure, .cancelled, .rejectedRequestConflict:
@@ -83,12 +77,17 @@ enum BackgroundRefreshRuntime {
         } catch {
             let message = (error as? PersistentStoreError)?.diagnosticReport
                 ?? OpenASOError.map(error).localizedDescription
-            settingsStore.recordBackgroundRefreshRun(BackgroundRefreshRunRecord(
-                scheduledFor: claim.scheduledFor,
-                finishedAt: .now,
-                disposition: .failure,
-                issueMessage: message
-            ))
+            // The apps of the first try stay on record. They are more useful than a second reason.
+            if case .failedApps = claim.retry {
+                settingsStore.updateBackgroundRefreshRun { $0.finishedAt = .now }
+            } else {
+                settingsStore.recordBackgroundRefreshRun(BackgroundRefreshRunRecord(
+                    scheduledFor: claim.scheduledFor,
+                    finishedAt: .now,
+                    disposition: .failure,
+                    issueMessage: message
+                ))
+            }
             writeError("OpenASO background refresh failed: \(message)")
             return 1
         }

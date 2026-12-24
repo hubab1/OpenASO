@@ -30,24 +30,33 @@ struct ScreenshotDownloadSummary: Equatable, Sendable {
         return savedCount > 0 ? .incomplete : .failed
     }
 
+    /// Whether something is missing that another try may load.
+    var isIncomplete: Bool { outcome == .incomplete || outcome == .failed }
+
     var message: String {
-        let saved = savedCount > 0 ? "\(DisplayText.count(savedCount, "screenshot")) saved" : "No screenshots saved"
-        if wasStopped { return "Stopped. \(saved)." }
+        sentences.count == 1 && !wasStopped
+            ? String(sentences[0].dropLast()) : sentences.joined(separator: " ")
+    }
+
+    /// The parts of `message` as full sentences.
+    var sentences: [String] {
+        let saved = savedCount > 0 ? "\(DisplayText.count(savedCount, "screenshot")) saved." : "No screenshots saved."
+        if wasStopped { return ["Stopped. \(saved)"] }
 
         var sentences = [saved]
         if failedCount > 0 {
-            sentences.append("\(failedCount.formatted()) could not be loaded")
+            sentences.append("\(failedCount.formatted()) could not be loaded.")
         }
         if !failedApps.isEmpty {
-            sentences.append("The App Store page of \(failedApps.englishList) could not be loaded")
+            sentences.append("The App Store page of \(failedApps.englishList) could not be loaded.")
         }
         if let error {
-            sentences.append(error.message.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+            sentences.append(error.message.hasSuffix(".") ? error.message : "\(error.message).")
         }
         if !appsWithoutScreenshots.isEmpty {
             let has = appsWithoutScreenshots.count == 1 ? "has" : "have"
-            sentences.append("\(appsWithoutScreenshots.englishList) \(has) no screenshots in this country")
+            sentences.append("\(appsWithoutScreenshots.englishList) \(has) no screenshots in this country.")
         }
-        return sentences.count == 1 ? saved : sentences.joined(separator: ". ") + "."
+        return sentences
     }
 }

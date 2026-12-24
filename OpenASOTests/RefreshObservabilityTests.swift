@@ -562,6 +562,14 @@ struct RefreshObservabilityTests {
             storefrontCodes: [" US ", "us"],
             httpClient: base
         )
+        // The reasons of an earlier check go when this one works.
+        try await fixture.backgroundModelStore.write { modelContext in
+            for track in try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>()) {
+                try TrackedKeywordRefreshStatusStore.set(
+                    "Your Mac is offline.", domain: .ranking, for: track, updatedAt: .now.addingTimeInterval(-60), in: modelContext
+                )
+            }
+        }
 
         let result = await fixture.service.refresh(fixture.request)
         let summary = try #require(await fixture.recorder.completedSummaries().only)

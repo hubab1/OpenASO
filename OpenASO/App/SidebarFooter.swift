@@ -45,6 +45,7 @@ struct SidebarFooter: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
+        .followsDailyRefresh()
     }
 }
 

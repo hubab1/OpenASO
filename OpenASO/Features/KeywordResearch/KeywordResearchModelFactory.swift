@@ -32,7 +32,7 @@ struct KeywordResearchModelFactory {
             isPopularityConnected: { services.hasAppleAdsPopularityConnection },
             findPopularityApp: { try await Self.findPopularityApp(services: services) },
             refreshCopiedKeywords: { plan in
-                guard let refreshService = services.appDetailRefreshService else {
+                guard services.appDetailRefreshService != nil else {
                     throw OpenASOError.providerUnavailable(
                         "Tracked keyword refresh is unavailable."
                     )
@@ -57,7 +57,7 @@ struct KeywordResearchModelFactory {
                     appleAdsWebSession: services.appleAdsWebSessionStore.recoverSessionIfNeeded(),
                     appStoreConnectCredentials: services.appStoreConnectCredentialStore.credentials
                 )
-                let result = await refreshService.refresh(request)
+                let result = await services.appRefresh.refresh(request, services: services)
                 services.markBackgroundModelStoreChanged()
                 let checkedCount = result.keywordOutcomes.count { $0.error == nil }
                 return KeywordResearchPostCopyRefreshSummary(

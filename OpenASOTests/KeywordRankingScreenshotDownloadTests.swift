@@ -229,6 +229,7 @@ struct ScreenshotDownloadProgressStoreTests {
         try await eventually { !store.isDownloading }
         #expect(runs == 1)
         #expect(store.activeDownload?.phase == .finished(ScreenshotDownloadSummary(savedCount: 2)))
+        #expect(store.isCardVisible)
 
         store.tryAgain()
         #expect(store.isDownloading)
@@ -236,6 +237,7 @@ struct ScreenshotDownloadProgressStoreTests {
         #expect(runs == 2)
         store.close()
         #expect(store.activeDownload == nil)
+        #expect(!store.isCardVisible)
         store.tryAgain()
         #expect(!store.isDownloading)
     }
@@ -249,6 +251,7 @@ struct ScreenshotDownloadProgressStoreTests {
         }
 
         store.stop()
+        #expect(store.isStopping)
         try await eventually { !store.isDownloading }
 
         #expect(store.activeDownload?.phase == .finished(ScreenshotDownloadSummary(savedCount: 1, wasStopped: true)))

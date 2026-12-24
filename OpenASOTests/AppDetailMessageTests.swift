@@ -46,6 +46,18 @@ struct AppDetailMessageTests {
     }
 
     @Test
+    func theKeywordsPageSaysThatTheInformationIsOld() {
+        let failure = FailedAppRefresh(
+            appStoreID: 1, name: "Budget", error: .networkUnavailable, parts: .init(includesInformation: true)
+        )
+        let message = AppDetailMessage.forKeywords(
+            problem: AppRefreshProblem(failure), loadError: nil, failures: nil, appleAds: .missing, offersAppleAds: true
+        )
+        #expect(message == .informationNotRefreshed(ErrorText(OpenASOError.networkUnavailable)))
+        #expect(message?.isInSidebar == true)
+    }
+
+    @Test
     func theRatingsPageOnlySpeaksAboutRatings() {
         #expect(AppDetailMessage.forRatings(problem: nil) == nil)
         let offline = AppRefreshProblem(OpenASOError.networkUnavailable)

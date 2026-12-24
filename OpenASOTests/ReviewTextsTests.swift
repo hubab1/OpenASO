@@ -224,7 +224,7 @@ struct ReviewEmptyStateTests {
         func progress(_ status: AppRefreshStepStatus, phase: AppRefreshPhase = .refreshingReviews, total: Int = 10) -> AppRefreshProgress {
             let none = AppRefreshStepProgress.pending(total: 0)
             return AppRefreshProgress(
-                id: UUID(), appStoreID: 1, appName: "Granola", trigger: "manual", startedAt: .now, phase: phase,
+                id: UUID(), jobID: nil, appStoreID: 1, appName: "Granola", trigger: "manual", startedAt: .now, phase: phase,
                 keywordProgress: none, metricsProgress: none, ratingsProgress: none,
                 reviewsProgress: AppRefreshStepProgress(status: status, completed: 3, total: total, failureCount: 0)
             )

@@ -158,7 +158,7 @@ struct AppMetadataRefreshProgressStoreTests {
         await store.waitForCurrentBatch()
 
         #expect(store.status == .failed)
-        #expect(store.batch?.message == "The refresh could not be prepared.")
+        #expect(store.batch?.error?.message == "The refresh could not be prepared.")
         #expect(store.batch?.storefronts.isEmpty == true)
         #expect(store.batch?.request == request)
 
@@ -264,7 +264,7 @@ struct AppMetadataRefreshProgressStoreTests {
         await store.waitForCurrentBatch()
 
         #expect(store.status == .cancelled)
-        #expect(store.batch?.message == AppMetadataRefreshProgressStore.cancellationMessage)
+        #expect(store.batch?.error == nil)
         #expect(store.batch?.storefronts.isEmpty == true)
         #expect(revisions.events == [
             MetadataRevisionEvent(appStoreID: appStoreID, revision: 1),
@@ -306,9 +306,6 @@ struct AppMetadataRefreshProgressStoreTests {
         #expect(store.batch?.storefronts[2].providers.allSatisfy {
             $0.state == .notStarted
         } == true)
-        #expect(AppMetadataRefreshProgressStore.interruptedStorefrontMessage.contains(
-            "may already have been kept"
-        ))
         #expect(store.revision(for: appStoreID) == 2)
 
         let lateJP = makeOutcome(storefront: "jp")
@@ -394,6 +391,61 @@ struct AppMetadataRefreshProgressStoreTests {
         await store.waitForCurrentBatch()
         #expect(store.status == .succeeded)
         #expect(store.batch?.storefronts.map(\.storefront) == ["jp"])
+    }
+
+    @Test
+    func anotherTryLoadsOnlyTheCountriesThatAreMissing() async {
+        let controller = ControlledMetadataRefreshOperation()
+        let store = makeStore(controller: controller)
+        var updatedApps: [Int64] = []
+        store.didUpdate = { updatedApps.append($0) }
+
+        #expect(store.start(AppMetadataRefreshRequest(appStoreID: appStoreID)))
+        await controller.waitForInvocation(at: 0)
+        let failure = AppMetadataRefreshProviderOutcome.failed(makeFailure(provider: .appStoreWeb))
+        await controller.succeed(makeResult(appStoreID: appStoreID, storefronts: [
+            makeOutcome(storefront: "us"), makeOutcome(storefront: "de", appStoreWeb: failure),
+            makeOutcome(storefront: "fr", iTunesLookup: failure, appStoreWeb: failure)
+        ]), invocation: 0)
+        await store.waitForCurrentBatch()
+        #expect(updatedApps == [appStoreID, appStoreID])
+
+        let texts = AppMetadataRefreshTexts(batch: store.batch!, status: store.status, appName: "Granola - AI Meeting Notes")
+        #expect(texts.title == "Granola")
+        #expect(texts.text == "App Store information is not complete in 2 of 3 countries")
+        #expect(texts.reasons == [ErrorText(OpenASOError.networkUnavailable).message])
+        #expect(texts.details?.hasPrefix("Germany: ") == true)
+        #expect(store.problemText(ofApp: appStoreID)?.isEmpty == false)
+        #expect(store.problemText(ofApp: appStoreID + 1) == nil)
+
+        #expect(store.retry())
+        #expect(store.batch?.request == AppMetadataRefreshRequest(
+            appStoreID: appStoreID, requestedStorefronts: ["de", "fr"],
+            includesDefaultStorefront: false, includesTrackedStorefronts: false
+        ))
+        await controller.waitForInvocation(at: 1)
+        await controller.fail(MetadataProgressStoreTestError.setup, invocation: 1)
+        await store.waitForCurrentBatch()
+    }
+
+    @Test
+    func theCardCountsCountries() async {
+        let controller = ControlledMetadataRefreshOperation()
+        let store = makeStore(controller: controller)
+        func text() -> String? { AppMetadataRefreshTexts(batch: store.batch!, status: store.status, appName: "Granola").text }
+
+        #expect(store.start(AppMetadataRefreshRequest(appStoreID: appStoreID)))
+        await controller.waitForInvocation(at: 0)
+        #expect(text() == "Granola")
+        await controller.send(.batchStarted(appStoreID: appStoreID, storefronts: ["us", "de"]), to: 0)
+        await controller.send(.storefrontFinished(outcome: makeOutcome(storefront: "us"), completed: 1, total: 2), to: 0)
+        #expect(text() == "Granola: 1 of 2 countries")
+
+        store.cancel()
+        #expect(text() == "Stopping")
+        await controller.cancel(invocation: 0)
+        await store.waitForCurrentBatch()
+        #expect(text() == "Stopped. App Store information of 1 of 2 countries updated.")
     }
 
     @Test

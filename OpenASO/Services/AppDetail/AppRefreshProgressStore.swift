@@ -15,27 +15,6 @@ enum AppRefreshPhase: Sendable {
     case completed
     case failed
 
-    var title: String {
-        switch self {
-        case .preparing:
-            return "Preparing refresh"
-        case .refreshingKeywords:
-            return "Refreshing keywords"
-        case .refreshingMetrics:
-            return "Refreshing metrics"
-        case .refreshingRatings:
-            return "Refreshing ratings"
-        case .refreshingReviews:
-            return "Refreshing reviews"
-        case .finishing:
-            return "Finishing refresh"
-        case .completed:
-            return "Refresh complete"
-        case .failed:
-            return "Refresh failed"
-        }
-    }
-
     var isRunning: Bool {
         self != .completed && self != .failed
     }
@@ -54,21 +33,6 @@ enum AppRefreshStepStatus: Sendable {
     case completed
     case skipped
     case failed
-
-    var title: String {
-        switch self {
-        case .pending:
-            return "Pending"
-        case .running:
-            return "Running"
-        case .completed:
-            return "Done"
-        case .skipped:
-            return "Skipped"
-        case .failed:
-            return "Failed"
-        }
-    }
 }
 
 struct AppRefreshStepProgress: Sendable {
@@ -80,46 +44,12 @@ struct AppRefreshStepProgress: Sendable {
     static func pending(total: Int) -> AppRefreshStepProgress {
         AppRefreshStepProgress(status: total > 0 ? .pending : .skipped, completed: 0, total: total, failureCount: 0)
     }
-
-    var isVisible: Bool {
-        total > 0 || status != .skipped
-    }
-
-    static func combined(_ progresses: [AppRefreshStepProgress]) -> AppRefreshStepProgress {
-        let visibleProgresses = progresses.filter(\.isVisible)
-        let total = progresses.reduce(0) { $0 + $1.total }
-        let completed = progresses.reduce(0) { $0 + $1.completed }
-        let failureCount = progresses.reduce(0) { $0 + $1.failureCount }
-
-        guard total > 0 || !visibleProgresses.isEmpty else {
-            return .pending(total: 0)
-        }
-
-        let statuses = visibleProgresses.map(\.status)
-        let status: AppRefreshStepStatus
-        if statuses.contains(.failed) {
-            status = .failed
-        } else if statuses.contains(.running) {
-            status = .running
-        } else if statuses.contains(.pending) {
-            status = .pending
-        } else if statuses.contains(.completed) {
-            status = .completed
-        } else {
-            status = .skipped
-        }
-
-        return AppRefreshStepProgress(
-            status: status,
-            completed: completed,
-            total: total,
-            failureCount: failureCount
-        )
-    }
 }
 
 struct AppRefreshProgress: Identifiable, Sendable {
     let id: UUID
+    /// The card that shows it.
+    let jobID: UUID?
     let appStoreID: Int64
     let appName: String
     let trigger: String
@@ -133,10 +63,6 @@ struct AppRefreshProgress: Identifiable, Sendable {
     var completedAt: Date?
     var errorMessage: String?
 
-    var keywordAndMetricsProgress: AppRefreshStepProgress {
-        AppRefreshStepProgress.combined([keywordProgress, metricsProgress])
-    }
-
     var completedUnits: Int {
         keywordProgress.completed + metricsProgress.completed + ratingsProgress.completed + reviewsProgress.completed
     }
@@ -146,6 +72,10 @@ struct AppRefreshProgress: Identifiable, Sendable {
     }
 }
 
+/// The refreshes that run or wait, and what they have done.
+///
+/// The numbers change many times a second. Only the small views that show them read
+/// `activeRefresh` and `fraction`.
 @MainActor
 @Observable
 final class AppRefreshProgressStore: Sendable {
@@ -155,27 +85,99 @@ final class AppRefreshProgressStore: Sendable {
         didSet {
             let isRunning = activeRefresh?.phase.isRunning == true
             if isRunning != isRefreshRunning { isRefreshRunning = isRunning }
+            if let jobID = activeRefresh?.jobID, jobID != activeJobID { activeJobID = jobID }
+            updateFraction()
         }
     }
     private(set) var isRefreshRunning = false
-    private(set) var pendingKeywordTrackCountsByAppStoreID: [Int64: Int] = [:]
     private(set) var pendingAppRefreshCount = 0
+
+    /// In the order in which people started them.
+    private(set) var jobs: [RefreshJob] = [] {
+        didSet { if hasJobs == jobs.isEmpty { hasJobs = !jobs.isEmpty } }
+    }
+    /// Changes less often than `jobs`.
+    private(set) var hasJobs = false
+    /// What the last job has done, for a few seconds.
+    private(set) var result: RefreshJobResult?
+    /// How much of `currentJob` is done. Never goes back, although the number of steps can grow.
+    private(set) var fraction: Double?
+
+    private var activeJobID: UUID?
+    @ObservationIgnored private var fractionJobID: UUID?
+    @ObservationIgnored private var stoppedResult: RefreshJobResult?
+    @ObservationIgnored private let resultTimer = ResultTimer()
 
     @ObservationIgnored
     private var clearTask: Task<Void, Never>?
 
-    var pendingKeywordTrackCount: Int {
-        pendingKeywordTrackCountsByAppStoreID.values.reduce(0, +)
+    /// The job whose requests are being sent. A more important one can go first in between.
+    var currentJob: RefreshJob? {
+        jobs.first { $0.id == activeJobID } ?? jobs.first
     }
 
-    func queuePendingKeywordAddition(appStoreID: Int64, trackCount: Int) {
-        guard trackCount > 0 else { return }
-        pendingKeywordTrackCountsByAppStoreID[appStoreID, default: 0] += trackCount
+    var waitingJobs: [RefreshJob] {
+        let currentID = currentJob?.id
+        return jobs.filter { $0.id != currentID }
     }
 
-    func clearPendingKeywordAdditions(appStoreID: Int64) {
-        pendingKeywordTrackCountsByAppStoreID[appStoreID] = nil
+    // MARK: - Jobs
+
+    func begin(_ job: RefreshJob) {
+        resultTimer.stop()
+        result = nil
+        stoppedResult = nil
+        jobs.append(job)
+        updateFraction()
     }
+
+    func update(_ jobID: UUID, _ change: (inout RefreshJob) -> Void) {
+        guard let index = jobs.firstIndex(where: { $0.id == jobID }) else { return }
+        change(&jobs[index])
+        updateFraction()
+    }
+
+    /// Takes the card away, or shows for a few seconds what was done.
+    func end(_ jobID: UUID, result: RefreshJobResult?) {
+        jobs.removeAll { $0.id == jobID }
+        if activeJobID == jobID { activeJobID = nil }
+        updateFraction()
+        // "Stop" ends all jobs, and the running one first. Those that only waited have nothing to say.
+        if result?.wasStopped == true, stoppedResult == nil { stoppedResult = result }
+        guard jobs.isEmpty else { return }
+        let shownResult = stoppedResult ?? result
+        stoppedResult = nil
+        guard let shownResult else { return }
+        self.result = shownResult
+        resultTimer.start { [weak self] in self?.result = nil }
+    }
+
+    func closeResult() {
+        resultTimer.stop()
+        result = nil
+    }
+
+    /// Keeps the result as long as the pointer is over it.
+    func holdResult(_ isHeld: Bool) {
+        resultTimer.hold(isHeld)
+    }
+
+    /// How far the daily refresh is, which plans its apps itself.
+    func showDaily(_ snapshot: HeadlessRefreshSnapshot) {
+        guard let activeRun = snapshot.activeRun, let job = jobs.first(where: { $0.kind == .daily }) else { return }
+        update(job.id) { $0.daily = activeRun }
+    }
+
+    private func updateFraction() {
+        let job = currentJob
+        let isSameJob = job?.id == fractionJobID
+        fractionJobID = job?.id
+        let newFraction = job?.fraction(activeRefresh)
+        let shownFraction = isSameJob ? [fraction, newFraction].compactMap(\.self).max() : newFraction
+        if shownFraction != fraction { fraction = shownFraction }
+    }
+
+    // MARK: - Progress
 
     func queuePendingAppRefresh() {
         pendingAppRefreshCount += 1
@@ -200,6 +202,7 @@ final class AppRefreshProgressStore: Sendable {
             && request.app.bundleID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         activeRefresh = AppRefreshProgress(
             id: refreshID,
+            jobID: RefreshJob.currentID,
             appStoreID: request.app.appStoreID,
             appName: request.app.name,
             trigger: request.trigger,
@@ -215,16 +218,18 @@ final class AppRefreshProgressStore: Sendable {
         return refreshID
     }
 
-    @discardableResult
-    func beginAppleAdsPopularityRefresh(total: Int) -> UUID {
+    /// Popularity alone does not wait for other refreshes. While one of them runs, the card keeps showing that one.
+    func beginPopularityRefresh(appStoreID: Int64 = 0, appName: String = "", total: Int) -> UUID {
+        let refreshID = UUID()
+        guard !isRefreshRunning else { return refreshID }
         clearTask?.cancel()
         clearTask = nil
 
-        let refreshID = UUID()
         activeRefresh = AppRefreshProgress(
             id: refreshID,
-            appStoreID: 0,
-            appName: "Apple Ads popularity",
+            jobID: RefreshJob.currentID,
+            appStoreID: appStoreID,
+            appName: appName,
             trigger: "apple_ads_connection",
             startedAt: .now,
             phase: .refreshingMetrics,

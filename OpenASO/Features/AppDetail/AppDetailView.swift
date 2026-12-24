@@ -8,7 +8,6 @@ struct AppDetailView: View {
     let trackedApp: TrackedApp
 
     @State private var options = AppDetailOptions()
-    @State private var refresh = AppDetailRefreshModel()
     @State private var transfer = AppDetailTransfer()
     @State private var hasRoomForChart = false
 
@@ -18,6 +17,7 @@ struct AppDetailView: View {
     private nonisolated static let minHeightForChart: CGFloat = 850
 
     var body: some View {
+        let refresh = services.appRefresh
         let app = AppDetailRefreshAppSnapshot(trackedApp)
         let workspace = services.keywordWorkspaces.workspace(for: app.appStoreID)
 

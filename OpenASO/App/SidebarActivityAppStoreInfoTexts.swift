@@ -1,190 +1,90 @@
-import SwiftUI
+import Foundation
 
-extension SidebarMetadataRefreshProgressView {
-    func statusTitle(
-        for batch: AppMetadataRefreshProgressStore.Batch
-    ) -> String {
-        if activity == .competitors {
-            return competitorStatusTitle
+/// What the card about App Store information says.
+struct AppMetadataRefreshTexts: Equatable {
+    let title: String
+    let text: String?
+    var reasons: [String] = []
+    /// One line per country, when they do not all have the same reason.
+    var details: String?
+
+    init(
+        batch: AppMetadataRefreshProgressStore.Batch, status: AppMetadataRefreshProgressStore.Status, appName: String
+    ) {
+        let name = DisplayText.shortAppName(appName)
+        let total = batch.storefronts.count
+        let progress = "\(batch.completedStorefrontCount.formatted()) of \(DisplayText.count(total, "country", "countries"))"
+
+        guard !status.isRunning else {
+            title = batch.presentationScope == .trackedApp
+                ? "Refreshing App Store Information" : "Refreshing Competitor Information"
+            text = status == .cancelling ? "Stopping" : total == 0 ? name : "\(name): \(progress)"
+            return
         }
-
-        switch store.status {
-        case .idle:
-            return "Ready"
-        case .preparing:
-            return "Preparing App Store refresh"
-        case .refreshing:
-            return "Refreshing \(batch.completedStorefrontCount) of \(batch.storefronts.count) storefronts"
-        case .cancelling:
-            return "Stopping refresh"
-        case .succeeded:
-            return "Updated: \(completedStorefronts(in: batch))"
-        case .partial:
-            return "Updated with warnings: \(completedStorefronts(in: batch))"
-        case .failed:
-            return "App Store information was not updated"
+        title = name
+        switch status {
         case .cancelled:
-            return "Refresh stopped"
+            text = total == 0 ? "Stopped." : "Stopped. App Store information of \(progress) updated."
+        case .partial, .failed:
+            text = Self.summary(of: batch)
+            let failures = Self.failures(in: batch)
+            let messages = [batch.error?.message].compactMap(\.self) + failures.map(\.reason.message)
+            reasons = messages.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+            details = Self.details(batch: batch, failures: failures)
+        default:
+            text = "App Store information updated"
         }
     }
 
-    private var competitorStatusTitle: String {
-        switch store.status {
-        case .idle:
-            return "Ready"
-        case .preparing:
-            return "Preparing competitor refresh"
-        case .refreshing:
-            return "Refreshing competitor data"
-        case .cancelling:
-            return "Stopping competitor refresh"
-        case .succeeded:
-            return "Competitor data updated"
-        case .partial:
-            return "Competitor data updated with warnings"
-        case .failed:
-            return "Competitor data was not updated"
-        case .cancelled:
-            return "Competitor refresh stopped"
+    private static func summary(of batch: AppMetadataRefreshProgressStore.Batch) -> String {
+        let total = batch.storefronts.count
+        let open = batch.openStorefronts.count
+        let hasNothing = !batch.storefronts.contains {
+            $0.state == .completed(.succeeded) || $0.state == .completed(.partial)
+        }
+        if hasNothing { return "App Store information could not be updated" }
+        let isAll = open == total
+        return total == 1
+            ? "App Store information is not complete"
+            : "App Store information is not complete in \(isAll ? "" : "\(open.formatted()) of ")\(DisplayText.count(total, "country", "countries"))"
+    }
+
+    private struct Failure {
+        let country: String
+        let reason: ErrorText
+    }
+
+    /// The first reason of each country.
+    private static func failures(in batch: AppMetadataRefreshProgressStore.Batch) -> [Failure] {
+        batch.storefronts.compactMap { row in
+            row.providers.lazy.compactMap { provider -> ErrorText? in
+                if case .failed(let failure) = provider.state { ErrorText(failure.error) } else { nil }
+            }.first.map { Failure(country: StorefrontCatalog.country(row.storefront).name, reason: $0) }
         }
     }
 
-    var progressAccessibilityLabel: String {
-        switch activity {
-        case .appStoreInformation:
-            return "Refreshing App Store information for \(appName)"
-        case .competitors:
-            return "Refreshing competitor information for \(appName)"
+    private static func details(
+        batch: AppMetadataRefreshProgressStore.Batch, failures: [Failure]
+    ) -> String? {
+        let lines = failures.map { failure in
+            "\(failure.country): \([failure.reason.message, failure.reason.details].compactMap(\.self).joined(separator: " "))"
+        } + [batch.error?.details].compactMap(\.self)
+        // With one country the reason says it all.
+        guard batch.storefronts.count > 1 || failures.contains(where: { $0.reason.details != nil }) || failures.isEmpty else {
+            return nil
         }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
+}
 
-    func competitorSummary(
-        for batch: AppMetadataRefreshProgressStore.Batch
-    ) -> String {
-        switch store.status {
-        case .idle:
-            return "Ready"
-        case .preparing:
-            return "Pending"
-        case .refreshing:
-            return "\(batch.completedStorefrontCount)/\(batch.storefronts.count)"
-        case .cancelling:
-            return "Stopping"
-        case .succeeded:
-            return "Updated"
-        case .partial:
-            return "Warnings"
-        case .failed:
-            return "Failed"
-        case .cancelled:
-            return "Stopped"
-        }
-    }
+extension AppMetadataRefreshProgressStore {
+    /// Whether another try would help.
+    var hasProblem: Bool { status == .partial || status == .failed }
 
-    private func completedStorefronts(
-        in batch: AppMetadataRefreshProgressStore.Batch
-    ) -> String {
-        let codes = batch.storefronts.compactMap { storefront -> String? in
-            guard case .completed(let status) = storefront.state,
-                  status != .failed else {
-                return nil
-            }
-            return storefront.storefront.uppercased()
-        }
-        return codes.isEmpty ? "No storefronts" : codes.joined(separator: ", ")
-    }
-
-    var statusSymbol: String {
-        switch store.status {
-        case .idle, .preparing, .refreshing:
-            return "arrow.triangle.2.circlepath"
-        case .cancelling, .cancelled:
-            return "stop.circle"
-        case .succeeded:
-            return "checkmark.circle.fill"
-        case .partial:
-            return "exclamationmark.circle.fill"
-        case .failed:
-            return "xmark.circle.fill"
-        }
-    }
-
-    var statusTint: Color {
-        switch store.status {
-        case .succeeded:
-            return .green
-        case .partial, .cancelling, .cancelled:
-            return .orange
-        case .failed:
-            return .red
-        case .idle, .preparing, .refreshing:
-            return .accentColor
-        }
-    }
-
-    func storefrontSymbol(
-        for state: AppMetadataRefreshProgressStore.StorefrontRow.State
-    ) -> String {
-        switch state {
-        case .queued, .notStarted:
-            return "circle"
-        case .refreshing:
-            return "arrow.triangle.2.circlepath"
-        case .completed(.succeeded):
-            return "checkmark.circle"
-        case .completed(.partial):
-            return "exclamationmark.circle"
-        case .completed(.failed):
-            return "xmark.circle"
-        case .interruptedOutcomeUnknown:
-            return "questionmark.circle"
-        }
-    }
-
-    func storefrontStatus(
-        for state: AppMetadataRefreshProgressStore.StorefrontRow.State
-    ) -> String {
-        switch state {
-        case .queued:
-            return "Pending"
-        case .refreshing:
-            return "Refreshing"
-        case .completed(.succeeded):
-            return "Updated"
-        case .completed(.partial):
-            return "Updated with warnings"
-        case .completed(.failed):
-            return "Not updated"
-        case .notStarted:
-            return "Not started"
-        case .interruptedOutcomeUnknown:
-            return AppMetadataRefreshProgressStore.interruptedStorefrontMessage
-        }
-    }
-
-    func providerName(_ provider: AppMetadataRefreshProvider) -> String {
-        switch provider {
-        case .iTunesLookup:
-            return "iTunes"
-        case .appStoreWeb:
-            return "App Store web"
-        }
-    }
-
-    func providerStatus(
-        _ state: AppMetadataRefreshProgressStore.ProviderRow.State
-    ) -> String {
-        switch state {
-        case .queued:
-            return "Pending"
-        case .succeeded:
-            return "Updated"
-        case .failed(let failure):
-            return failure.localizedDescription
-        case .notStarted:
-            return "Not started"
-        case .outcomeUnknownMayHaveCommitted:
-            return "Stopped; changes may have been kept"
-        }
+    /// For the sign in the sidebar. Nil when the information of this app is up to date.
+    func problemText(ofApp appStoreID: Int64) -> String? {
+        guard hasProblem, let batch, batch.request.appStoreID == appStoreID else { return nil }
+        let texts = AppMetadataRefreshTexts(batch: batch, status: status, appName: "")
+        return ([texts.text].compactMap(\.self) + texts.reasons).joinedSentences
     }
 }

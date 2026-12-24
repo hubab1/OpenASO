@@ -104,6 +104,8 @@ private struct SidebarAppRow: View {
 
             Spacer(minLength: 8)
 
+            SidebarProblemSign(appStoreID: trackedApp.appStoreID)
+
             PinIconButton(
                 isPinned: trackedApp.isPinned,
                 isVisible: trackedApp.isPinned || isHovered,
