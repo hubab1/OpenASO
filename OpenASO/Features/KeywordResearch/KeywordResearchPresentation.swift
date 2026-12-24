@@ -1,15 +1,5 @@
 import Foundation
 
-struct KeywordResearchProjectPresentationPage: Equatable, Sendable {
-    let projects: [KeywordResearchProjectSnapshot]
-    let nextOffset: Int?
-}
-
-struct KeywordResearchKeywordPresentationPage: Equatable, Sendable {
-    let keywords: [KeywordResearchKeywordSnapshot]
-    let nextOffset: Int?
-}
-
 enum KeywordResearchPageLoadState: Equatable, Sendable {
     case idle
     case loading
@@ -24,35 +14,6 @@ enum KeywordResearchPageLoadState: Equatable, Sendable {
         case .idle, .loaded, .failed:
             return false
         }
-    }
-}
-
-enum KeywordResearchMutationAction: Equatable, Hashable, Sendable {
-    case createProject(UUID)
-    case updateProject(UUID)
-    case deleteProject(UUID)
-    case addKeyword(UUID)
-    case removeKeyword(UUID)
-
-    var isDestructive: Bool {
-        switch self {
-        case .deleteProject, .removeKeyword:
-            return true
-        case .createProject, .updateProject, .addKeyword:
-            return false
-        }
-    }
-}
-
-enum KeywordResearchMutationState: Equatable, Sendable {
-    case idle
-    case running(KeywordResearchMutationAction)
-    case succeeded(KeywordResearchMutationAction)
-    case failed(KeywordResearchMutationAction, KeywordResearchErrorPresentation)
-
-    var isRunning: Bool {
-        if case .running = self { return true }
-        return false
     }
 }
 
@@ -115,28 +76,6 @@ struct KeywordResearchProjectDraft: Equatable, Identifiable, Sendable {
     }
 }
 
-struct KeywordResearchKeywordDraft: Equatable, Identifiable, Sendable {
-    let id: UUID
-    var term: String
-    var storefront: String
-    var platform: AppPlatform
-    var notes: String
-
-    init(
-        id: UUID = UUID(),
-        term: String = "",
-        storefront: String = "us",
-        platform: AppPlatform = .iphone,
-        notes: String = ""
-    ) {
-        self.id = id
-        self.term = term
-        self.storefront = storefront
-        self.platform = platform
-        self.notes = notes
-    }
-}
-
 enum KeywordResearchErrorKind: String, Equatable, Hashable, Sendable {
     case validation
     case limitReached
@@ -144,14 +83,11 @@ enum KeywordResearchErrorKind: String, Equatable, Hashable, Sendable {
     case conflict
     case networkUnavailable
     case rateLimited
-    case authenticationRequired
-    case configurationChanged
     case providerUnavailable
     case unexpected
 }
 
-/// A fixed, user-facing error that deliberately omits provider payloads,
-/// identifiers, credentials, and arbitrary `localizedDescription` strings.
+/// A fixed text about an error, without the words of servers and libraries.
 struct KeywordResearchErrorPresentation: Equatable, Identifiable, Sendable {
     let kind: KeywordResearchErrorKind
     let title: String
@@ -162,95 +98,52 @@ struct KeywordResearchErrorPresentation: Equatable, Identifiable, Sendable {
 
     var accessibilityLabel: String {
         [title, message, recoverySuggestion]
-            .compactMap { $0 }
-            .joined(separator: ". ")
+            .compactMap(\.self)
+            .map { $0.last?.isPunctuation == true ? $0 : $0 + "." }
+            .joined(separator: " ")
     }
 
     static func presenting(_ error: Error) -> Self {
-        if let error = error as? KeywordResearchProjectStoreError {
-            return presenting(error)
-        }
-        if let error = error as? KeywordResearchMetricsWorkflowError {
+        switch error {
+        case let error as KeywordResearchProjectStoreError:
+            presenting(error)
+        case let error as KeywordResearchMetricsWorkflowError:
             switch error {
-            case .tooManyKeywords:
-                return limit(
-                    message: "Too many keywords were selected for one popularity refresh."
-                )
+            case .tooManyKeywords(let maximum):
+                keywordLimit(maximum)
             }
-        }
-        if let error = error as? OpenASOError {
-            return presenting(error)
-        }
-        return unexpected
-    }
-
-    static func presenting(_ issue: KeywordResearchMetricsIssue) -> Self {
-        switch issue.code {
-        case .missingContextApp:
-            return authentication(
-                message: "Choose an Apple Ads context app before refreshing popularity."
-            )
-        case .missingSession:
-            return authentication(
-                message: "Connect Apple Ads using either the Platform API or Web Access before refreshing popularity."
-            )
-        case .reconnectRequired, .sessionExpired:
-            return authentication(
-                message: "Refresh Apple Ads Web Access or connect the Platform API before refreshing popularity."
-            )
-        case .configurationChanged:
-            return Self(
-                kind: .configurationChanged,
-                title: "Settings changed",
-                message: "The popularity refresh was not applied because its settings changed.",
-                recoverySuggestion: "Start the refresh again with the current settings."
-            )
-        case .unsupportedStorefront:
-            return validation(
-                message: "Apple Ads does not support popularity for this storefront."
-            )
-        case .rateLimited:
-            return rateLimited
-        case .providerFailure:
-            return providerUnavailable
+        case let error as OpenASOError:
+            presenting(error)
+        case URLError.notConnectedToInternet:
+            presenting(OpenASOError.networkUnavailable)
+        case let error as URLError:
+            presenting(OpenASOError.providerUnavailable(error.localizedDescription))
+        default:
+            unexpected
         }
     }
 }
 
-extension KeywordResearchProjectSnapshot {
-    var keywordResearchAccessibilityLabel: String {
-        var parts = [
-            "Research project \(name)",
-            "default storefront \(defaultStorefront.uppercased())",
-            defaultPlatform.displayName,
-        ]
-        if let bundleID {
-            parts.append("bundle identifier \(bundleID)")
+extension ErrorText {
+    /// What happened to a project or its keywords, and what to do about it.
+    /// Errors nobody can explain in plain words keep their own text as details.
+    static func research(_ error: Error) -> ErrorText {
+        let presentation = KeywordResearchErrorPresentation.presenting(error)
+        let details: String? = switch presentation.kind {
+        case .providerUnavailable, .unexpected: error.localizedDescription
+        default: nil
         }
-        return parts.joined(separator: ", ")
+        return ErrorText(
+            [presentation.message, presentation.recoverySuggestion].compactMap(\.self).joined(separator: " "),
+            details: details
+        )
     }
 }
 
 extension KeywordResearchKeywordSnapshot {
+    /// The keyword with its country and device, for VoiceOver.
     var keywordResearchAccessibilityLabel: String {
-        "Keyword \(term), storefront \(storefront.uppercased()), \(platform.displayName)"
-    }
-}
-
-extension KeywordResearchRankingObservationSnapshot {
-    /// This describes app-independent result evidence and intentionally makes
-    /// no claim that the research project itself has an App Store rank.
-    var keywordResearchAccessibilityLabel: String {
-        "Shared search evidence for \(term), storefront \(storefront.uppercased()), "
-            + "\(platform.displayName), \(resultCount) results observed"
-    }
-}
-
-extension KeywordResearchMetricsOutcome {
-    var keywordResearchAccessibilityLabel: String {
-        let value = popularityScore.map(String.init) ?? "unavailable"
-        return "Shared popularity for \(term), score \(value), storefront "
-            + "\(storefront.uppercased()), \(platform.displayName)"
+        "\(term), \(StorefrontCatalog.country(storefront).name), \(platform.displayName)"
     }
 }
 
@@ -258,130 +151,96 @@ private extension KeywordResearchErrorPresentation {
     static func presenting(_ error: KeywordResearchProjectStoreError) -> Self {
         switch error {
         case .invalidName:
-            return validation(message: "Enter a valid project name.")
+            validation("The name is empty or too long.")
         case .invalidBundleID:
-            return validation(message: "Enter a valid bundle identifier or leave it blank.")
+            validation("The bundle ID is too long.")
         case .invalidStorefront:
-            return validation(message: "Choose a valid two-letter storefront.")
+            validation("Choose a country.")
         case .invalidTerm:
-            return validation(message: "Enter a valid keyword.")
+            validation("The keyword is empty or too long.")
         case .invalidNotes:
-            return validation(message: "The notes are too long.")
+            validation("The note is too long. Shorten it and try again.")
         case .invalidOffset, .invalidLimit:
-            return Self(
-                kind: .unexpected,
-                title: "Page unavailable",
-                message: "This page of research data could not be loaded.",
-                recoverySuggestion: "Reload the research workspace."
+            unexpected
+        case .projectLimitReached(let maximum):
+            Self(
+                kind: .limitReached,
+                title: "Too Many Projects",
+                message: "You already have \(maximum.formatted()) projects, which is the maximum.",
+                recoverySuggestion: "Delete one of them first."
             )
-        case .projectLimitReached:
-            return limit(message: "The research project limit has been reached.")
-        case .keywordLimitReached:
-            return limit(message: "The keyword limit for this project has been reached.")
+        case .keywordLimitReached(_, let maximum):
+            keywordLimit(maximum)
         case .projectNotFound:
-            return notFound(message: "This research project no longer exists.")
+            notFound("This project no longer exists.")
         case .keywordNotFound:
-            return notFound(message: "This research keyword no longer exists.")
-        case .keywordIdentifierConflict:
-            return conflict(
-                message: "This keyword draft identifier is already used by different research data."
-            )
+            notFound("This keyword is no longer in the project.")
+        case .keywordExists:
+            validation("This keyword is already in the project for the same country and device.")
         case .staleProjectRevision:
-            return conflict(
-                message: "This project changed after it was opened. Your change was not applied."
-            )
+            conflict("This project changed in the meantime.")
         case .staleKeywordRevision:
-            return conflict(
-                message: "This keyword changed after it was opened. Your change was not applied."
-            )
+            conflict("This keyword changed in the meantime.")
         }
     }
 
     static func presenting(_ error: OpenASOError) -> Self {
         switch error {
         case .emptyQuery:
-            return validation(message: "Enter a keyword before refreshing.")
+            validation("Enter a keyword.")
         case .invalidAppStoreID:
-            return validation(message: "The selected App Store context is invalid.")
+            validation("This App Store ID doesn't exist.")
         case .appNotFound:
-            return notFound(message: "The selected App Store app could not be found.")
+            notFound("The App Store doesn't have this app.")
         case .networkUnavailable:
-            return Self(
+            Self(
                 kind: .networkUnavailable,
-                title: "You’re offline",
-                message: "Research data could not be refreshed because the network is unavailable.",
-                recoverySuggestion: "Check the connection and try again."
+                title: "No Internet Connection",
+                message: "Your Mac is offline.",
+                recoverySuggestion: "Connect to the internet and try again."
             )
         case .rateLimited:
-            return rateLimited
-        case .decodingFailed, .unexpectedResponse, .providerUnavailable:
-            return providerUnavailable
+            Self(
+                kind: .rateLimited,
+                title: "Too Many Requests",
+                message: "The App Store got too many requests.",
+                recoverySuggestion: "Wait a few minutes and try again."
+            )
+        default:
+            Self(
+                kind: .providerUnavailable,
+                title: "No Results",
+                message: "The App Store didn't send results.",
+                recoverySuggestion: "Try again later."
+            )
         }
     }
 
-    static func validation(message: String) -> Self {
-        Self(
-            kind: .validation,
-            title: "Check the details",
-            message: message,
-            recoverySuggestion: nil
-        )
+    static func validation(_ message: String) -> Self {
+        Self(kind: .validation, title: "Check Your Input", message: message, recoverySuggestion: nil)
     }
 
-    static func limit(message: String) -> Self {
+    static func keywordLimit(_ maximum: Int) -> Self {
         Self(
             kind: .limitReached,
-            title: "Limit reached",
-            message: message,
-            recoverySuggestion: "Remove an existing item before trying again."
+            title: "Too Many Keywords",
+            message: "A project can have up to \(maximum.formatted()) keywords.",
+            recoverySuggestion: "Remove some, or start another project."
         )
     }
 
-    static func notFound(message: String) -> Self {
-        Self(
-            kind: .notFound,
-            title: "No longer available",
-            message: message,
-            recoverySuggestion: "Reload the research workspace."
-        )
+    static func notFound(_ message: String) -> Self {
+        Self(kind: .notFound, title: "Not Found", message: message, recoverySuggestion: nil)
     }
 
-    static func conflict(message: String) -> Self {
-        Self(
-            kind: .conflict,
-            title: "Review the latest changes",
-            message: message,
-            recoverySuggestion: "Reload before making another change."
-        )
+    static func conflict(_ message: String) -> Self {
+        Self(kind: .conflict, title: "Changed in the Meantime", message: message, recoverySuggestion: "Try again.")
     }
-
-    static func authentication(message: String) -> Self {
-        Self(
-            kind: .authenticationRequired,
-            title: "Apple Ads connection required",
-            message: message,
-            recoverySuggestion: "Open Settings to update the connection."
-        )
-    }
-
-    static let rateLimited = Self(
-        kind: .rateLimited,
-        title: "Try again shortly",
-        message: "The provider is temporarily rate-limiting research requests.",
-        recoverySuggestion: "Wait a moment before refreshing again."
-    )
-
-    static let providerUnavailable = Self(
-        kind: .providerUnavailable,
-        title: "Research data unavailable",
-        message: "The provider did not return usable research data.",
-        recoverySuggestion: "Try again later."
-    )
 
     static let unexpected = Self(
         kind: .unexpected,
-        title: "Research data unavailable",
-        message: "The research operation could not be completed.",
+        title: "Something Went Wrong",
+        message: "This didn't work.",
         recoverySuggestion: "Try again."
     )
 }

@@ -1,643 +1,370 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import OpenASO
 
 @MainActor
 struct KeywordResearchProjectDetailModelTests {
-    @Test
-    func threadsReturnedRevisionAndSuppressesDuplicateKeywordMutation() async {
-        let project = makeProject(name: "Project")
-        let existing = makeKeyword(project: project, term: "existing")
-        let draft = KeywordResearchKeywordDraft(id: UUID(), term: "new")
-        let added = makeKeyword(
-            id: draft.id,
-            project: project,
-            term: draft.term,
-            createdAt: testDate.addingTimeInterval(1)
-        )
-        let projectAfterAdd = makeProject(
-            id: project.id,
-            incarnationID: project.incarnationID,
-            name: project.name,
-            createdAt: project.createdAt,
-            updatedAt: project.updatedAt.addingTimeInterval(1)
-        )
-        let projectAfterRemove = makeProject(
-            id: project.id,
-            incarnationID: project.incarnationID,
-            name: project.name,
-            createdAt: project.createdAt,
-            updatedAt: project.updatedAt.addingTimeInterval(2)
-        )
-        let addOperation = ControlledOperation<KeywordResearchKeywordAddition>()
-        let addCalls = Recorder<KeywordAddCall>()
-        let removeCalls = Recorder<KeywordRemoveCall>()
-        let model = KeywordResearchProjectDetailModel(
-            project: project,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in
-                    KeywordResearchKeywordPresentationPage(
-                        keywords: [existing],
-                        nextOffset: 8
-                    )
-                },
-                addKeyword: { revision, receivedDraft in
-                    await addCalls.record(
-                        KeywordAddCall(revision: revision, draft: receivedDraft)
-                    )
-                    return try await addOperation.call()
-                },
-                removeKeyword: { keywordRevision, projectRevision in
-                    await removeCalls.record(
-                        KeywordRemoveCall(
-                            keywordRevision: keywordRevision,
-                            projectRevision: projectRevision
-                        )
-                    )
-                    return projectAfterRemove
-                }
-            )
-        )
-        await model.reload()
+    private let container: ModelContainer
+    private let backgroundStore: BackgroundModelStore
+    private let store: KeywordResearchProjectStore
+    private let requests = ControlledResearchRequests()
 
-        let firstAdd = Task { @MainActor in await model.addKeyword(draft) }
-        await addOperation.waitForCallCount(1)
-        let duplicateAdd = Task { @MainActor in await model.addKeyword(draft) }
-        #expect(await duplicateAdd.value == nil)
-        #expect(await addOperation.callCount == 1)
-
-        await addOperation.succeed(
-            at: 0,
-            with: KeywordResearchKeywordAddition(
-                project: projectAfterAdd,
-                keyword: added
-            )
-        )
-        #expect(await firstAdd.value == added)
-        #expect(model.project.revision == projectAfterAdd.revision)
-        #expect(model.keywords.map(\.id) == [existing.id, added.id])
-        #expect(model.nextOffset == 8)
-        #expect(await addCalls.values.map(\.draft.id) == [draft.id])
-
-        #expect(await model.removeKeyword(added))
-        #expect(model.project.revision == projectAfterRemove.revision)
-        #expect(model.keywords == [existing])
-        #expect(model.nextOffset == 7)
-        let recordedRemoveCalls = await removeCalls.values
-        #expect(recordedRemoveCalls.first?.projectRevision == projectAfterAdd.revision)
-        #expect(recordedRemoveCalls.first?.keywordRevision == added.revision)
+    init() throws {
+        container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
+        backgroundStore = BackgroundModelStore(modelContainer: container)
+        store = KeywordResearchProjectStore(backgroundModelStore: backgroundStore, now: { testDate })
     }
 
-    @Test
-    func publishesCommittedRefreshesSeparatelyAndKeepsStructuredMetricIssue() async {
-        let project = makeProject(name: "Project")
-        let keyword = makeKeyword(project: project, term: "focus")
-        let rankingOperation = ControlledOperation<KeywordResearchRankingObservationSnapshot>()
-        let popularityOperation = ControlledOperation<KeywordResearchMetricsOutcome>()
-        let ranking = makeObservation(project: project, keyword: keyword)
-        let popularity = makeMetric(
-            project: project,
-            keyword: keyword,
-            score: 51,
-            issue: KeywordResearchMetricsIssue(
-                code: .rateLimited,
-                message: "provider-specific private message"
-            )
-        )
+    /// A model of a new project with these keywords, loaded.
+    private func makeModel(
+        _ keywords: [KeywordResearchKeywordDraft] = [], isPopularityConnected: Bool = false
+    ) async throws -> KeywordResearchProjectDetailModel {
+        let project = try await store.createProject(name: "Next release")
+        _ = try await store.addKeywords(keywords, to: project.generation)
         let model = KeywordResearchProjectDetailModel(
             project: project,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in
-                    KeywordResearchKeywordPresentationPage(
-                        keywords: [keyword],
-                        nextOffset: nil
-                    )
-                },
-                refreshRanking: { _, _ in try await rankingOperation.call() },
-                refreshPopularity: { _, _, _ in try await popularityOperation.call() }
-            )
+            store: store,
+            refresher: KeywordResearchRefresher(dependencies: requests.dependencies),
+            isPopularityConnected: { isPopularityConnected },
+            now: { testDate }
         )
-        await model.reload()
+        await model.load()
+        return model
+    }
 
-        let rankingTask = Task { @MainActor in await model.refreshRanking(for: keyword) }
-        let popularityTask = Task { @MainActor in await model.refreshPopularity(for: keyword) }
-        await rankingOperation.waitForCallCount(1)
-        await popularityOperation.waitForCallCount(1)
+    private func draft(
+        _ term: String, _ country: String = "us", _ platform: AppPlatform = .iphone, notes: String = ""
+    ) -> KeywordResearchKeywordDraft {
+        KeywordResearchKeywordDraft(term: term, storefront: country, platform: platform, notes: notes)
+    }
 
-        let duplicateRanking = Task { @MainActor in await model.refreshRanking(for: keyword) }
-        let duplicatePopularity = Task { @MainActor in await model.refreshPopularity(for: keyword) }
-        await duplicateRanking.value
-        await duplicatePopularity.value
-        #expect(await rankingOperation.callCount == 1)
-        #expect(await popularityOperation.callCount == 1)
-
-        // Cancellation after the dependency has begun does not erase a
-        // successful return that represents already-committed evidence.
-        rankingTask.cancel()
-        popularityTask.cancel()
-        await rankingOperation.succeed(at: 0, with: ranking)
-        await popularityOperation.succeed(at: 0, with: popularity)
-        await rankingTask.value
-        await popularityTask.value
-
-        #expect(model.rankingState(for: keyword.id) == .current(ranking))
-        #expect(model.popularityState(for: keyword.id) == .current(popularity))
-        #expect(model.popularityState(for: keyword.id).value?.issue?.code == .rateLimited)
-
-        let failingRanking = Task { @MainActor in await model.refreshRanking(for: keyword) }
-        await rankingOperation.waitForCallCount(2)
-        await rankingOperation.fail(at: 0, with: OpenASOError.networkUnavailable)
-        await failingRanking.value
-
-        guard case .failed(let previous, let issue) = model.rankingState(for: keyword.id) else {
-            Issue.record("Expected a failed ranking refresh")
-            return
+    private func savePopularity(_ popularity: Int, for draft: KeywordResearchKeywordDraft) async throws {
+        try await backgroundStore.write { modelContext in
+            modelContext.insert(KeywordDailyMetric(
+                queryKey: draft.queryKey, keyword: draft.term, storefront: draft.storefront, platform: draft.platform,
+                popularityScore: popularity, difficultyScore: nil, source: .appleAdsPopularity, updatedAt: testDate
+            ))
         }
-        #expect(previous == ranking)
-        #expect(issue.kind == .networkUnavailable)
     }
 
-    @Test
-    func replacementLoadsImmediatelyWhileOldTargetFinishesLate() async {
-        let oldProject = makeProject(name: "Old")
-        let oldKeyword = makeKeyword(project: oldProject, term: "old")
-        let newProject = makeProject(id: oldProject.id, name: "Replacement")
-        let newKeyword = makeKeyword(project: newProject, term: "new")
-        let loader = ControlledOperation<KeywordResearchKeywordPresentationPage>()
-        let model = KeywordResearchProjectDetailModel(
-            project: oldProject,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in try await loader.call() }
+    private func saveCheck(of draft: KeywordResearchKeywordDraft, hoursAgo: Double) async throws {
+        try await backgroundStore.write { modelContext in
+            let query = try KeywordQuery.fetchOrInsert(
+                term: draft.term, storefront: draft.storefront, platform: draft.platform, in: modelContext
             )
-        )
-
-        let oldLoad = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(1)
-        model.replaceProject(newProject)
-        let newLoad = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(2)
-
-        await loader.succeed(
-            at: 1,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [newKeyword],
-                nextOffset: nil
-            )
-        )
-        await newLoad.value
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [oldKeyword],
-                nextOffset: nil
-            )
-        )
-        await oldLoad.value
-
-        #expect(model.project == newProject)
-        #expect(model.keywords == [newKeyword])
-    }
-
-    @Test
-    func mutationDuringInitialLoadRequiresRecoveryBeforeContinuationPaging() async {
-        let project = makeProject(name: "Project")
-        let existing = makeKeyword(project: project, term: "existing")
-        let draft = KeywordResearchKeywordDraft(id: UUID(), term: "added")
-        let updatedProject = makeProject(
-            id: project.id,
-            incarnationID: project.incarnationID,
-            name: project.name,
-            createdAt: project.createdAt,
-            updatedAt: project.updatedAt.addingTimeInterval(1)
-        )
-        let added = makeKeyword(id: draft.id, project: updatedProject, term: draft.term)
-        let loader = ControlledOperation<KeywordResearchKeywordPresentationPage>()
-        let model = KeywordResearchProjectDetailModel(
-            project: project,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in try await loader.call() },
-                addKeyword: { _, _ in
-                    KeywordResearchKeywordAddition(
-                        project: updatedProject,
-                        keyword: added
-                    )
-                }
-            )
-        )
-
-        let initialLoad = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(1)
-        #expect(await model.addKeyword(draft) == added)
-        #expect(model.requiresReload)
-        #expect(model.keywords == [added])
-
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [existing],
-                nextOffset: 20
-            )
-        )
-        await initialLoad.value
-        await model.loadNextPage()
-        #expect(await loader.callCount == 1)
-
-        let recovery = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(2)
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [existing, added],
-                nextOffset: 2
-            )
-        )
-        await recovery.value
-
-        #expect(Set(model.keywords.map(\.id)) == Set([existing.id, added.id]))
-        #expect(model.nextOffset == 2)
-        #expect(!model.requiresReload)
-    }
-
-    @Test
-    func alreadyCancelledMutationsAndRefreshesNeverEnterDependencies() async {
-        let project = makeProject(name: "Project")
-        let keyword = makeKeyword(project: project, term: "keyword")
-        let calls = Recorder<String>()
-        let model = KeywordResearchProjectDetailModel(
-            project: project,
-            dependencies: KeywordResearchProjectDetailDependencies(
-                loadKeywordsPage: { _, _, _ in
-                    KeywordResearchKeywordPresentationPage(
-                        keywords: [keyword],
-                        nextOffset: nil
-                    )
-                },
-                updateProject: { _, _ in
-                    await calls.record("update")
-                    return project
-                },
-                addKeyword: { _, draft in
-                    await calls.record("add")
-                    return KeywordResearchKeywordAddition(
-                        project: project,
-                        keyword: makeKeyword(id: draft.id, project: project)
-                    )
-                },
-                removeKeyword: { _, _ in
-                    await calls.record("remove")
-                    return project
-                },
-                refreshRanking: { _, _ in
-                    await calls.record("ranking")
-                    return makeObservation(project: project, keyword: keyword)
-                },
-                refreshPopularity: { _, _, _ in
-                    await calls.record("popularity")
-                    return makeMetric(project: project, keyword: keyword, score: 50)
-                }
-            )
-        )
-        await model.reload()
-
-        let update = Task { @MainActor in
-            await model.updateProject(with: KeywordResearchProjectDraft(project: project))
+            modelContext.insert(RankingCrawlRecord(
+                keyword: draft.term, storefront: draft.storefront, platform: draft.platform,
+                observedAt: testDate.addingTimeInterval(-hoursAgo * 3_600), source: .appStoreWeb,
+                resultCount: 0, query: query
+            ))
         }
-        update.cancel()
-        #expect(await update.value == nil)
+    }
 
-        let add = Task { @MainActor in
-            await model.addKeyword(KeywordResearchKeywordDraft())
+    private func terms(_ model: KeywordResearchProjectDetailModel) -> [String] {
+        model.rows.map(\.keyword.term)
+    }
+
+    // MARK: Load
+
+    @Test
+    func savedResultsAreThereWhenAProjectOpens() async throws {
+        let notes = draft("meeting notes")
+        try await savePopularity(55, for: notes)
+        try await saveCheck(of: notes, hoursAgo: 2)
+        let model = try await makeModel([draft("ai notetaker"), notes])
+
+        #expect(model.hasLoaded)
+        #expect(terms(model) == ["meeting notes", "ai notetaker"])
+        #expect(model.rows[0].results.popularity == 55)
+        #expect(model.rows[0].results.checkedAt == testDate.addingTimeInterval(-7_200))
+        #expect(model.rows[1].results == KeywordResearchResults())
+        #expect(requests.checks.isEmpty)
+    }
+
+    @Test
+    func aDeletedProjectSaysSoAndKeepsItsRows() async throws {
+        let model = try await makeModel([draft("meeting notes")])
+        try await store.deleteProject(revision: model.project.revision)
+
+        await model.load()
+        #expect(model.loadFailure == ErrorText("This project no longer exists."))
+        #expect(terms(model) == ["meeting notes"])
+    }
+
+    @Test
+    func loadingAgainShowsChangesFromElsewhereAndKeepsTheTicks() async throws {
+        let model = try await makeModel([draft("one"), draft("two")])
+        let one = try #require(model.keywords.first { $0.term == "one" })
+        let two = try #require(model.keywords.first { $0.term == "two" })
+        model.tickedIDs = [one.id, two.id]
+        model.selectedIDs = [one.id]
+
+        _ = try await store.removeKeywords([one.generation], from: model.project.generation)
+        _ = try await store.addKeywords([draft("three")], to: model.project.generation)
+        await model.load()
+
+        #expect(terms(model) == ["three", "two"])
+        #expect(model.tickedIDs == [two.id])
+        #expect(model.selectedIDs.isEmpty)
+    }
+
+    // MARK: Add and change
+
+    @Test
+    func newKeywordsAppearAtOnceAndGetTheirResults() async throws {
+        let model = try await makeModel(isPopularityConnected: true)
+        let checkedToday = draft("checked today")
+        let checkedYesterday = draft("checked yesterday")
+        try await saveCheck(of: checkedToday, hoursAgo: 23)
+        try await saveCheck(of: checkedYesterday, hoursAgo: 25)
+        try await savePopularity(40, for: checkedToday)
+
+        let addition = try await model.add([draft("new"), checkedToday, checkedYesterday])
+
+        #expect(addition.added.count == 3)
+        #expect(terms(model) == ["checked today", "checked yesterday", "new"])
+        #expect(model.rows[0].results.popularity == 40)
+        #expect(model.project.updatedAt == addition.project.updatedAt)
+        try await eventually { requests.checks.count == 2 && requests.popularity.count == 1 }
+        #expect(requests.checks == ["new", "checked yesterday"])
+        #expect(requests.popularity == [["new", "checked today", "checked yesterday"]])
+        #expect(requests.policies == [.useFreshCache])
+        #expect(model.rows.map(\.checkState) == [nil, .checking, .checking])
+        #expect(model.rows.map(\.isLoadingPopularity) == [true, true, true])
+
+        try await savePopularity(70, for: draft("new"))
+        requests.answerPopularity(addition.added.map { makeMetric(keyword: $0, score: 70) })
+        requests.answerCheck("checked yesterday")
+        requests.answerCheck("new", with: OpenASOError.unexpectedResponse)
+        try await eventually { !model.refresher.isRunning }
+        #expect(terms(model) == ["new", "checked today", "checked yesterday"])
+        #expect(model.rows[0].results.popularity == 70)
+        #expect(model.rows[0].checkState?.isFailure == true)
+    }
+
+    @Test
+    func withoutAnAppleAdsConnectionNobodyAsksForPopularity() async throws {
+        let model = try await makeModel()
+        try await model.add([draft("one")])
+        try await eventually { requests.checks == ["one"] }
+        requests.answerCheck("one")
+        try await eventually { !model.refresher.isRunning }
+
+        #expect(requests.popularity.isEmpty)
+    }
+
+    @Test
+    func popularityComesOnceAppleAdsIsConnected() async throws {
+        try await savePopularity(55, for: draft("one"))
+        let model = try await makeModel([draft("one"), draft("two"), draft("three")], isPopularityConnected: true)
+
+        model.getMissingPopularity()
+        try await eventually { requests.popularity.count == 1 }
+        #expect(requests.popularity == [["three", "two"]])
+        #expect(requests.policies == [.useFreshCache])
+        #expect(requests.checks.isEmpty)
+        requests.answerPopularity()
+        try await eventually { !model.refresher.isRunning }
+    }
+
+    @Test
+    func aReloadWhileKeywordsAreAddedShowsThemOnce() async throws {
+        let model = try await makeModel()
+        for number in 1...20 {
+            let keyword = draft("keyword \(number)")
+            try await saveCheck(of: keyword, hoursAgo: 1)
+            async let addition = model.add([keyword])
+            async let reload: Void = model.load()
+            _ = try await (addition, reload)
         }
-        add.cancel()
-        #expect(await add.value == nil)
-
-        let remove = Task { @MainActor in await model.removeKeyword(keyword) }
-        remove.cancel()
-        #expect(!(await remove.value))
-
-        let ranking = Task { @MainActor in await model.refreshRanking(for: keyword) }
-        ranking.cancel()
-        await ranking.value
-
-        let popularity = Task { @MainActor in await model.refreshPopularity(for: keyword) }
-        popularity.cancel()
-        await popularity.value
-
-        #expect(await calls.values.isEmpty)
-        #expect(model.mutationState == .idle)
-        #expect(model.rankingState(for: keyword.id) == .idle)
-        #expect(model.popularityState(for: keyword.id) == .idle)
+        #expect(model.rows.count == 20)
+        #expect(Set(model.rows.map(\.id)).count == 20)
     }
 
     @Test
-    func addingBeforeInitialLoadRequiresReconciliation() async {
-        let project = makeProject(name: "Project")
-        let existing = makeKeyword(project: project, term: "existing")
-        let draft = KeywordResearchKeywordDraft(id: UUID(), term: "added")
-        let updatedProject = makeProject(
-            id: project.id,
-            incarnationID: project.incarnationID,
-            name: project.name,
-            createdAt: project.createdAt,
-            updatedAt: project.updatedAt.addingTimeInterval(1)
-        )
-        let added = makeKeyword(id: draft.id, project: updatedProject, term: draft.term)
-        let model = KeywordResearchProjectDetailModel(
-            project: project,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in
-                    KeywordResearchKeywordPresentationPage(
-                        keywords: [existing, added],
-                        nextOffset: nil
-                    )
-                },
-                addKeyword: { _, _ in
-                    KeywordResearchKeywordAddition(
-                        project: updatedProject,
-                        keyword: added
-                    )
-                }
-            )
-        )
+    func aNewNoteNeedsNoNewResults() async throws {
+        let model = try await makeModel([draft("one", notes: "Core")])
+        let keyword = try #require(model.keywords.first)
 
-        #expect(await model.addKeyword(draft) == added)
-        #expect(model.keywords == [added])
-        #expect(model.requiresReload)
+        try await model.update(keyword, to: draft("one", notes: "Later"))
 
-        await model.reload()
-        #expect(Set(model.keywords.map(\.id)) == Set([existing.id, added.id]))
-        #expect(!model.requiresReload)
+        #expect(model.keywords.map(\.notes) == ["Later"])
+        #expect(model.rows.map(\.keyword.notes) == ["Later"])
+        #expect(!model.refresher.isRunning)
     }
 
     @Test
-    func reincarnatedKeywordStartsWithFreshRefreshLanes() async {
-        let project = makeProject(name: "Project")
-        let keywordID = UUID()
-        let original = makeKeyword(id: keywordID, project: project, term: "original")
-        let replacement = makeKeyword(id: keywordID, project: project, term: "replacement")
-        let loader = ControlledOperation<KeywordResearchKeywordPresentationPage>()
-        let rankingOperation = ControlledOperation<KeywordResearchRankingObservationSnapshot>()
-        let model = KeywordResearchProjectDetailModel(
-            project: project,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in try await loader.call() },
-                refreshRanking: { _, _ in try await rankingOperation.call() }
-            )
-        )
+    func anotherCountryGetsItsOwnResultsAndKeepsTheTick() async throws {
+        try await savePopularity(55, for: draft("one"))
+        let model = try await makeModel([draft("one")])
+        let keyword = try #require(model.keywords.first)
+        model.tickedIDs = [keyword.id]
+        model.selectedIDs = [keyword.id]
 
-        let originalLoad = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(1)
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [original],
-                nextOffset: nil
-            )
-        )
-        await originalLoad.value
+        try await model.update(keyword, to: draft("one", "de"))
 
-        let oldRefresh = Task { @MainActor in await model.refreshRanking(for: original) }
-        await rankingOperation.waitForCallCount(1)
-        #expect(model.rankingState(for: original).isRefreshing)
+        let row = try #require(model.rows.first)
+        #expect(model.rows.count == 1)
+        #expect(row.countryName == "Germany")
+        #expect(row.results.popularity == nil)
+        #expect(model.tickedIDs == [row.id])
+        #expect(model.selectedIDs == [row.id])
+        try await eventually { requests.checks == ["one"] }
+        requests.answerCheck("one")
+        try await eventually { !model.refresher.isRunning }
+    }
 
-        let replacementLoad = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(2)
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [replacement],
-                nextOffset: nil
-            )
-        )
-        await replacementLoad.value
+    // MARK: Remove
 
-        #expect(original.generation != replacement.generation)
-        #expect(model.rankingState(for: replacement) == .idle)
-        await rankingOperation.succeed(
-            at: 0,
-            with: makeObservation(project: project, keyword: original)
-        )
-        await oldRefresh.value
-        #expect(model.rankingState(for: replacement) == .idle)
+    @Test
+    func removedKeywordsComeBackWithTheirResults() async throws {
+        try await savePopularity(55, for: draft("one"))
+        let model = try await makeModel([draft("one", notes: "Core"), draft("two")])
+        let one = try #require(model.keywords.first { $0.term == "one" })
+        model.tickedIDs = [one.id]
+
+        let removed = await model.remove([one.id])
+        #expect(removed == [one])
+        #expect(terms(model) == ["two"])
+        #expect(model.tickedIDs.isEmpty)
+
+        await model.restore(removed)
+        #expect(terms(model) == ["one", "two"])
+        #expect(model.rows[0].id == one.id)
+        #expect(model.rows[0].keyword.notes == "Core")
+        #expect(model.rows[0].results.popularity == 55)
+        #expect(!model.refresher.isRunning)
+        #expect(model.changeFailure == nil)
     }
 
     @Test
-    func cancelledNonCancellationErrorsRestoreLoadAndRefreshStates() async {
-        let project = makeProject(name: "Project")
-        let keyword = makeKeyword(project: project, term: "keyword")
-        let loader = ControlledOperation<KeywordResearchKeywordPresentationPage>()
-        let rankingOperation = ControlledOperation<KeywordResearchRankingObservationSnapshot>()
-        let popularityOperation = ControlledOperation<KeywordResearchMetricsOutcome>()
-        let model = KeywordResearchProjectDetailModel(
-            project: project,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in try await loader.call() },
-                refreshRanking: { _, _ in try await rankingOperation.call() },
-                refreshPopularity: { _, _, _ in try await popularityOperation.call() }
-            )
-        )
+    func aFailedRemovalSaysSo() async throws {
+        let model = try await makeModel([draft("one")])
+        try await store.deleteProject(revision: model.project.revision)
 
-        let cancelledLoad = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(1)
-        cancelledLoad.cancel()
-        await loader.fail(at: 0, with: OpenASOError.networkUnavailable)
-        await cancelledLoad.value
-        #expect(model.loadState == .idle)
+        #expect(await model.remove([model.keywords[0].id]).isEmpty)
+        #expect(model.changeFailure == ErrorText("This project no longer exists."))
+        #expect(terms(model) == ["one"])
+        model.closeChangeFailure()
+        #expect(model.changeFailure == nil)
+    }
 
-        let successfulLoad = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(2)
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [keyword],
-                nextOffset: nil
-            )
-        )
-        await successfulLoad.value
+    // MARK: Refresh
 
-        let ranking = Task { @MainActor in await model.refreshRanking(for: keyword) }
-        await rankingOperation.waitForCallCount(1)
-        ranking.cancel()
-        await rankingOperation.fail(at: 0, with: OpenASOError.networkUnavailable)
-        await ranking.value
-        #expect(model.rankingState(for: keyword) == .idle)
+    @Test
+    func aRefreshAlwaysGetsNewResultsAndStartsAtTheTop() async throws {
+        for (term, popularity) in [("one", 10), ("two", 20), ("three", 30)] {
+            try await savePopularity(popularity, for: draft(term))
+            try await saveCheck(of: draft(term), hoursAgo: 1)
+        }
+        let model = try await makeModel(["one", "two", "three"].map { draft($0) }, isPopularityConnected: true)
+        let two = try #require(model.keywords.first { $0.term == "two" })
 
-        let popularity = Task { @MainActor in await model.refreshPopularity(for: keyword) }
-        await popularityOperation.waitForCallCount(1)
-        popularity.cancel()
-        await popularityOperation.fail(at: 0, with: OpenASOError.networkUnavailable)
-        await popularity.value
-        #expect(model.popularityState(for: keyword) == .idle)
+        model.refresh()
+        try await eventually { requests.checks.count == 3 && requests.popularity.count == 1 }
+        #expect(requests.checks == ["three", "two", "one"])
+        #expect(requests.policies == [.requireNetwork])
+        requests.answerCheck("one", with: OpenASOError.unexpectedResponse)
+        requests.answerCheck("two")
+        requests.answerCheck("three")
+        requests.answerPopularity()
+        try await eventually { !model.refresher.isRunning }
+
+        // Only what failed.
+        model.refreshFailedKeywords()
+        try await eventually { requests.checks.count == 4 }
+        #expect(requests.checks.last == "one")
+        requests.answerCheck("one")
+        try await eventually { !model.refresher.isRunning }
+
+        model.refresh([two.id])
+        try await eventually { requests.checks.count == 5 && requests.popularity.count == 2 }
+        #expect(requests.checks.last == "two")
+        #expect(requests.popularity.last == ["two"])
+        requests.answerCheck("two")
+        requests.answerPopularity()
+        try await eventually { !model.refresher.isRunning }
     }
 
     @Test
-    func sameGenerationReplacementEndsObsoleteLoadingState() async {
-        let project = makeProject(name: "Project")
-        let updated = makeProject(
-            id: project.id,
-            incarnationID: project.incarnationID,
-            name: "Updated",
-            createdAt: project.createdAt,
-            updatedAt: project.updatedAt.addingTimeInterval(1)
-        )
-        let loader = ControlledOperation<KeywordResearchKeywordPresentationPage>()
-        let model = KeywordResearchProjectDetailModel(
-            project: project,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in try await loader.call() }
-            )
-        )
+    func savedValuesStayAfterAFailure() async throws {
+        try await savePopularity(55, for: draft("one"))
+        try await saveCheck(of: draft("one"), hoursAgo: 30)
+        let model = try await makeModel([draft("one")], isPopularityConnected: true)
 
-        let obsoleteLoad = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(1)
-        model.replaceProject(updated)
+        model.refresh()
+        #expect(model.rows[0].results.popularity == 55)
+        try await eventually { requests.checks.count == 1 && requests.popularity.count == 1 }
+        requests.answerCheck("one", with: OpenASOError.networkUnavailable)
+        requests.answerPopularity(with: URLError(.notConnectedToInternet))
+        try await eventually { !model.refresher.isRunning }
 
-        #expect(model.project == updated)
-        #expect(model.requiresReload)
-        #expect(model.loadState == .idle)
+        #expect(model.rows[0].results.popularity == 55)
+        #expect(model.rows[0].results.checkedAt == testDate.addingTimeInterval(-108_000))
+        #expect(model.refresher.failure.text?.message == "Your Mac is offline. Connect to the internet and try again.")
+    }
 
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [],
-                nextOffset: nil
-            )
-        )
-        await obsoleteLoad.value
-        #expect(model.loadState == .idle)
+    // MARK: Search, sort, and ticks
+
+    @Test
+    func theSearchAndTheCountryLeaveOutRowsButNoTicks() async throws {
+        let model = try await makeModel([draft("one", notes: "Core"), draft("two"), draft("one", "de")])
+        #expect(!model.isFiltered)
+        #expect(model.countryCounts.values == ["us": 2, "de": 1])
+
+        model.tickAllRows(true)
+        model.country = "us"
+        #expect(terms(model) == ["one", "two"])
+        #expect(model.isFiltered)
+        #expect(model.areAllRowsTicked == true)
+        model.searchText = "core"
+        #expect(terms(model) == ["one"])
+        model.tickAllRows(false)
+        #expect(model.areAllRowsTicked == false)
+        #expect(model.tickedIDs.count == 2)
+
+        model.showAllKeywords()
+        #expect(model.rows.count == 3)
+        #expect(model.areAllRowsTicked == nil)
+        #expect(!model.isFiltered)
     }
 
     @Test
-    func explicitLoadCancellationHidesInvalidContinuationCursor() async {
-        let project = makeProject(name: "Project")
-        let keyword = makeKeyword(project: project)
-        let loader = ControlledOperation<KeywordResearchKeywordPresentationPage>()
-        let model = KeywordResearchProjectDetailModel(
-            project: project,
-            dependencies: detailDependencies(
-                loadKeywordsPage: { _, _, _ in try await loader.call() }
-            )
-        )
+    func theSpaceBarTicksAllSelectedRowsOrNone() async throws {
+        let model = try await makeModel([draft("one"), draft("two")])
+        let ids = Set(model.rows.map(\.id))
+        model.tickedIDs = [model.rows[0].id]
 
-        let initial = Task { @MainActor in await model.reload() }
-        await loader.waitForCallCount(1)
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [keyword],
-                nextOffset: 8
-            )
-        )
-        await initial.value
-        #expect(model.hasMoreKeywords)
-
-        let continuation = Task { @MainActor in await model.loadNextPage() }
-        await loader.waitForCallCount(2)
-        model.cancelLoading()
-
-        #expect(model.requiresReload)
-        #expect(model.nextOffset == 8)
-        #expect(!model.hasMoreKeywords)
-        #expect(model.loadState == .loaded)
-
-        await loader.succeed(
-            at: 0,
-            with: KeywordResearchKeywordPresentationPage(
-                keywords: [],
-                nextOffset: nil
-            )
-        )
-        await continuation.value
-        #expect(model.nextOffset == 8)
-        #expect(!model.hasMoreKeywords)
+        model.toggleTicks(of: ids)
+        #expect(model.tickedIDs == ids)
+        model.toggleTicks(of: ids)
+        #expect(model.tickedIDs.isEmpty)
     }
-}
 
-private struct KeywordAddCall: Equatable, Sendable {
-    let revision: KeywordResearchProjectRevision
-    let draft: KeywordResearchKeywordDraft
-}
+    @Test
+    func theCountryFilterEndsWithItsLastKeyword() async throws {
+        let model = try await makeModel([draft("one"), draft("two", "de")])
+        model.country = "de"
+        #expect(terms(model) == ["two"])
 
-private struct KeywordRemoveCall: Equatable, Sendable {
-    let keywordRevision: KeywordResearchKeywordRevision
-    let projectRevision: KeywordResearchProjectRevision
-}
-
-private func detailDependencies(
-    loadKeywordsPage: @escaping @Sendable (
-        KeywordResearchProjectGeneration,
-        Int,
-        Int
-    ) async throws -> KeywordResearchKeywordPresentationPage,
-    addKeyword: @escaping @Sendable (
-        KeywordResearchProjectRevision,
-        KeywordResearchKeywordDraft
-    ) async throws -> KeywordResearchKeywordAddition = { revision, draft in
-        let project = makeProject(
-            id: revision.generation.id,
-            incarnationID: revision.generation.incarnationID,
-            updatedAt: revision.updatedAt.addingTimeInterval(1)
-        )
-        return KeywordResearchKeywordAddition(
-            project: project,
-            keyword: makeKeyword(id: draft.id, project: project, term: draft.term)
-        )
-    },
-    removeKeyword: @escaping @Sendable (
-        KeywordResearchKeywordRevision,
-        KeywordResearchProjectRevision
-    ) async throws -> KeywordResearchProjectSnapshot = { _, revision in
-        makeProject(
-            id: revision.generation.id,
-            incarnationID: revision.generation.incarnationID,
-            updatedAt: revision.updatedAt.addingTimeInterval(1)
-        )
-    },
-    refreshRanking: @escaping @Sendable (
-        KeywordResearchProjectGeneration,
-        KeywordResearchKeywordGeneration
-    ) async throws -> KeywordResearchRankingObservationSnapshot = { project, keyword in
-        let projectSnapshot = makeProject(
-            id: project.id,
-            incarnationID: project.incarnationID
-        )
-        let keywordSnapshot = makeKeyword(
-            id: keyword.id,
-            incarnationID: keyword.incarnationID,
-            project: projectSnapshot
-        )
-        return makeObservation(project: projectSnapshot, keyword: keywordSnapshot)
-    },
-    refreshPopularity: @escaping @Sendable (
-        KeywordResearchProjectGeneration,
-        KeywordResearchKeywordGeneration,
-        KeywordResearchMetricsRefreshPolicy
-    ) async throws -> KeywordResearchMetricsOutcome = { project, keyword, _ in
-        let projectSnapshot = makeProject(
-            id: project.id,
-            incarnationID: project.incarnationID
-        )
-        let keywordSnapshot = makeKeyword(
-            id: keyword.id,
-            incarnationID: keyword.incarnationID,
-            project: projectSnapshot
-        )
-        return makeMetric(project: projectSnapshot, keyword: keywordSnapshot, score: 50)
+        _ = await model.remove([model.rows[0].id])
+        #expect(model.country == nil)
+        #expect(terms(model) == ["one"])
     }
-) -> KeywordResearchProjectDetailDependencies {
-    KeywordResearchProjectDetailDependencies(
-        loadKeywordsPage: loadKeywordsPage,
-        updateProject: { revision, draft in
-            makeProject(
-                id: revision.generation.id,
-                incarnationID: revision.generation.incarnationID,
-                name: draft.name,
-                updatedAt: revision.updatedAt.addingTimeInterval(1)
-            )
-        },
-        addKeyword: addKeyword,
-        removeKeyword: removeKeyword,
-        refreshRanking: refreshRanking,
-        refreshPopularity: refreshPopularity
-    )
+
+    @Test
+    func theSortOrderOfTheTableIsUsed() async throws {
+        let model = try await makeModel([draft("b"), draft("a"), draft("c")])
+        model.sortOrder = [KeywordResearchKeywordRow.byKeyword]
+        #expect(terms(model) == ["a", "b", "c"])
+        model.sortOrder[0].order = .reverse
+        #expect(terms(model) == ["c", "b", "a"])
+
+        // Also for ticked keywords that the search hides.
+        model.searchText = "a"
+        let ids = Set(model.keywords.filter { $0.term != "b" }.map(\.id))
+        #expect(model.sortedKeywords(ids).map(\.term) == ["c", "a"])
+        #expect(model.sortedKeywords().map(\.term) == ["c", "b", "a"])
+    }
 }

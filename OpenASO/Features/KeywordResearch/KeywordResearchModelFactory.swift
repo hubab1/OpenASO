@@ -1,6 +1,6 @@
 import Foundation
 
-/// Builds UI-facing research models from the app's actor-isolated services.
+/// Builds the models of the research page from the app's services.
 /// SwiftData models never cross this boundary; every closure returns immutable
 /// snapshots owned by the presentation layer.
 @MainActor
@@ -9,7 +9,8 @@ struct KeywordResearchModelFactory {
     private let projectCopyService: KeywordResearchProjectCopyService
     private let rankingWorkflow: KeywordResearchRankingWorkflow
     private let metricsWorkflow: KeywordResearchMetricsWorkflow
-    private let historyReader: KeywordResearchHistoryReader
+    private let isPopularityConnected: @MainActor @Sendable () -> Bool
+    private let findPopularityApp: @MainActor @Sendable () async throws -> Void
     private let refreshCopiedKeywords: @MainActor @Sendable (
         KeywordResearchPostCopyRefreshPlan
     ) async throws -> KeywordResearchPostCopyRefreshSummary
@@ -19,8 +20,7 @@ struct KeywordResearchModelFactory {
         guard let projectStore = services.keywordResearchProjectStore,
               let projectCopyService = services.keywordResearchProjectCopyService,
               let rankingWorkflow = services.keywordResearchRankingWorkflow,
-              let metricsWorkflow = services.keywordResearchMetricsWorkflow,
-              let backgroundModelStore = services.backgroundModelStore
+              let metricsWorkflow = services.keywordResearchMetricsWorkflow
         else { return nil }
 
         self.init(
@@ -28,9 +28,8 @@ struct KeywordResearchModelFactory {
             projectCopyService: projectCopyService,
             rankingWorkflow: rankingWorkflow,
             metricsWorkflow: metricsWorkflow,
-            historyReader: KeywordResearchHistoryReader(
-                backgroundModelStore: backgroundModelStore
-            ),
+            isPopularityConnected: { services.hasAppleAdsPopularityConnection },
+            findPopularityApp: { try await Self.findPopularityApp(services: services) },
             refreshCopiedKeywords: { plan in
                 guard let refreshService = services.appDetailRefreshService else {
                     throw OpenASOError.providerUnavailable(
@@ -81,7 +80,8 @@ struct KeywordResearchModelFactory {
         projectCopyService: KeywordResearchProjectCopyService,
         rankingWorkflow: KeywordResearchRankingWorkflow,
         metricsWorkflow: KeywordResearchMetricsWorkflow,
-        historyReader: KeywordResearchHistoryReader,
+        isPopularityConnected: @escaping @MainActor @Sendable () -> Bool = { false },
+        findPopularityApp: @escaping @MainActor @Sendable () async throws -> Void = {},
         refreshCopiedKeywords: @escaping @MainActor @Sendable (
             KeywordResearchPostCopyRefreshPlan
         ) async throws -> KeywordResearchPostCopyRefreshSummary,
@@ -91,139 +91,66 @@ struct KeywordResearchModelFactory {
         self.projectCopyService = projectCopyService
         self.rankingWorkflow = rankingWorkflow
         self.metricsWorkflow = metricsWorkflow
-        self.historyReader = historyReader
+        self.isPopularityConnected = isPopularityConnected
+        self.findPopularityApp = findPopularityApp
         self.refreshCopiedKeywords = refreshCopiedKeywords
         self.markBackgroundStoreChanged = markBackgroundStoreChanged
     }
 
-    func makeProjectsModel(pageSize: Int = 50) -> KeywordResearchProjectsModel {
-        let projectStore = projectStore
-        let markChanged = markBackgroundStoreChanged
-        return KeywordResearchProjectsModel(
-            pageSize: pageSize,
-            dependencies: KeywordResearchProjectsDependencies(
-                loadPage: { offset, limit in
-                    let page = try await projectStore.listProjectsPage(
-                        offset: offset,
-                        limit: limit
-                    )
-                    return KeywordResearchProjectPresentationPage(
-                        projects: page.items,
-                        nextOffset: page.nextOffset
-                    )
-                },
-                createProject: { draft in
-                    let project = try await projectStore.createProject(
-                        id: draft.id,
-                        name: draft.name,
-                        bundleID: draft.bundleID,
-                        defaultStorefront: draft.defaultStorefront,
-                        defaultPlatform: draft.defaultPlatform,
-                        notes: draft.notes
-                    )
-                    await markChanged()
-                    return project
-                },
-                updateProject: { revision, draft in
-                    let project = try await projectStore.updateProject(
-                        revision: revision,
-                        name: draft.name,
-                        bundleID: draft.bundleID,
-                        defaultStorefront: draft.defaultStorefront,
-                        defaultPlatform: draft.defaultPlatform,
-                        notes: draft.notes
-                    )
-                    await markChanged()
-                    return project
-                },
-                deleteProject: { revision in
-                    try await projectStore.deleteProject(revision: revision)
-                    await markChanged()
-                }
-            )
-        )
-    }
-
-    func loadProject(
-        generation: KeywordResearchProjectGeneration
-    ) async throws -> KeywordResearchProjectSnapshot {
-        try await projectStore.loadProject(generation: generation)
+    func makeProjectsModel(defaults: UserDefaults = .openASOShared) -> KeywordResearchProjectsModel {
+        KeywordResearchProjectsModel(store: projectStore, defaults: defaults, makeDetailModel: makeProjectDetailModel)
     }
 
     func makeProjectDetailModel(
-        project: KeywordResearchProjectSnapshot,
-        pageSize: Int = 50
+        project: KeywordResearchProjectSnapshot
     ) -> KeywordResearchProjectDetailModel {
-        let projectStore = projectStore
         let rankingWorkflow = rankingWorkflow
         let metricsWorkflow = metricsWorkflow
-        let markChanged = markBackgroundStoreChanged
+        let findPopularityApp = findPopularityApp
+        let refresher = KeywordResearchRefresher(dependencies: .init(
+            check: { keyword in
+                _ = try await rankingWorkflow.refresh(
+                    projectGeneration: project.generation,
+                    keywordGeneration: keyword.generation
+                )
+            },
+            fetchPopularity: { keywords, policy in
+                try await findPopularityApp()
+                return try await metricsWorkflow.refresh(
+                    projectGeneration: project.generation,
+                    keywordGenerations: keywords.map(\.generation),
+                    policy: policy
+                ).outcomes
+            }
+        ))
+        // Apps that track one of the keywords share its results.
+        refresher.onFinish = markBackgroundStoreChanged
         return KeywordResearchProjectDetailModel(
             project: project,
-            pageSize: pageSize,
-            dependencies: KeywordResearchProjectDetailDependencies(
-                loadKeywordsPage: { generation, offset, limit in
-                    let page = try await projectStore.listKeywordsPage(
-                        in: generation,
-                        offset: offset,
-                        limit: limit
-                    )
-                    return KeywordResearchKeywordPresentationPage(
-                        keywords: page.items,
-                        nextOffset: page.nextOffset
-                    )
-                },
-                updateProject: { revision, draft in
-                    let project = try await projectStore.updateProject(
-                        revision: revision,
-                        name: draft.name,
-                        bundleID: draft.bundleID,
-                        defaultStorefront: draft.defaultStorefront,
-                        defaultPlatform: draft.defaultPlatform,
-                        notes: draft.notes
-                    )
-                    await markChanged()
-                    return project
-                },
-                addKeyword: { revision, draft in
-                    let addition = try await projectStore.addKeyword(
-                        id: draft.id,
-                        to: revision,
-                        term: draft.term,
-                        storefront: draft.storefront,
-                        platform: draft.platform,
-                        notes: draft.notes
-                    )
-                    await markChanged()
-                    return addition
-                },
-                removeKeyword: { keywordRevision, projectRevision in
-                    let project = try await projectStore.removeKeyword(
-                        revision: keywordRevision,
-                        from: projectRevision
-                    )
-                    await markChanged()
-                    return project
-                },
-                refreshRanking: { projectGeneration, keywordGeneration in
-                    let observation = try await rankingWorkflow.refresh(
-                        projectGeneration: projectGeneration,
-                        keywordGeneration: keywordGeneration
-                    )
-                    await markChanged()
-                    return observation
-                },
-                refreshPopularity: { projectGeneration, keywordGeneration, policy in
-                    let outcome = try await metricsWorkflow.refresh(
-                        projectGeneration: projectGeneration,
-                        keywordGeneration: keywordGeneration,
-                        policy: policy
-                    )
-                    await markChanged()
-                    return outcome
-                }
-            )
+            store: projectStore,
+            refresher: refresher,
+            isPopularityConnected: isPopularityConnected
         )
+    }
+
+    /// With a web sign-in, Apple Ads only gives popularity to an app of the
+    /// account. Any of them will do, so nobody has to choose one.
+    private static func findPopularityApp(services: AppServices) async throws {
+        guard services.settingsStore.popularityContextAppStoreID == nil,
+              services.hasAppleAdsPopularityConnection,
+              !services.appleAdsCredentialStore.hasCompleteAPICredentials
+        else { return }
+        do {
+            let app = try await services.appleAdsWebSessionManager.resolveDefaultLinkedApp()
+            services.settingsStore.savePopularityContext(
+                appStoreID: app.adamId,
+                storefrontCode: app.countryOrRegionCodes.first
+            )
+        } catch let error as URLError {
+            throw error
+        } catch {
+            // The refresh reports the missing app.
+        }
     }
 
     func makeProjectCopyModel(
@@ -268,31 +195,6 @@ struct KeywordResearchModelFactory {
                     try await refreshCopiedKeywords(plan)
                 }
             )
-        )
-    }
-
-    func makeHistoryModel(
-        projectGeneration: KeywordResearchProjectGeneration,
-        keyword: KeywordResearchKeywordSnapshot,
-        pageSize: Int = 50
-    ) -> KeywordResearchHistoryModel {
-        let historyReader = historyReader
-        return KeywordResearchHistoryModel(
-            projectGeneration: projectGeneration,
-            keyword: keyword,
-            pageSize: pageSize,
-            dependencies: KeywordResearchHistoryDependencies {
-                projectGeneration,
-                keywordGeneration,
-                cursor,
-                limit in
-                try await historyReader.page(
-                    projectGeneration: projectGeneration,
-                    keywordGeneration: keywordGeneration,
-                    after: cursor,
-                    limit: limit
-                )
-            }
         )
     }
 }

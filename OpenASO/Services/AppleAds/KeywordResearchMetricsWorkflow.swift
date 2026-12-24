@@ -6,13 +6,13 @@ enum KeywordResearchMetricsRefreshPolicy: Equatable, Sendable {
     case requireNetwork
 }
 
-enum KeywordResearchMetricsIssueCode: String, Equatable, Sendable {
+enum KeywordResearchMetricsIssueCode: String, CaseIterable, Equatable, Sendable {
     case missingContextApp
     case missingSession
     case reconnectRequired
-    case sessionExpired
     case configurationChanged
     case unsupportedStorefront
+    case offline
     case rateLimited
     case providerFailure
 }
@@ -156,32 +156,24 @@ actor KeywordResearchMetricsWorkflow {
 
         let freshnessReference = now()
         let selections = try await modelStore.read { modelContext in
-            var resolved: [ResolvedSelection] = []
-            resolved.reserveCapacity(keywordGenerations.count)
-            for keywordGeneration in keywordGenerations {
-                let target = try targetResolver.requireTarget(
-                    projectGeneration: projectGeneration,
-                    keywordGeneration: keywordGeneration,
-                    in: modelContext
-                )
-                _ = try targetResolver.requireQuery(for: target, in: modelContext)
-                resolved.append(ResolvedSelection(
-                    projectGeneration: projectGeneration,
-                    keywordGeneration: keywordGeneration,
-                    target: target,
-                    cachedMetric: nil
-                ))
-            }
-
-            let queryKeys = resolved.map(\.target.queryKey)
-            let metrics = try metricsService.metricsMap(for: queryKeys, in: modelContext)
-            return resolved.map { selection in
-                ResolvedSelection(
-                    projectGeneration: selection.projectGeneration,
-                    keywordGeneration: selection.keywordGeneration,
-                    target: selection.target,
-                    cachedMetric: metrics[selection.target.queryKey].map(CachedMetric.init)
-                )
+            let targets = try targetResolver.availableTargets(
+                projectGeneration: projectGeneration,
+                keywordGenerations: keywordGenerations,
+                in: modelContext
+            )
+            let metrics = try metricsService.metricsMap(
+                for: targets.values.map(\.queryKey),
+                in: modelContext
+            )
+            return keywordGenerations.compactMap { keywordGeneration in
+                targets[keywordGeneration].map { target in
+                    ResolvedSelection(
+                        projectGeneration: projectGeneration,
+                        keywordGeneration: keywordGeneration,
+                        target: target,
+                        cachedMetric: metrics[target.queryKey].map(CachedMetric.init)
+                    )
+                }
             }
         }
         try Task.checkCancellation()
@@ -214,14 +206,9 @@ actor KeywordResearchMetricsWorkflow {
         let configuration = await configurationProvider()
         try Task.checkCancellation()
         if let issue = Self.configurationIssue(configuration) {
-            let currentMetrics = try await currentMetricsAfterRevalidating(
-                networkSelections,
-                honorCancellation: true
-            )
-            Self.applyFallback(
+            try await applyFallback(
                 issue: issue,
                 to: networkSelections,
-                currentMetrics: currentMetrics,
                 outcomesByKeywordID: &outcomesByKeywordID
             )
             return Self.orderedResult(selections: selections, outcomesByKeywordID: outcomesByKeywordID)
@@ -265,14 +252,10 @@ actor KeywordResearchMetricsWorkflow {
         let currentConfiguration = await configurationProvider()
         try Task.checkCancellation()
         guard currentConfiguration == configuration else {
-            let currentMetrics = try await currentMetricsAfterRevalidating(
-                networkSelections,
-                honorCancellation: true
-            )
-            Self.applyFallback(
-                issue: Self.issue(.configurationChanged),
+            // An expired sign-in or a disconnected account changes the settings too, and says more.
+            try await applyFallback(
+                issue: Self.configurationIssue(currentConfiguration) ?? Self.issue(.configurationChanged),
                 to: networkSelections,
-                currentMetrics: currentMetrics,
                 outcomesByKeywordID: &outcomesByKeywordID
             )
             return Self.orderedResult(selections: selections, outcomesByKeywordID: outcomesByKeywordID)
@@ -285,25 +268,16 @@ actor KeywordResearchMetricsWorkflow {
         }
         let commit = try await modelStore.write { modelContext in
             try Task.checkCancellation()
-            // Revalidate the complete requested batch, including provider
-            // failures. Late responses must not outlive a deleted, replaced,
-            // or retargeted research membership.
-            for selection in networkSelections {
-                let currentTarget = try targetResolver.requireTarget(
-                    projectGeneration: selection.projectGeneration,
-                    keywordGeneration: selection.keywordGeneration,
-                    in: modelContext
-                )
-                guard currentTarget == selection.target else {
-                    throw KeywordResearchProjectStoreError.staleKeywordRevision(
-                        selection.keywordGeneration.id
-                    )
-                }
-                _ = try targetResolver.requireQuery(for: currentTarget, in: modelContext)
-            }
-
+            // Late responses must not outlive a deleted or replaced research
+            // membership, so only the ones that are still there count.
+            let remainingSelections = try Self.remaining(
+                networkSelections,
+                resolver: targetResolver,
+                in: modelContext
+            )
+            let remainingQueryKeys = Set(remainingSelections.map(\.target.queryKey))
             let persistence = try metricsService.persistPopularityMetrics(
-                evidenceToPersist,
+                evidenceToPersist.filter { remainingQueryKeys.contains($0.target.queryKey) },
                 in: modelContext
             )
             let appliedQueryKeys = Set(persistence.compactMap { outcome -> String? in
@@ -322,11 +296,12 @@ actor KeywordResearchMetricsWorkflow {
             }
 
             let currentMetrics = try metricsService.metricsMap(
-                for: networkSelections.map(\.target.queryKey),
+                for: Array(remainingQueryKeys),
                 in: modelContext
             )
             try Task.checkCancellation()
             return CommitBatchResult(
+                selections: remainingSelections,
                 persistence: persistence,
                 currentMetrics: Dictionary(uniqueKeysWithValues: currentMetrics.map {
                     ($0.key, CachedMetric($0.value))
@@ -335,7 +310,7 @@ actor KeywordResearchMetricsWorkflow {
         }
 
         let persistenceByQueryKey = Dictionary(commit.persistence.map { ($0.target.queryKey, $0) }) { first, _ in first }
-        for selection in networkSelections {
+        for selection in commit.selections {
             let queryKey = selection.target.queryKey
             let currentMetric = commit.currentMetrics[queryKey]
             if let issue = failedIssuesByQueryKey[queryKey] {
@@ -508,49 +483,49 @@ private extension KeywordResearchMetricsWorkflow {
     }
 
     struct CommitBatchResult: Sendable {
+        let selections: [ResolvedSelection]
         let persistence: [KeywordPopularityMetricOutcome]
         let currentMetrics: [String: CachedMetric]
     }
 
-    func currentMetricsAfterRevalidating(
+    /// The selections whose keyword is still in the project, unchanged.
+    static func remaining(
         _ selections: [ResolvedSelection],
-        honorCancellation: Bool
-    ) async throws -> [String: CachedMetric] {
-        if honorCancellation {
-            try Task.checkCancellation()
-        }
-        let snapshots = try await modelStore.read { modelContext in
-            if honorCancellation {
-                try Task.checkCancellation()
-            }
-            for selection in selections {
-                let currentTarget = try targetResolver.requireTarget(
-                    projectGeneration: selection.projectGeneration,
-                    keywordGeneration: selection.keywordGeneration,
-                    in: modelContext
-                )
-                guard currentTarget == selection.target else {
-                    throw KeywordResearchProjectStoreError.staleKeywordRevision(
-                        selection.keywordGeneration.id
-                    )
-                }
-                _ = try targetResolver.requireQuery(for: currentTarget, in: modelContext)
-            }
+        resolver: KeywordResearchTargetResolver,
+        in modelContext: ModelContext
+    ) throws -> [ResolvedSelection] {
+        guard let projectGeneration = selections.first?.projectGeneration else { return [] }
+        let targets = try resolver.availableTargets(
+            projectGeneration: projectGeneration,
+            keywordGenerations: selections.map(\.keywordGeneration),
+            in: modelContext
+        )
+        return selections.filter { targets[$0.keywordGeneration] == $0.target }
+    }
+
+    /// Reports an issue that affects all keywords, together with what is saved.
+    func applyFallback(
+        issue: KeywordResearchMetricsIssue,
+        to selections: [ResolvedSelection],
+        outcomesByKeywordID: inout [UUID: KeywordResearchMetricsOutcome]
+    ) async throws {
+        let outcomes = try await modelStore.read { modelContext in
+            let remaining = try Self.remaining(selections, resolver: targetResolver, in: modelContext)
             let metrics = try metricsService.metricsMap(
-                for: selections.map(\.target.queryKey),
+                for: remaining.map(\.target.queryKey),
                 in: modelContext
             )
-            if honorCancellation {
-                try Task.checkCancellation()
+            return remaining.map { selection in
+                selection.fallbackOutcome(
+                    issue: issue,
+                    currentMetric: metrics[selection.target.queryKey].map(CachedMetric.init)
+                )
             }
-            return Dictionary(uniqueKeysWithValues: metrics.map {
-                ($0.key, CachedMetric($0.value))
-            })
         }
-        if honorCancellation {
-            try Task.checkCancellation()
+        try Task.checkCancellation()
+        for outcome in outcomes {
+            outcomesByKeywordID[outcome.keywordGeneration.id] = outcome
         }
-        return snapshots
     }
 
     static func uniqueKeywordGenerations(
@@ -575,20 +550,6 @@ private extension KeywordResearchMetricsWorkflow {
         )
     }
 
-    static func applyFallback(
-        issue: KeywordResearchMetricsIssue,
-        to selections: [ResolvedSelection],
-        currentMetrics: [String: CachedMetric] = [:],
-        outcomesByKeywordID: inout [UUID: KeywordResearchMetricsOutcome]
-    ) {
-        for selection in selections {
-            outcomesByKeywordID[selection.keywordGeneration.id] = selection.fallbackOutcome(
-                issue: issue,
-                currentMetric: currentMetrics[selection.target.queryKey]
-            )
-        }
-    }
-
     static func configurationIssue(
         _ configuration: KeywordResearchMetricsConfiguration
     ) -> KeywordResearchMetricsIssue? {
@@ -599,54 +560,54 @@ private extension KeywordResearchMetricsWorkflow {
             return nil
         }
 
-        guard let contextAppStoreID = configuration.contextAppStoreID,
-              contextAppStoreID > 0
-        else {
-            return issue(.missingContextApp)
-        }
         guard configuration.webSession?.isComplete == true else {
             return issue(.missingSession)
         }
         guard !configuration.requiresReconnect else {
             return issue(.reconnectRequired)
         }
+        guard let contextAppStoreID = configuration.contextAppStoreID,
+              contextAppStoreID > 0
+        else {
+            return issue(.missingContextApp)
+        }
         return nil
     }
 
     static func providerIssue(_ error: Error) -> KeywordResearchMetricsIssue {
-        if let openASOError = error as? OpenASOError {
-            switch openASOError {
-            case .rateLimited:
-                return issue(.rateLimited)
-            case .providerUnavailable(let message)
-                where isUnsupportedStorefrontMessage(message):
-                return issue(.unsupportedStorefront)
-            default:
-                break
-            }
+        switch error {
+        case is AppleAdsWebSessionExpiredError:
+            return issue(.reconnectRequired)
+        case URLError.notConnectedToInternet:
+            return issue(.offline)
+        case OpenASOError.rateLimited:
+            return issue(.rateLimited)
+        case OpenASOError.providerUnavailable(let message) where isUnsupportedStorefrontMessage(message):
+            return issue(.unsupportedStorefront)
+        default:
+            return issue(.providerFailure)
         }
-        return issue(.providerFailure)
     }
 
     static func issue(_ code: KeywordResearchMetricsIssueCode) -> KeywordResearchMetricsIssue {
         let message: String
         switch code {
         case .missingContextApp:
-            message = "Connect Apple Ads and choose a linked context app before refreshing popularity."
+            message = "Apple Ads found no app with a campaign in your account. Popularity needs one."
         case .missingSession:
-            message = "Connect Apple Ads using either the Platform API or Web Access before refreshing popularity."
+            message = "Connect Apple Ads to see popularity."
         case .reconnectRequired:
-            message = "Refresh Apple Ads Web Access or connect the Platform API before refreshing popularity."
-        case .sessionExpired:
-            message = "Apple Ads authorization expired. Refresh Web Access or verify the Platform API in Settings."
+            message = "Your Apple Ads sign-in has expired."
         case .configurationChanged:
-            message = "Apple Ads settings changed during refresh. Run it again with the current configuration."
+            message = "Your Apple Ads settings changed while popularity was loading. Try again."
         case .unsupportedStorefront:
-            message = "Apple Ads keyword popularity is unavailable for this storefront."
+            message = "Apple Ads has no popularity for this country."
+        case .offline:
+            message = "Your Mac is offline. Connect to the internet and try again."
         case .rateLimited:
-            message = "Apple is rate-limiting keyword popularity. Try again shortly."
+            message = "Apple Ads got too many requests. Wait a few minutes and try again."
         case .providerFailure:
-            message = "Apple Ads keyword popularity could not be fetched."
+            message = "Apple Ads didn't send popularity."
         }
         return KeywordResearchMetricsIssue(code: code, message: message)
     }

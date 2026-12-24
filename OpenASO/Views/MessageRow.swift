@@ -64,6 +64,8 @@ struct MessageRow: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
+            // Without it the smallest size of a page has one letter in each line, and the window grows to that height.
+            .frame(minWidth: 200, alignment: .leading)
 
             Spacer(minLength: 0)
 

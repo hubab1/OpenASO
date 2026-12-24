@@ -122,23 +122,53 @@ actor ControlledOperation<Value: Sendable> {
     }
 }
 
-extension KeywordResearchMetricsIssueCode {
-    static let allPresentationTestCases: [Self] = [
-        .missingContextApp,
-        .missingSession,
-        .reconnectRequired,
-        .sessionExpired,
-        .configurationChanged,
-        .unsupportedStorefront,
-        .rateLimited,
-        .providerFailure,
-    ]
+struct KeywordResearchKeywordAddition: Equatable, Sendable {
+    let project: KeywordResearchProjectSnapshot
+    let keyword: KeywordResearchKeywordSnapshot
+}
+
+extension KeywordResearchProjectStore {
+    /// Adds one keyword, with a known ID if the test needs one.
+    func addKeyword(
+        id: UUID? = nil,
+        to revision: KeywordResearchProjectRevision,
+        term: String,
+        storefront: String,
+        platform: AppPlatform,
+        notes: String = ""
+    ) async throws -> KeywordResearchKeywordAddition {
+        let addition = if let id {
+            try await restoreKeywords([
+                KeywordResearchKeywordSnapshot(
+                    id: id,
+                    incarnationID: UUID(),
+                    projectID: revision.generation.id,
+                    queryKey: KeywordQuery.makeQueryKey(term: term, storefront: storefront, platform: platform),
+                    term: term,
+                    storefront: storefront,
+                    platform: platform,
+                    notes: notes,
+                    createdAt: now(),
+                    updatedAt: now()
+                ),
+            ], to: revision.generation)
+        } else {
+            try await addKeywords([
+                KeywordResearchKeywordDraft(term: term, storefront: storefront, platform: platform, notes: notes),
+            ], to: revision.generation)
+        }
+        return KeywordResearchKeywordAddition(
+            project: addition.project,
+            keyword: (addition.added + addition.existing)[0]
+        )
+    }
 }
 
 func makeProject(
     id: UUID = UUID(),
     incarnationID: UUID = UUID(),
     name: String = "Project",
+    notes: String = "",
     createdAt: Date = testDate,
     updatedAt: Date = testDate
 ) -> KeywordResearchProjectSnapshot {
@@ -149,7 +179,7 @@ func makeProject(
         bundleID: nil,
         defaultStorefront: "us",
         defaultPlatform: .iphone,
-        notes: "",
+        notes: notes,
         createdAt: createdAt,
         updatedAt: updatedAt
     )
@@ -160,6 +190,9 @@ func makeKeyword(
     incarnationID: UUID = UUID(),
     project: KeywordResearchProjectSnapshot,
     term: String = "keyword",
+    storefront: String = "us",
+    platform: AppPlatform = .iphone,
+    notes: String = "",
     createdAt: Date = testDate,
     updatedAt: Date = testDate
 ) -> KeywordResearchKeywordSnapshot {
@@ -169,51 +202,26 @@ func makeKeyword(
         projectID: project.id,
         queryKey: KeywordQuery.makeQueryKey(
             term: term,
-            storefront: "us",
-            platform: .iphone
+            storefront: storefront,
+            platform: platform
         ),
         term: term,
-        storefront: "us",
-        platform: .iphone,
-        notes: "",
+        storefront: storefront,
+        platform: platform,
+        notes: notes,
         createdAt: createdAt,
         updatedAt: updatedAt
     )
 }
 
-func makeObservation(
-    project: KeywordResearchProjectSnapshot,
-    keyword: KeywordResearchKeywordSnapshot,
-    id: String = UUID().uuidString,
-    observedAt: Date = testDate
-) -> KeywordResearchRankingObservationSnapshot {
-    KeywordResearchRankingObservationSnapshot(
-        id: id,
-        projectGeneration: project.generation,
-        keywordGeneration: keyword.generation,
-        queryKey: keyword.queryKey,
-        term: keyword.term,
-        storefront: keyword.storefront,
-        platform: keyword.platform,
-        observedAt: observedAt,
-        observedHour: 12,
-        source: .appStoreWeb,
-        resultCount: 2,
-        submissionCount: 1,
-        winningCount: 1,
-        confidence: "high",
-        items: []
-    )
-}
-
 func makeMetric(
-    project: KeywordResearchProjectSnapshot,
     keyword: KeywordResearchKeywordSnapshot,
     score: Int?,
+    disposition: KeywordResearchMetricsDisposition? = nil,
     issue: KeywordResearchMetricsIssue? = nil
 ) -> KeywordResearchMetricsOutcome {
     KeywordResearchMetricsOutcome(
-        projectGeneration: project.generation,
+        projectGeneration: KeywordResearchProjectGeneration(id: keyword.projectID, incarnationID: UUID()),
         keywordGeneration: keyword.generation,
         queryKey: keyword.queryKey,
         term: keyword.term,
@@ -222,7 +230,7 @@ func makeMetric(
         popularityScore: score,
         observedAt: testDate,
         provenance: .sharedCacheContextUnknown,
-        disposition: issue == nil ? .refreshed : .staleCacheFallback,
+        disposition: disposition ?? (issue == nil ? .refreshed : .staleCacheFallback),
         issue: issue
     )
 }

@@ -137,125 +137,6 @@ struct KeywordResearchProjectStoreTests {
     }
 
     @Test
-    func pageReadsProbePastTheBoundaryAndReturnExactContinuationOffsets() async throws {
-        let projectFixture = try makeFixture()
-        let lowerProjectID = UUID(uuidString: "32000000-0000-4000-8000-000000000011")!
-        let middleProjectID = UUID(uuidString: "32000000-0000-4000-8000-000000000012")!
-        let higherProjectID = UUID(uuidString: "32000000-0000-4000-8000-000000000013")!
-
-        for (id, name) in [
-            (higherProjectID, "Higher"),
-            (lowerProjectID, "Lower"),
-            (middleProjectID, "Middle")
-        ] {
-            _ = try await projectFixture.store.createProject(id: id, name: name)
-        }
-
-        let firstProjectPage = try await projectFixture.store.listProjectsPage(
-            offset: 0,
-            limit: 2
-        )
-        let finalProjectPage = try await projectFixture.store.listProjectsPage(
-            offset: try #require(firstProjectPage.nextOffset),
-            limit: 2
-        )
-        let pastProjectEnd = try await projectFixture.store.listProjectsPage(
-            offset: 3,
-            limit: 2
-        )
-
-        #expect(firstProjectPage.items.map(\.id) == [lowerProjectID, middleProjectID])
-        #expect(firstProjectPage.nextOffset == 2)
-        #expect(finalProjectPage.items.map(\.id) == [higherProjectID])
-        #expect(finalProjectPage.nextOffset == nil)
-        #expect(pastProjectEnd.items.isEmpty)
-        #expect(pastProjectEnd.nextOffset == nil)
-        #expect(
-            try await projectFixture.store.listProjects(offset: 0, limit: 2)
-                == firstProjectPage.items
-        )
-
-        let exactProjectFixture = try makeFixture()
-        _ = try await exactProjectFixture.store.createProject(
-            id: lowerProjectID,
-            name: "Lower"
-        )
-        _ = try await exactProjectFixture.store.createProject(
-            id: higherProjectID,
-            name: "Higher"
-        )
-        let exactProjectPage = try await exactProjectFixture.store.listProjectsPage(
-            offset: 0,
-            limit: 2
-        )
-        #expect(exactProjectPage.items.map(\.id) == [lowerProjectID, higherProjectID])
-        #expect(exactProjectPage.nextOffset == nil)
-
-        let keywordFixture = try makeFixture()
-        var project = try await keywordFixture.store.createProject(name: "Keyword pages")
-        let lowerKeywordID = UUID(uuidString: "32000000-0000-4000-8000-000000000021")!
-        let middleKeywordID = UUID(uuidString: "32000000-0000-4000-8000-000000000022")!
-        let higherKeywordID = UUID(uuidString: "32000000-0000-4000-8000-000000000023")!
-
-        for (id, term) in [
-            (higherKeywordID, "higher"),
-            (lowerKeywordID, "lower"),
-            (middleKeywordID, "middle")
-        ] {
-            let addition = try await keywordFixture.store.addKeyword(
-                id: id,
-                to: project.revision,
-                term: term,
-                storefront: "us",
-                platform: .iphone
-            )
-            project = addition.project
-        }
-
-        let firstKeywordPage = try await keywordFixture.store.listKeywordsPage(
-            in: project.generation,
-            offset: 0,
-            limit: 2
-        )
-        let finalKeywordPage = try await keywordFixture.store.listKeywordsPage(
-            in: project.generation,
-            offset: try #require(firstKeywordPage.nextOffset),
-            limit: 2
-        )
-        let exactKeywordPage = try await keywordFixture.store.listKeywordsPage(
-            in: project.generation,
-            offset: 0,
-            limit: 3
-        )
-        let pastKeywordEnd = try await keywordFixture.store.listKeywordsPage(
-            in: project.generation,
-            offset: 3,
-            limit: 2
-        )
-
-        #expect(firstKeywordPage.items.map(\.id) == [lowerKeywordID, middleKeywordID])
-        #expect(firstKeywordPage.nextOffset == 2)
-        #expect(finalKeywordPage.items.map(\.id) == [higherKeywordID])
-        #expect(finalKeywordPage.nextOffset == nil)
-        #expect(exactKeywordPage.items.map(\.id) == [
-            lowerKeywordID,
-            middleKeywordID,
-            higherKeywordID
-        ])
-        #expect(exactKeywordPage.nextOffset == nil)
-        #expect(pastKeywordEnd.items.isEmpty)
-        #expect(pastKeywordEnd.nextOffset == nil)
-        #expect(
-            try await keywordFixture.store.listKeywords(
-                in: project.generation,
-                offset: 0,
-                limit: 2
-            ) == firstKeywordPage.items
-        )
-        #expect(Set([firstKeywordPage, firstKeywordPage]).count == 1)
-    }
-
-    @Test
     func pageReadsValidateBoundsBeforeAccessingPersistentGenerations() async throws {
         let fixture = try makeFixture()
         let missingGeneration = KeywordResearchProjectGeneration(
@@ -264,21 +145,18 @@ struct KeywordResearchProjectStoreTests {
         )
 
         await #expect(throws: KeywordResearchProjectStoreError.invalidOffset) {
-            _ = try await fixture.store.listProjectsPage(offset: -1, limit: 1)
+            _ = try await fixture.store.listProjects(offset: -1, limit: 1)
         }
         for invalidLimit in [0, KeywordResearchProjectStore.maximumPageLimit + 1] {
             await #expect(throws: KeywordResearchProjectStoreError.invalidLimit) {
-                _ = try await fixture.store.listProjectsPage(offset: 0, limit: invalidLimit)
+                _ = try await fixture.store.listProjects(offset: 0, limit: invalidLimit)
             }
         }
         await #expect(throws: KeywordResearchProjectStoreError.invalidOffset) {
             _ = try await fixture.store.listProjects(offset: Int.max, limit: 1)
         }
         await #expect(throws: KeywordResearchProjectStoreError.invalidOffset) {
-            _ = try await fixture.store.listProjectsPage(offset: Int.max, limit: 1)
-        }
-        await #expect(throws: KeywordResearchProjectStoreError.invalidOffset) {
-            _ = try await fixture.store.listKeywordsPage(
+            _ = try await fixture.store.listKeywords(
                 in: missingGeneration,
                 offset: -1,
                 limit: 1
@@ -286,7 +164,7 @@ struct KeywordResearchProjectStoreTests {
         }
         for invalidLimit in [0, KeywordResearchProjectStore.maximumPageLimit + 1] {
             await #expect(throws: KeywordResearchProjectStoreError.invalidLimit) {
-                _ = try await fixture.store.listKeywordsPage(
+                _ = try await fixture.store.listKeywords(
                     in: missingGeneration,
                     offset: 0,
                     limit: invalidLimit
@@ -300,17 +178,10 @@ struct KeywordResearchProjectStoreTests {
                 limit: 1
             )
         }
-        await #expect(throws: KeywordResearchProjectStoreError.invalidOffset) {
-            _ = try await fixture.store.listKeywordsPage(
-                in: missingGeneration,
-                offset: Int.max,
-                limit: 1
-            )
-        }
         await #expect(throws: KeywordResearchProjectStoreError.projectNotFound(
             missingGeneration.id
         )) {
-            _ = try await fixture.store.listKeywordsPage(
+            _ = try await fixture.store.listKeywords(
                 in: missingGeneration,
                 offset: 0,
                 limit: 1
@@ -343,11 +214,7 @@ struct KeywordResearchProjectStoreTests {
             _ = try await fixture.store.loadProject(generation: original.generation)
         }
         await #expect(throws: KeywordResearchProjectStoreError.projectNotFound(projectID)) {
-            _ = try await fixture.store.listKeywordsPage(
-                in: original.generation,
-                offset: 0,
-                limit: 50
-            )
+            _ = try await fixture.store.listKeywords(in: original.generation)
         }
 
         let replacement = try await fixture.store.createProject(
@@ -359,26 +226,13 @@ struct KeywordResearchProjectStoreTests {
             _ = try await fixture.store.loadProject(generation: original.generation)
         }
         await #expect(throws: KeywordResearchProjectStoreError.staleProjectRevision(projectID)) {
-            _ = try await fixture.store.listKeywordsPage(
-                in: original.generation,
-                offset: 0,
-                limit: 50
-            )
+            _ = try await fixture.store.listKeywords(in: original.generation)
         }
         #expect(
             try await fixture.store.loadProject(generation: replacement.generation)
                 == replacement
         )
-        #expect(
-            try await fixture.store.listKeywordsPage(
-                in: replacement.generation,
-                offset: 0,
-                limit: 50
-            ) == KeywordResearchPage<KeywordResearchKeywordSnapshot>(
-                items: [],
-                nextOffset: nil
-            )
-        )
+        #expect(try await fixture.store.listKeywords(in: replacement.generation).isEmpty)
     }
 
     @Test
@@ -558,131 +412,6 @@ struct KeywordResearchProjectStoreTests {
             ]
         }
         #expect(keywordAndQueryCounts == [2, 2])
-    }
-
-    @Test
-    func membershipAddDeduplicatesOpaqueQueryAndIdempotentRetriesDoNotAdvanceRevisions() async throws {
-        let fixture = try makeFixture()
-        let project = try await fixture.store.createProject(name: "Research")
-        let firstID = UUID(uuidString: "32000000-0000-4000-8000-000000000101")!
-        let duplicateID = UUID(uuidString: "32000000-0000-4000-8000-000000000102")!
-        let secondID = UUID(uuidString: "32000000-0000-4000-8000-000000000103")!
-
-        let first = try await fixture.store.addKeyword(
-            id: firstID,
-            to: project.revision,
-            term: "  launch::planner  ",
-            storefront: " GB ",
-            platform: .mac,
-            notes: "primary"
-        )
-        #expect(first.keyword.queryKey == KeywordQuery.makeQueryKey(
-            term: "launch::planner",
-            storefront: "gb",
-            platform: .mac
-        ))
-        #expect(first.project.updatedAt.timeIntervalSince(project.updatedAt) >= 0.001)
-
-        let exactRetry = try await fixture.store.addKeyword(
-            id: firstID,
-            to: project.revision,
-            term: "launch::planner",
-            storefront: "gb",
-            platform: .mac,
-            notes: "a retry does not overwrite membership notes"
-        )
-        let semanticRetry = try await fixture.store.addKeyword(
-            id: duplicateID,
-            to: project.revision,
-            term: "LAUNCH::PLANNER",
-            storefront: "gb",
-            platform: .mac,
-            notes: "ignored on duplicate membership"
-        )
-        #expect(exactRetry == first)
-        #expect(semanticRetry.keyword == first.keyword)
-        #expect(semanticRetry.project.revision == first.project.revision)
-
-        await #expect(throws: KeywordResearchProjectStoreError.keywordIdentifierConflict(firstID)) {
-            _ = try await fixture.store.addKeyword(
-                id: firstID,
-                to: first.project.revision,
-                term: "different keyword",
-                storefront: "gb",
-                platform: .mac,
-                notes: "primary"
-            )
-        }
-        let countsAfterConflict = try await fixture.backgroundModelStore.read { modelContext in
-            [
-                try modelContext.fetchCount(FetchDescriptor<KeywordResearchKeyword>()),
-                try modelContext.fetchCount(FetchDescriptor<KeywordQuery>())
-            ]
-        }
-        #expect(countsAfterConflict == [1, 1])
-
-        let second = try await fixture.store.addKeyword(
-            id: secondID,
-            to: first.project.revision,
-            term: "second",
-            storefront: "us",
-            platform: .iphone
-        )
-        let listed = try await fixture.store.listKeywords(
-            in: project.generation,
-            offset: 0,
-            limit: 2
-        )
-        #expect(listed.map(\.id) == [firstID, secondID])
-
-        let afterRemoval = try await fixture.store.removeKeyword(
-            revision: second.keyword.revision,
-            from: second.project.revision
-        )
-        #expect(afterRemoval.updatedAt.timeIntervalSince(second.project.updatedAt) >= 0.001)
-        await #expect(throws: KeywordResearchProjectStoreError.staleProjectRevision(project.id)) {
-            _ = try await fixture.store.removeKeyword(
-                revision: first.keyword.revision,
-                from: second.project.revision
-            )
-        }
-        let forgedRevision = KeywordResearchKeywordRevision(
-            generation: first.keyword.generation,
-            updatedAt: first.keyword.updatedAt.addingTimeInterval(1)
-        )
-        await #expect(throws: KeywordResearchProjectStoreError.staleKeywordRevision(firstID)) {
-            _ = try await fixture.store.removeKeyword(
-                revision: forgedRevision,
-                from: afterRemoval.revision
-            )
-        }
-
-        let emptyProject = try await fixture.store.removeKeyword(
-            revision: first.keyword.revision,
-            from: afterRemoval.revision
-        )
-        #expect(try await fixture.store.listKeywords(in: project.generation).isEmpty)
-        #expect(try await fixture.backgroundModelStore.fetchCount(
-            FetchDescriptor<KeywordQuery>()
-        ) == 2)
-        #expect(emptyProject.updatedAt > afterRemoval.updatedAt)
-
-        let replacement = try await fixture.store.addKeyword(
-            id: firstID,
-            to: emptyProject.revision,
-            term: "launch::planner",
-            storefront: "gb",
-            platform: .mac
-        )
-        #expect(replacement.keyword.id == first.keyword.id)
-        #expect(replacement.keyword.createdAt == first.keyword.createdAt)
-        #expect(replacement.keyword.generation != first.keyword.generation)
-        await #expect(throws: KeywordResearchProjectStoreError.staleKeywordRevision(firstID)) {
-            _ = try await fixture.store.removeKeyword(
-                revision: first.keyword.revision,
-                from: replacement.project.revision
-            )
-        }
     }
 
     @Test

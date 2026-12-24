@@ -222,7 +222,7 @@ struct AppServicesDependencyTests {
             keywordGeneration: addition.keyword.generation,
             policy: .requireNetwork
         )
-        #expect(missingCredentials.issue?.code == .missingContextApp)
+        #expect(missingCredentials.issue?.code == .missingSession)
         #expect(requestCount == 0)
 
         let credentials = AppleAdsCredentials(

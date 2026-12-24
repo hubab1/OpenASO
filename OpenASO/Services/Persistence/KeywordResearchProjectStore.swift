@@ -6,11 +6,6 @@ struct KeywordResearchProjectRevision: Equatable, Hashable, Sendable {
     let updatedAt: Date
 }
 
-struct KeywordResearchKeywordRevision: Equatable, Hashable, Sendable {
-    let generation: KeywordResearchKeywordGeneration
-    let updatedAt: Date
-}
-
 struct KeywordResearchProjectSnapshot: Equatable, Hashable, Identifiable, Sendable {
     let id: UUID
     let incarnationID: UUID
@@ -46,15 +41,12 @@ struct KeywordResearchKeywordSnapshot: Equatable, Hashable, Identifiable, Sendab
     var generation: KeywordResearchKeywordGeneration {
         KeywordResearchKeywordGeneration(id: id, incarnationID: incarnationID)
     }
-
-    var revision: KeywordResearchKeywordRevision {
-        KeywordResearchKeywordRevision(generation: generation, updatedAt: updatedAt)
-    }
 }
 
-struct KeywordResearchKeywordAddition: Equatable, Hashable, Sendable {
+/// A deleted project with everything it takes to bring it back.
+struct KeywordResearchDeletedProject: Equatable, Sendable {
     let project: KeywordResearchProjectSnapshot
-    let keyword: KeywordResearchKeywordSnapshot
+    let keywords: [KeywordResearchKeywordSnapshot]
 }
 
 struct KeywordResearchPage<Item: Sendable>: Sendable {
@@ -79,22 +71,11 @@ protocol KeywordResearchProjectReading: Sendable {
         limit: Int
     ) async throws -> [KeywordResearchProjectSnapshot]
 
-    func listProjectsPage(
-        offset: Int,
-        limit: Int
-    ) async throws -> KeywordResearchPage<KeywordResearchProjectSnapshot>
-
     func listKeywords(
         in projectGeneration: KeywordResearchProjectGeneration,
         offset: Int,
         limit: Int
     ) async throws -> [KeywordResearchKeywordSnapshot]
-
-    func listKeywordsPage(
-        in projectGeneration: KeywordResearchProjectGeneration,
-        offset: Int,
-        limit: Int
-    ) async throws -> KeywordResearchPage<KeywordResearchKeywordSnapshot>
 }
 
 enum KeywordResearchProjectStoreError: Error, Equatable, Sendable {
@@ -109,7 +90,8 @@ enum KeywordResearchProjectStoreError: Error, Equatable, Sendable {
     case keywordLimitReached(projectID: UUID, maximum: Int)
     case projectNotFound(UUID)
     case keywordNotFound(UUID)
-    case keywordIdentifierConflict(UUID)
+    /// The project already has this keyword for the same country and device.
+    case keywordExists(UUID)
     case staleProjectRevision(UUID)
     case staleKeywordRevision(UUID)
 }
@@ -130,10 +112,10 @@ actor KeywordResearchProjectStore {
 
     private static let minimumRevisionAdvance: TimeInterval = 0.001_1
 
-    private let modelStore: BackgroundModelStore
-    private let now: @Sendable () -> Date
+    let modelStore: BackgroundModelStore
+    let now: @Sendable () -> Date
     private let projectLimit: Int
-    private let keywordLimitPerProject: Int
+    let keywordLimitPerProject: Int
 
     init(
         backgroundModelStore: BackgroundModelStore,
@@ -218,20 +200,6 @@ actor KeywordResearchProjectStore {
         }
     }
 
-    func listProjectsPage(
-        offset: Int = 0,
-        limit: Int = 50
-    ) async throws -> KeywordResearchPage<KeywordResearchProjectSnapshot> {
-        try Self.validatePagination(offset: offset, limit: limit)
-
-        return try await modelStore.fetch(
-            Self.projectsDescriptor(offset: offset, limit: limit + 1)
-        ) { projects in
-            let snapshots = projects.map(Self.snapshot)
-            return Self.page(items: snapshots, offset: offset, limit: limit)
-        }
-    }
-
     func updateProject(
         revision: KeywordResearchProjectRevision,
         name: String,
@@ -267,15 +235,56 @@ actor KeywordResearchProjectStore {
         }
     }
 
+    /// Deletes a project with its keywords and returns them for `restoreProject`.
+    @discardableResult
     func deleteProject(
         revision: KeywordResearchProjectRevision
-    ) async throws {
+    ) async throws -> KeywordResearchDeletedProject {
         try await modelStore.write { modelContext in
             let project = try Self.requireProject(
                 revision: revision,
                 in: modelContext
             )
+            let keywords = try Self.keywords(of: project, in: modelContext)
+            let deleted = KeywordResearchDeletedProject(
+                project: Self.snapshot(project),
+                keywords: keywords.map(Self.snapshot)
+            )
+            // The delete rule of the project would do the same, but it crashes
+            // on macOS 15: it first takes the project away from its keywords,
+            // and a keyword cannot be without one.
+            for keyword in keywords {
+                modelContext.delete(keyword)
+            }
+            modelContext.processPendingChanges()
             modelContext.delete(project)
+            return deleted
+        }
+    }
+
+    /// Brings back a deleted project with its keywords, notes, and dates.
+    func restoreProject(
+        _ deleted: KeywordResearchDeletedProject
+    ) async throws -> KeywordResearchProjectSnapshot {
+        try await modelStore.write { modelContext in
+            if let existing = try Self.project(id: deleted.project.id, in: modelContext) {
+                return Self.snapshot(existing)
+            }
+            let project = KeywordResearchProject(
+                id: deleted.project.id,
+                name: deleted.project.name,
+                bundleID: deleted.project.bundleID,
+                defaultStorefront: deleted.project.defaultStorefront,
+                defaultPlatform: deleted.project.defaultPlatform,
+                notes: deleted.project.notes,
+                createdAt: deleted.project.createdAt,
+                updatedAt: deleted.project.updatedAt
+            )
+            modelContext.insert(project)
+            for keyword in deleted.keywords {
+                try Self.insert(keyword, into: project, in: modelContext)
+            }
+            return Self.snapshot(project)
         }
     }
 
@@ -299,176 +308,12 @@ actor KeywordResearchProjectStore {
             return try modelContext.fetch(descriptor).map(Self.snapshot)
         }
     }
-
-    func listKeywordsPage(
-        in projectGeneration: KeywordResearchProjectGeneration,
-        offset: Int = 0,
-        limit: Int = 50
-    ) async throws -> KeywordResearchPage<KeywordResearchKeywordSnapshot> {
-        try Self.validatePagination(offset: offset, limit: limit)
-
-        return try await modelStore.read { modelContext in
-            _ = try Self.requireProject(
-                generation: projectGeneration,
-                in: modelContext
-            )
-            let descriptor = Self.keywordsDescriptor(
-                projectID: projectGeneration.id,
-                offset: offset,
-                limit: limit + 1
-            )
-            let snapshots = try modelContext.fetch(descriptor).map(Self.snapshot)
-            return Self.page(items: snapshots, offset: offset, limit: limit)
-        }
-    }
-
-    func addKeyword(
-        id: UUID = UUID(),
-        to projectRevision: KeywordResearchProjectRevision,
-        term: String,
-        storefront: String,
-        platform: AppPlatform,
-        notes: String = ""
-    ) async throws -> KeywordResearchKeywordAddition {
-        let values = try Self.normalizedKeywordValues(
-            term: term,
-            storefront: storefront,
-            platform: platform,
-            notes: notes
-        )
-        let now = self.now
-        let keywordLimitPerProject = keywordLimitPerProject
-
-        return try await modelStore.write { modelContext in
-            let project = try Self.requireProject(
-                generation: projectRevision.generation,
-                in: modelContext
-            )
-            let expectedQueryKey = KeywordQuery.makeQueryKey(
-                term: values.term,
-                storefront: values.storefront,
-                platform: values.platform
-            )
-
-            let existingWithID = try Self.keyword(id: id, in: modelContext)
-            if let existingWithID {
-                guard existingWithID.projectID == project.id,
-                      existingWithID.queryKey == expectedQueryKey
-                else {
-                    throw KeywordResearchProjectStoreError.keywordIdentifierConflict(id)
-                }
-            }
-
-            let membershipKey = KeywordResearchKeyword.makeMembershipKey(
-                projectID: project.id,
-                queryKey: expectedQueryKey
-            )
-            let existingMembership = try Self.keyword(
-                membershipKey: membershipKey,
-                in: modelContext
-            )
-
-            // Always go through the V1 factory, including duplicate membership
-            // retries, so an independently seeded V5 row cannot leave its
-            // shared query missing.
-            let query = try KeywordQuery.fetchOrInsert(
-                term: values.term,
-                storefront: values.storefront,
-                platform: values.platform,
-                in: modelContext
-            )
-            let queryKey = query.queryKey
-
-            if let existingWithID {
-                return KeywordResearchKeywordAddition(
-                    project: Self.snapshot(project),
-                    keyword: Self.snapshot(existingWithID)
-                )
-            }
-
-            if let existingMembership {
-                return KeywordResearchKeywordAddition(
-                    project: Self.snapshot(project),
-                    keyword: Self.snapshot(existingMembership)
-                )
-            }
-
-            let targetProjectID = project.id
-            let projectKeywordCount = try modelContext.fetchCount(
-                FetchDescriptor<KeywordResearchKeyword>(
-                    predicate: #Predicate { keyword in
-                        keyword.projectID == targetProjectID
-                    }
-                )
-            )
-            guard projectKeywordCount < keywordLimitPerProject else {
-                throw KeywordResearchProjectStoreError.keywordLimitReached(
-                    projectID: project.id,
-                    maximum: keywordLimitPerProject
-                )
-            }
-
-            guard queryKey == expectedQueryKey else {
-                throw KeywordResearchProjectStoreError.keywordIdentifierConflict(id)
-            }
-            try Self.requireCurrentProjectRevision(project, expected: projectRevision)
-            let changedAt = now()
-
-            let keyword = KeywordResearchKeyword(
-                id: id,
-                term: query.term,
-                storefront: query.storefront,
-                platform: query.platform,
-                project: project,
-                notes: values.notes,
-                createdAt: changedAt
-            )
-            project.attachKeyword(keyword)
-            modelContext.insert(keyword)
-            project.updatedAt = Self.nextRevisionDate(
-                previous: project.updatedAt,
-                candidate: changedAt
-            )
-            return KeywordResearchKeywordAddition(
-                project: Self.snapshot(project),
-                keyword: Self.snapshot(keyword)
-            )
-        }
-    }
-
-    func removeKeyword(
-        revision: KeywordResearchKeywordRevision,
-        from projectRevision: KeywordResearchProjectRevision
-    ) async throws -> KeywordResearchProjectSnapshot {
-        let now = self.now
-
-        return try await modelStore.write { modelContext in
-            let project = try Self.requireProject(
-                generation: projectRevision.generation,
-                in: modelContext
-            )
-            let keyword = try Self.requireKeyword(
-                revision: revision,
-                in: modelContext
-            )
-            guard keyword.projectID == projectRevision.generation.id else {
-                throw KeywordResearchProjectStoreError.keywordNotFound(revision.generation.id)
-            }
-            try Self.requireCurrentProjectRevision(project, expected: projectRevision)
-            modelContext.delete(keyword)
-            project.updatedAt = Self.nextRevisionDate(
-                previous: project.updatedAt,
-                candidate: now()
-            )
-            return Self.snapshot(project)
-        }
-    }
 }
 
 extension KeywordResearchProjectStore: KeywordResearchProjectReading {}
 
-private extension KeywordResearchProjectStore {
-    struct ProjectValues: Sendable {
+extension KeywordResearchProjectStore {
+    private struct ProjectValues: Sendable {
         let name: String
         let bundleID: String?
         let storefront: String
@@ -476,14 +321,7 @@ private extension KeywordResearchProjectStore {
         let notes: String
     }
 
-    struct KeywordValues: Sendable {
-        let term: String
-        let storefront: String
-        let platform: AppPlatform
-        let notes: String
-    }
-
-    static func normalizedProjectValues(
+    private static func normalizedProjectValues(
         name: String,
         bundleID: String?,
         storefront: String,
@@ -511,27 +349,6 @@ private extension KeywordResearchProjectStore {
         )
     }
 
-    static func normalizedKeywordValues(
-        term: String,
-        storefront: String,
-        platform: AppPlatform,
-        notes: String
-    ) throws -> KeywordValues {
-        let normalizedTerm = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedTerm.isEmpty,
-              normalizedTerm.utf8.count <= maximumTermByteCount
-        else {
-            throw KeywordResearchProjectStoreError.invalidTerm
-        }
-
-        return KeywordValues(
-            term: normalizedTerm,
-            storefront: try normalizedStorefront(storefront),
-            platform: platform,
-            notes: try validatedNotes(notes)
-        )
-    }
-
     static func normalizedStorefront(_ storefront: String) throws -> String {
         let normalized = KeywordResearchProject.normalizedStorefront(storefront)
         let bytes = Array(normalized.utf8)
@@ -550,7 +367,7 @@ private extension KeywordResearchProjectStore {
         return notes
     }
 
-    static func validatePagination(offset: Int, limit: Int) throws {
+    private static func validatePagination(offset: Int, limit: Int) throws {
         guard offset >= 0 else {
             throw KeywordResearchProjectStoreError.invalidOffset
         }
@@ -562,24 +379,11 @@ private extension KeywordResearchProjectStore {
         }
     }
 
-    static func page<Item: Sendable>(
-        items: [Item],
-        offset: Int,
-        limit: Int
-    ) -> KeywordResearchPage<Item> {
-        let hasMore = items.count > limit
-        let pageItems = Array(items.prefix(limit))
-        return KeywordResearchPage(
-            items: pageItems,
-            nextOffset: hasMore ? offset + pageItems.count : nil
-        )
-    }
-
     static func nextRevisionDate(previous: Date, candidate: Date) -> Date {
         max(candidate, previous.addingTimeInterval(minimumRevisionAdvance))
     }
 
-    static func projectsDescriptor(
+    private static func projectsDescriptor(
         offset: Int,
         limit: Int
     ) -> FetchDescriptor<KeywordResearchProject> {
@@ -592,10 +396,10 @@ private extension KeywordResearchProjectStore {
         return descriptor
     }
 
-    static func keywordsDescriptor(
+    private static func keywordsDescriptor(
         projectID: UUID,
         offset: Int,
-        limit: Int
+        limit: Int?
     ) -> FetchDescriptor<KeywordResearchKeyword> {
         let targetProjectID = projectID
         var descriptor = FetchDescriptor<KeywordResearchKeyword>(
@@ -626,32 +430,12 @@ private extension KeywordResearchProjectStore {
         return try modelContext.fetch(descriptor).first
     }
 
-    static func keyword(
-        id: UUID,
+    /// All keywords of a project, oldest first.
+    static func keywords(
+        of project: KeywordResearchProject,
         in modelContext: ModelContext
-    ) throws -> KeywordResearchKeyword? {
-        let targetID = id
-        var descriptor = FetchDescriptor<KeywordResearchKeyword>(
-            predicate: #Predicate { keyword in
-                keyword.id == targetID
-            }
-        )
-        descriptor.fetchLimit = 1
-        return try modelContext.fetch(descriptor).first
-    }
-
-    static func keyword(
-        membershipKey: String,
-        in modelContext: ModelContext
-    ) throws -> KeywordResearchKeyword? {
-        let targetMembershipKey = membershipKey
-        var descriptor = FetchDescriptor<KeywordResearchKeyword>(
-            predicate: #Predicate { keyword in
-                keyword.membershipKey == targetMembershipKey
-            }
-        )
-        descriptor.fetchLimit = 1
-        return try modelContext.fetch(descriptor).first
+    ) throws -> [KeywordResearchKeyword] {
+        try modelContext.fetch(keywordsDescriptor(projectID: project.id, offset: 0, limit: nil))
     }
 
     static func requireProject(
@@ -667,7 +451,7 @@ private extension KeywordResearchProjectStore {
         return project
     }
 
-    static func requireProject(
+    private static func requireProject(
         revision: KeywordResearchProjectRevision,
         in modelContext: ModelContext
     ) throws -> KeywordResearchProject {
@@ -679,32 +463,6 @@ private extension KeywordResearchProjectStore {
             throw KeywordResearchProjectStoreError.staleProjectRevision(revision.generation.id)
         }
         return project
-    }
-
-    static func requireCurrentProjectRevision(
-        _ project: KeywordResearchProject,
-        expected revision: KeywordResearchProjectRevision
-    ) throws {
-        guard project.incarnationID == revision.generation.incarnationID,
-              project.updatedAt == revision.updatedAt
-        else {
-            throw KeywordResearchProjectStoreError.staleProjectRevision(revision.generation.id)
-        }
-    }
-
-    static func requireKeyword(
-        revision: KeywordResearchKeywordRevision,
-        in modelContext: ModelContext
-    ) throws -> KeywordResearchKeyword {
-        guard let keyword = try keyword(id: revision.generation.id, in: modelContext) else {
-            throw KeywordResearchProjectStoreError.keywordNotFound(revision.generation.id)
-        }
-        guard keyword.incarnationID == revision.generation.incarnationID,
-              keyword.updatedAt == revision.updatedAt
-        else {
-            throw KeywordResearchProjectStoreError.staleKeywordRevision(revision.generation.id)
-        }
-        return keyword
     }
 
     static func snapshot(

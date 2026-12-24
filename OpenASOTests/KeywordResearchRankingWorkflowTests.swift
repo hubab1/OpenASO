@@ -128,13 +128,13 @@ struct KeywordResearchRankingWorkflowTests {
         }
         await provider.waitUntilStarted()
 
-        let projectAfterRemoval = try await fixture.projectStore.removeKeyword(
-            revision: fixture.keyword.revision,
-            from: fixture.project.revision
+        let removal = try await fixture.projectStore.removeKeywords(
+            [fixture.keyword.generation],
+            from: fixture.project.generation
         )
         _ = try await fixture.projectStore.addKeyword(
             id: fixture.keyword.id,
-            to: projectAfterRemoval.revision,
+            to: removal.project.revision,
             term: "retargeted keyword",
             storefront: "us",
             platform: .iphone
@@ -236,6 +236,41 @@ struct KeywordResearchRankingWorkflowTests {
 
         #expect(try await sharedWriteCount(in: fixture.backgroundStore) == 0)
         #expect(metadataRecorder.recordedBatches().isEmpty)
+    }
+
+    @Test
+    func whatPeopleCanSolveIsKeptApartFromOtherFailures() {
+        func error(_ primary: SearchRankingFailureCategory, _ fallback: SearchRankingFailureCategory) -> OpenASOError {
+            KeywordResearchRankingWorkflow.plainError(SearchRankingProviderError.allProvidersFailed(
+                primary: SearchRankingFailureContext(provider: .appStoreWeb, category: primary),
+                fallback: SearchRankingFailureContext(provider: .iTunesFallback, category: fallback)
+            ))
+        }
+        let offline = SearchRankingFailureCategory.transport(code: URLError.Code.notConnectedToInternet.rawValue)
+        let timeout = SearchRankingFailureCategory.transport(code: URLError.Code.timedOut.rawValue)
+
+        #expect(error(timeout, offline) == .networkUnavailable)
+        #expect(error(.httpStatus(429), .provider) == .rateLimited)
+        #expect(error(timeout, .httpStatus(403)) == .rateLimited)
+        #expect(error(.response(.pageShapeChanged), .httpStatus(429)) == .rateLimited)
+        for other in [error(timeout, timeout), error(.httpStatus(500), .provider)] {
+            guard case .providerUnavailable = other else {
+                Issue.record("Expected no special reason, got \(other)")
+                continue
+            }
+        }
+        func errorAfterTheFirstApps(_ category: SearchRankingFailureCategory) -> OpenASOError {
+            KeywordResearchRankingWorkflow.plainError(SearchRankingProviderError.restUnavailable(
+                firstApps: SearchRankingPage(items: [], source: .appStoreWebFirst(0)),
+                cause: SearchRankingFailureContext(provider: .iTunesFallback, category: category)
+            ))
+        }
+        #expect(errorAfterTheFirstApps(offline) == .networkUnavailable)
+        #expect(errorAfterTheFirstApps(.httpStatus(429)) == .rateLimited)
+        #expect(errorAfterTheFirstApps(timeout) != .networkUnavailable)
+
+        #expect(KeywordResearchRankingWorkflow.plainError(URLError(.notConnectedToInternet)) == .networkUnavailable)
+        #expect(KeywordResearchRankingWorkflow.plainError(URLError(.timedOut)) != .networkUnavailable)
     }
 
     @Test

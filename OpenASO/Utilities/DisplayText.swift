@@ -10,6 +10,13 @@ enum DisplayText {
         "\(count.formatted()) \(count == 1 ? singular : plural ?? singular + "s")"
     }
 
+    /// "Granola" for "Granola - AI Meeting Notes", for titles and buttons.
+    static func shortAppName(_ name: String) -> String {
+        let ends = [" - ", " – ", " — ", " | ", ": "].compactMap { name.range(of: $0)?.lowerBound }
+        let shortName = name[..<(ends.min() ?? name.endIndex)].trimmingCharacters(in: .whitespaces)
+        return shortName.isEmpty ? name : shortName
+    }
+
     /// A calendar day such as "17 Feb 2018".
     static func day(_ date: Date) -> String {
         date.formatted(date: .abbreviated, time: .omitted)

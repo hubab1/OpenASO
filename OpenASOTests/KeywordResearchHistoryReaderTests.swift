@@ -291,9 +291,9 @@ struct KeywordResearchHistoryReaderTests {
             projectGeneration: secondAddition.project.generation,
             keywordGeneration: secondAddition.keyword.generation
         )
-        _ = try await fixture.projectStore.removeKeyword(
-            revision: secondAddition.keyword.revision,
-            from: secondAddition.project.revision
+        _ = try await fixture.projectStore.removeKeywords(
+            [secondAddition.keyword.generation],
+            from: secondAddition.project.generation
         )
         let firstPageAfterRemoval = try await fixture.reader.page(
             projectGeneration: fixture.project.generation,
@@ -308,9 +308,9 @@ struct KeywordResearchHistoryReaderTests {
     @Test
     func removedKeywordAndDeletedProjectAreRejected() async throws {
         let removedKeywordFixture = try await makeFixture()
-        _ = try await removedKeywordFixture.projectStore.removeKeyword(
-            revision: removedKeywordFixture.keyword.revision,
-            from: removedKeywordFixture.project.revision
+        _ = try await removedKeywordFixture.projectStore.removeKeywords(
+            [removedKeywordFixture.keyword.generation],
+            from: removedKeywordFixture.project.generation
         )
 
         await #expect(throws: KeywordResearchProjectStoreError.keywordNotFound(
@@ -350,13 +350,13 @@ struct KeywordResearchHistoryReaderTests {
             for: fixture.keyword,
             in: fixture.backgroundStore
         )
-        let projectAfterRemoval = try await fixture.projectStore.removeKeyword(
-            revision: fixture.keyword.revision,
-            from: fixture.project.revision
+        let removal = try await fixture.projectStore.removeKeywords(
+            [fixture.keyword.generation],
+            from: fixture.project.generation
         )
         let replacement = try await fixture.projectStore.addKeyword(
             id: fixture.keyword.id,
-            to: projectAfterRemoval.revision,
+            to: removal.project.revision,
             term: fixture.keyword.term,
             storefront: fixture.keyword.storefront,
             platform: fixture.keyword.platform
