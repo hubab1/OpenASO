@@ -133,6 +133,23 @@ struct KeywordRankingAppsModelTests {
         #expect(model.tickedIDs == [2, 6])
     }
 
+    @Test
+    func ticksThatAnOlderCheckCannotShowGiveWay() {
+        let model = model(rows(20))
+        model.toggleTicks(of: Array(11 ... 20))
+
+        model.show(.sample(rows(10), checkID: "older"))
+        #expect(model.canTickMore)
+        model.toggleTicks(of: [1])
+        #expect(model.tickedIDs == [1])
+
+        // Never more than ten, whichever check is open.
+        model.show(.sample(rows(20)))
+        #expect(model.tickedIDs == [1])
+        model.toggleTicks(of: Array(1 ... 12))
+        #expect(model.tickedIDs == Set(1 ... 10))
+    }
+
     // MARK: Prices
 
     @Test

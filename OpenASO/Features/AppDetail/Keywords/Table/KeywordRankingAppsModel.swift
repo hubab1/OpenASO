@@ -90,6 +90,8 @@ final class KeywordRankingAppsModel {
         } else {
             let room = Self.maximumTickCount - tickedIDs.count
             allTickedIDs.formUnion(ids.filter { !tickedIDs.contains($0) }.prefix(room))
+            // Ticks that this list can't show give way, so that there are never too many.
+            if allTickedIDs.count > Self.maximumTickCount { allTickedIDs.formIntersection(apps.map(\.appStoreID)) }
         }
         makeRows()
     }
