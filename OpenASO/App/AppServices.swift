@@ -140,7 +140,7 @@ final class AppServices {
         let backgroundRefreshAgentController = BackgroundRefreshAgentController(
             defaults: defaults
         )
-        let analyticsService = AnalyticsService(settingsStore: settingsStore)
+        let analyticsService = AnalyticsService(settingsStore: settingsStore, defaults: defaults)
         let appleAdsWebSessionStore = AppleAdsWebSessionStore(
             defaults: defaults,
             keychain: keychain,
@@ -718,7 +718,13 @@ final class AppServices {
             BackgroundModelStore(modelContainer: $0)
         }
 
-        return AppServices(backgroundModelStore: backgroundModelStore)
+        let services = AppServices(backgroundModelStore: backgroundModelStore)
+        if let modelContainer {
+            services.analyticsService.skipNoticeForExistingUser {
+                try modelContainer.mainContext.fetchCount(FetchDescriptor<TrackedApp>()) > 0
+            }
+        }
+        return services
     }
 }
 

@@ -31,13 +31,21 @@ struct RootSidebarView: View {
     /// Apps that disappear at once, while they are still being deleted.
     @State private var deletedAppIDs: Set<PersistentIdentifier> = []
 
+    private var shownApps: [TrackedApp] {
+        trackedApps.filter { !deletedAppIDs.contains($0.persistentModelID) }
+    }
+
+    private var isEmpty: Bool {
+        appFolders.isEmpty && shownApps.isEmpty
+    }
+
     private var unfiledApps: [TrackedApp] {
         sortedApps(in: nil)
     }
 
     var body: some View {
         VStack(spacing: 12) {
-            header
+            if !isEmpty { header }
             appList
             SidebarFooter(trackedApps: trackedApps) {
                 isPresentingAddApp = true
@@ -145,12 +153,9 @@ struct RootSidebarView: View {
 
     private var appList: some View {
         Group {
-            if trackedApps.isEmpty && appFolders.isEmpty {
-                ContentUnavailableView(
-                    "No Apps Yet",
-                    systemImage: "shippingbox",
-                    description: Text("Add your first App Store app to begin tracking keywords across countries.")
-                )
+            if isEmpty {
+                // The page next to the sidebar shows the first steps.
+                Color.clear
             } else {
                 ScrollViewReader { scrollView in
                     List(selection: listSelection) {
@@ -452,7 +457,7 @@ struct RootSidebarView: View {
     }
 
     private func updateNavigation() {
-        navigation.update(apps: trackedApps.filter { !deletedAppIDs.contains($0.persistentModelID) })
+        navigation.update(apps: shownApps)
     }
 
     /// This happens in the background, because an app can have tens of
@@ -467,7 +472,9 @@ struct RootSidebarView: View {
                 let keywordCount = try await services.keywordWorkspaces.deleteApp(appStoreID)
                 services.analyticsService.capture(.trackedAppRemoved(keywordCount: keywordCount))
             } catch {
+                // Otherwise the page says that there is no app, although this one is still here.
                 deletedAppIDs.remove(appID)
+                updateNavigation()
                 currentAlert = SidebarAlertContext(
                     title: "Delete Failed",
                     message: OpenASOError.map(error).localizedDescription
@@ -561,6 +568,7 @@ private struct SidebarFooter: View {
             )
 
             VStack(spacing: 2) {
+                SidebarFirstStepsButton()
                 SidebarPageButton(title: "Keyword Research", systemImage: "lightbulb", page: .keywordResearch)
                 SidebarPageButton(title: "Apple Ads", systemImage: "megaphone", page: .appleAds)
                 SidebarMCPServerButton(action: openMCPServer)
@@ -611,6 +619,17 @@ private struct SidebarRefreshActivityView: View {
                 pendingAppRefreshCount: services.refreshProgressStore.pendingAppRefreshCount,
                 pendingKeywordTrackCount: services.refreshProgressStore.pendingKeywordTrackCount
             )
+        }
+    }
+}
+
+/// Apps lead back from the other pages. Without any, this row does.
+private struct SidebarFirstStepsButton: View {
+    @Environment(MainNavigation.self) private var navigation
+
+    var body: some View {
+        if navigation.appCount == 0, navigation.page != .app {
+            SidebarPageButton(title: "First Steps", systemImage: "list.number", page: .app)
         }
     }
 }
@@ -666,7 +685,12 @@ private struct SidebarRow<Accessory: View>: View {
 
     var body: some View {
         HStack {
-            Label(title, systemImage: systemImage)
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: systemImage)
+                    .frame(width: 20)
+            }
             Spacer()
             accessory
         }

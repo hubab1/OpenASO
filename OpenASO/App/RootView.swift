@@ -16,7 +16,7 @@ struct RootView: View {
             Group {
                 switch navigation.page {
                 case .app:
-                    RootDetailView(selectedApp: navigation.selectedApp)
+                    RootDetailView(selectedApp: navigation.selectedApp, appCount: navigation.appCount)
                 case .keywordResearch:
                     KeywordResearchWorkspaceLauncher(
                         detailModelCache: keywordResearchDetailModelCache
@@ -54,6 +54,7 @@ struct RootView: View {
 
 private struct RootDetailView: View {
     let selectedApp: TrackedApp?
+    let appCount: Int?
 
     @State private var isPresentingAddApp = false
 
@@ -61,13 +62,18 @@ private struct RootDetailView: View {
         Group {
             if let selectedApp {
                 AppDetailView(trackedApp: selectedApp)
+            } else if appCount == nil {
+                // The apps are not read yet. Nothing is shown that would have to be replaced a moment later.
+                Color.clear
+            } else if appCount == 0 {
+                FirstStepsView(addApp: { isPresentingAddApp = true })
             } else {
                 ContentUnavailableView(
                     label: {
                         Label("Select an App", systemImage: "app.dashed")
                     },
                     description: {
-                        Text("Choose an app from the sidebar or add a new one to start rank tracking.")
+                        Text("Choose an app in the sidebar, or add another one.")
                     },
                     actions: {
                         Button {

@@ -530,6 +530,11 @@
 		4F88BF7FD0683FF5C259EE98 /* MCPClientSetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7DF1F6D08869AC33D2B164F /* MCPClientSetupTests.swift */; };
 		FC476A655CD082618B9470CD /* MCPSettingsFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9CD6723EE2A7226C821BBFA /* MCPSettingsFileTests.swift */; };
 		A7B5BC7ABDCE3A4B2BD0D425 /* MCPHTTPServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 017F160E36D5ECEEDC16108A /* MCPHTTPServerTests.swift */; };
+		E01225550C8FD9C84A7B3A22 /* FirstSteps.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBF28F8DD71FAFB6BCB5F098 /* FirstSteps.swift */; };
+		C39816F3845FCFCC87BE06A2 /* FirstStepsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31FB1D04C93C152118B75BFE /* FirstStepsView.swift */; };
+		528EAE58E1C72D81003AEC53 /* FirstStartNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5102220EBE4873E43E1ACB5 /* FirstStartNotes.swift */; };
+		4C0C59FE8917D1AB0FBA6C46 /* SeenObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3374254C76F871413C3480E6 /* SeenObserver.swift */; };
+		7769A481E59C54168E5DF944 /* FirstStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 906758CEC8F316DAF44010D8 /* FirstStartTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -979,6 +984,11 @@
 		F7DF1F6D08869AC33D2B164F /* MCPClientSetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPClientSetupTests.swift; sourceTree = "<group>"; };
 		A9CD6723EE2A7226C821BBFA /* MCPSettingsFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPSettingsFileTests.swift; sourceTree = "<group>"; };
 		017F160E36D5ECEEDC16108A /* MCPHTTPServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPHTTPServerTests.swift; sourceTree = "<group>"; };
+		FBF28F8DD71FAFB6BCB5F098 /* FirstSteps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstSteps.swift; sourceTree = "<group>"; };
+		31FB1D04C93C152118B75BFE /* FirstStepsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstStepsView.swift; sourceTree = "<group>"; };
+		E5102220EBE4873E43E1ACB5 /* FirstStartNotes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstStartNotes.swift; sourceTree = "<group>"; };
+		3374254C76F871413C3480E6 /* SeenObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeenObserver.swift; sourceTree = "<group>"; };
+		906758CEC8F316DAF44010D8 /* FirstStartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstStartTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1062,6 +1072,7 @@
 				F7DF1F6D08869AC33D2B164F /* MCPClientSetupTests.swift */,
 				017F160E36D5ECEEDC16108A /* MCPHTTPServerTests.swift */,
 				A9CD6723EE2A7226C821BBFA /* MCPSettingsFileTests.swift */,
+				906758CEC8F316DAF44010D8 /* FirstStartTests.swift */,
 				D02000000000000000000003 /* PersistenceMigrationTests.swift */,
 				1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */,
 				6E28A99F97B4755362AFD3B7 /* RankChangeTests.swift */,
@@ -1158,6 +1169,7 @@
 		4F501415E1C5553BD5F1EE07 /* Features */ = {
 			isa = PBXGroup;
 			children = (
+				E264C62AAFC1081A5F8420A6 /* FirstStart */,
 				AD5200000000000000000003 /* AppleAds */,
 				C10000000000000000000001 /* AppDetail */,
 				C10000000000000000000005 /* AppManagement */,
@@ -1647,6 +1659,17 @@
 			path = AppDetail;
 			sourceTree = "<group>";
 		};
+		E264C62AAFC1081A5F8420A6 /* FirstStart */ = {
+			isa = PBXGroup;
+			children = (
+				E5102220EBE4873E43E1ACB5 /* FirstStartNotes.swift */,
+				FBF28F8DD71FAFB6BCB5F098 /* FirstSteps.swift */,
+				31FB1D04C93C152118B75BFE /* FirstStepsView.swift */,
+				3374254C76F871413C3480E6 /* SeenObserver.swift */,
+			);
+			path = FirstStart;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -1882,6 +1905,10 @@
 				8B3824F9E7A4BC37B9F6F77B /* MCPSettingsFile.swift in Sources */,
 				5700F26CE49789D7BE6F083A /* MCPQuoting.swift in Sources */,
 				7E846D5D5BB8389EC78B1E2E /* MCPClientSetup.swift in Sources */,
+				4C0C59FE8917D1AB0FBA6C46 /* SeenObserver.swift in Sources */,
+				528EAE58E1C72D81003AEC53 /* FirstStartNotes.swift in Sources */,
+				C39816F3845FCFCC87BE06A2 /* FirstStepsView.swift in Sources */,
+				E01225550C8FD9C84A7B3A22 /* FirstSteps.swift in Sources */,
 				1018D18D3EF5BB38A4FD667C /* AppTag.swift in Sources */,
 				63DFD2E2D25B51B797432CED /* AppPricesView.swift in Sources */,
 				ACB7CEE5C6087667FEBFC66E /* DisplayText.swift in Sources */,
@@ -2159,6 +2186,7 @@
 				A7B5BC7ABDCE3A4B2BD0D425 /* MCPHTTPServerTests.swift in Sources */,
 				FC476A655CD082618B9470CD /* MCPSettingsFileTests.swift in Sources */,
 				4F88BF7FD0683FF5C259EE98 /* MCPClientSetupTests.swift in Sources */,
+				7769A481E59C54168E5DF944 /* FirstStartTests.swift in Sources */,
 				790CB05D66B186C89B6D3FED /* Eventually.swift in Sources */,
 				944AACE62B9AD13013FDECBE /* SharedViewsTests.swift in Sources */,
 				AD5300000000000000000001 /* AppleAdsPlatformServiceTests.swift in Sources */,

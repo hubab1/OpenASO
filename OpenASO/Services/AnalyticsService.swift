@@ -374,24 +374,67 @@ protocol AnalyticsClient: AnyObject {
 final class AnalyticsService: Sendable {
   nonisolated static let schemaVersion = 1
 
+  private static let noticeShownKey = "analytics.isNoticeShown"
+
   let settingsStore: AppSettingsStore
   private let client: any AnalyticsClient
+  private let defaults: UserDefaults
+  private var hasCapturedLaunch = false
+
+  /// Whether OpenASO has told this person that it sends usage data. A new installation says so on its
+  /// first screen. Events before that are dropped, not kept for later.
+  private(set) var isNoticeShown: Bool {
+    get { defaults.bool(forKey: Self.noticeShownKey) }
+    set { defaults.set(newValue, forKey: Self.noticeShownKey) }
+  }
+
+  /// The saved switch counts as well as the loaded one. An assistant can keep a second OpenASO process
+  /// running, and that one has to stop, too, when the switch is turned off in Settings.
+  private var isSwitchedOn: Bool {
+    settingsStore.isAnalyticsEnabled
+      && defaults.object(forKey: "analytics.isAnalyticsEnabled") as? Bool != false
+  }
 
   init(
     settingsStore: AppSettingsStore,
-    client: (any AnalyticsClient)? = nil
+    client: (any AnalyticsClient)? = nil,
+    defaults: UserDefaults = .openASOShared
   ) {
     self.settingsStore = settingsStore
-    self.client = client ?? PostHogAnalyticsClient(settingsStore: settingsStore)
-    self.client.setOptOut(!settingsStore.isAnalyticsEnabled)
+    self.client = client ?? PostHogAnalyticsClient()
+    self.defaults = defaults
+  }
+
+  /// Call this when the app starts. People who already track apps never see the first screen, so
+  /// nothing changes for them. This is decided once: apps that are added later make no difference.
+  func skipNoticeForExistingUser(hasApps: () throws -> Bool) {
+    guard defaults.object(forKey: Self.noticeShownKey) == nil, let hasApps = try? hasApps() else {
+      return
+    }
+    isNoticeShown = hasApps
+  }
+
+  /// Call this when the lines about usage data were on the screen.
+  func noticeWasShown() {
+    isNoticeShown = true
+    captureLaunch()
+  }
+
+  /// Counts one launch per start of the app, however many windows it opens.
+  func captureLaunch() {
+    guard isNoticeShown, !hasCapturedLaunch else { return }
+    hasCapturedLaunch = true
+    capture(.appLaunched())
   }
 
   func capture(_ event: AnalyticsEvent) {
-    guard settingsStore.isAnalyticsEnabled else { return }
+    guard isNoticeShown, isSwitchedOn else { return }
     client.capture(name: event.name, properties: event.properties)
   }
 
+  /// Someone who uses the switch knows about usage data.
   func setAnalyticsEnabled(_ isEnabled: Bool) {
+    isNoticeShown = true
     settingsStore.setAnalyticsEnabled(isEnabled)
     client.setOptOut(!isEnabled)
     capture(.analyticsPreferenceChanged(enabled: isEnabled))
@@ -552,19 +595,22 @@ extension AnalyticsEvent {
 @MainActor
 final class NoOpAnalyticsClient: AnalyticsClient {
   init() {}
-  init(settingsStore: AppSettingsStore) {}
 
   func capture(name: String, properties: [String: Any]) {}
   func setOptOut(_ isOptedOut: Bool) {}
 }
 
 #if canImport(PostHog)
+  /// PostHog sends a request as soon as it is set up, even while it is opted out. So it is set up with
+  /// the first event, which is only captured when it may be sent.
   @MainActor
   final class PostHogAnalyticsClient: AnalyticsClient {
     private var isConfigured = false
 
-    init(settingsStore: AppSettingsStore) {
-      guard let token = Self.configurationValue(for: "POSTHOG_PROJECT_TOKEN"), !token.isEmpty else {
+    private func setUpIfNeeded() {
+      guard !isConfigured,
+        let token = Self.configurationValue(for: "POSTHOG_PROJECT_TOKEN"), !token.isEmpty
+      else {
         return
       }
 
@@ -577,7 +623,6 @@ final class NoOpAnalyticsClient: AnalyticsClient {
       config.preloadFeatureFlags = false
       config.setDefaultPersonProperties = false
       config.personProfiles = .identifiedOnly
-      config.optOut = !settingsStore.isAnalyticsEnabled
       config.errorTrackingConfig.autoCapture = false
       #if os(iOS) || targetEnvironment(macCatalyst)
         config.captureElementInteractions = false
@@ -590,10 +635,13 @@ final class NoOpAnalyticsClient: AnalyticsClient {
         }
       #endif
       PostHogSDK.shared.setup(config)
+      // PostHog remembers when it was opted out in an earlier run.
+      PostHogSDK.shared.optIn()
       isConfigured = true
     }
 
     func capture(name: String, properties: [String: Any]) {
+      setUpIfNeeded()
       guard isConfigured else { return }
       PostHogSDK.shared.capture(name, properties: properties)
     }
