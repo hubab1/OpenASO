@@ -151,13 +151,15 @@ struct AppDetailOptionsTests {
         options.keywordState.period = .last30Days
         options.keywordState.rank = .notRanked
         options.reviewFilters.period = .last90Days
-        options.reviewFilters.rating = .one
+        options.reviewFilters.stars = .oneAndTwo
+        options.reviewFilters.needsReply = true
 
         options.clearForNextApp()
         #expect(options.searchText.isEmpty)
         #expect(options.reviewSearchText.isEmpty)
         #expect(options.keywordFilterTags.isEmpty)
-        #expect(options.reviewFilters.rating == .all)
+        #expect(options.reviewFilters.stars == .all)
+        #expect(!options.reviewFilters.needsReply)
         #expect(options.storefrontCode == "de")
         #expect(options.keywordState.period == .last30Days)
         #expect(options.reviewFilters.period == .last90Days)

@@ -117,6 +117,8 @@ private struct AppDetailTransferMenu: View {
                     .disabled(transfer.isImporting)
             case .ratings:
                 Button("Export Ratings by Country…") { export(.ratings) }
+                Button("Export Rating History…") { export(.ratingHistory) }
+                Button("Export Reviews…") { export(.reviews) }
             }
         } label: {
             Label("Import and Export", systemImage: "square.and.arrow.up")

@@ -33,25 +33,33 @@ struct MessageRow: View {
     private let note: String?
     private let action: Action?
     private let otherAction: Action?
+    private let closeTitle: String
     private let close: (() -> Void)?
 
     @State private var showsDetails = false
 
-    /// - Parameter note: A sentence in grey behind the message that says why it is so.
+    /// - Parameters:
+    ///   - note: A sentence in grey behind the message that says why it is so.
+    ///   - closeTitle: What closing the row means, when it does more than that.
     init(
         _ kind: Kind, _ message: String, note: String? = nil, details: String? = nil,
-        action: Action? = nil, otherAction: Action? = nil, close: (() -> Void)? = nil
+        action: Action? = nil, otherAction: Action? = nil,
+        closeTitle: String = "Close", close: (() -> Void)? = nil
     ) {
         self.kind = kind
         text = ErrorText(message, details: details)
         self.note = note
         self.action = action
         self.otherAction = otherAction
+        self.closeTitle = closeTitle
         self.close = close
     }
 
-    init(_ kind: Kind = .failed, error: ErrorText, action: Action? = nil, close: (() -> Void)? = nil) {
-        self.init(kind, error.message, details: error.details, action: action, close: close)
+    init(
+        _ kind: Kind = .failed, error: ErrorText, action: Action? = nil,
+        closeTitle: String = "Close", close: (() -> Void)? = nil
+    ) {
+        self.init(kind, error.message, details: error.details, action: action, closeTitle: closeTitle, close: close)
     }
 
     var body: some View {
@@ -87,13 +95,13 @@ struct MessageRow: View {
                     .disabled(!action.isEnabled)
             }
             if let close {
-                Button("Close", systemImage: "xmark", action: close)
+                Button(closeTitle, systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly)
                     .imageScale(.small)
                     .foregroundStyle(.secondary)
                     .iconHitArea()
                     .buttonStyle(.plain)
-                    .help("Close")
+                    .help(closeTitle)
             }
         }
         .accessibilityElement(children: .contain)

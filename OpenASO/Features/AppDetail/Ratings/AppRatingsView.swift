@@ -35,7 +35,9 @@ struct AppRatingsView: View {
         let section = showsBoth ? nil : options.ratingsSection
 
         VStack(spacing: 0) {
-            RatingsFilterBar(ratings: model.ratings, reviews: reviews, section: section)
+            RatingsFilterBar(
+                ratings: model.ratings, reviews: reviews, appStoreConnectStatus: appStoreConnectStatus, section: section
+            )
             Divider()
 
             if let loadError = model.loadError {
@@ -54,9 +56,11 @@ struct AppRatingsView: View {
                 if section != .overview {
                     RatingsReviewsView(
                         list: reviews,
-                        filter: reviewFilter,
+                        appStoreID: model.appStoreID,
+                        storefrontCode: storefront.storefrontCode,
                         appStoreConnectStatus: appStoreConnectStatus,
-                        showsFilters: showsBoth
+                        showsFilters: showsBoth,
+                        checkAppStoreConnect: { Task { await checkAppStoreConnect() } }
                     )
                     .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -70,23 +74,16 @@ struct AppRatingsView: View {
         }
         .task(id: ownershipCheck) {
             guard ownershipCheck != nil else { return }
-            await model.checkAppStoreConnect(bundleID: bundleID, using: services.appStoreConnectReviewService)
+            await checkAppStoreConnect()
         }
     }
 
-    private var reviewFilter: ReviewFilter {
-        ReviewFilter(
-            appStoreID: model.appStoreID,
-            storefrontCode: storefront.storefrontCode,
-            period: options.reviewFilters.period,
-            rating: options.reviewFilters.rating,
-            source: appStoreConnectStatus.usesAppStoreConnectReviews ? .appStoreConnect : nil
-        )
+    private func checkAppStoreConnect() async {
+        await model.checkAppStoreConnect(bundleID: bundleID, using: services.appStoreConnectReviewService)
     }
 
     private var appStoreConnectStatus: RatingsAppStoreConnectStatus {
-        guard services.appStoreConnectCredentialStore.hasCompleteCredentials else { return .notConnected }
-        return model.appStoreConnectStatus ?? .checking
+        model.appStoreConnectStatus(hasKey: services.appStoreConnectCredentialStore.hasCompleteCredentials)
     }
 
     private struct OwnershipCheck: Equatable {
@@ -115,6 +112,7 @@ private struct RatingsFilterBar: View {
 
     let ratings: AppRatings?
     let reviews: ReviewListModel
+    let appStoreConnectStatus: RatingsAppStoreConnectStatus
     /// Nil when the overview and the reviews are next to each other.
     let section: RatingsSection?
 
@@ -134,7 +132,7 @@ private struct RatingsFilterBar: View {
             }
 
             if section == .reviews {
-                ReviewFilterBar(list: reviews) { countryPicker }
+                ReviewFilterBar(list: reviews, appStoreConnectStatus: appStoreConnectStatus) { countryPicker }
             } else {
                 countryPicker
                 PeriodPicker(period: $options.ratingsPeriod)
@@ -175,6 +173,7 @@ private struct AppRatingsPreview: View {
             modelStore: BackgroundModelStore(modelContainer: previewContainer.modelContainer)
         )
         .environment(AppDetailOptions())
+        .environment(AppDetailRefreshModel())
         .openASOPreviewEnvironment(previewContainer)
         .frame(width: 1180, height: 720)
     }

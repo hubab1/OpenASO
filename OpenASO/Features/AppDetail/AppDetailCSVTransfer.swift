@@ -69,14 +69,13 @@ struct AppDetailRatingSnapshotValue: Sendable {
 }
 
 enum AppDetailRatingsCSVExporter {
-    /// The countries that match the toolbar, most ratings first.
-    static func csv(
+    /// The ratings of the chosen countries, most ratings first.
+    static func latest(
         appStoreID: Int64,
         appName: String,
         selectedStorefrontFilter: StorefrontFilter,
-        searchText: String,
         in modelContext: ModelContext
-    ) throws -> String {
+    ) throws -> CSVExport {
         let ratingsData = try fetchRatingsExportData(appStoreID: appStoreID, in: modelContext)
         let latestByStorefront = ratingsData.latestRatings.reduce(into: [String: AppDetailRatingLatestValue]()) { partial, latest in
             guard latest.appStoreID == appStoreID else { return }
@@ -87,7 +86,6 @@ enum AppDetailRatingsCSVExporter {
             latestByStorefront: latestByStorefront,
             ratingSnapshots: ratingsData.ratingSnapshots
         )
-        let normalizedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let rows = selectedStorefrontFilter.definitions
             .compactMap { definition -> RatingsCSVRow? in
@@ -98,16 +96,9 @@ enum AppDetailRatingsCSVExporter {
                     return nil
                 }
 
-                guard normalizedSearch.isEmpty
-                    || definition.name.localizedCaseInsensitiveContains(normalizedSearch)
-                    || definition.code.localizedCaseInsensitiveContains(normalizedSearch)
-                else {
-                    return nil
-                }
-
                 let previousSnapshot = previousSnapshotsByStorefront[definition.code]
                 return RatingsCSVRow(
-                    appName: appName,
+                    appName: CSVTable.text(appName),
                     appID: String(appStoreID),
                     storefront: definition.code,
                     store: definition.name,
@@ -138,8 +129,56 @@ enum AppDetailRatingsCSVExporter {
                 }
                 return leftCount > rightCount
             }
-        return RatingsCSVFormat.encode(rows: rows)
+        return CSVExport(
+            csv: RatingsCSVFormat.encode(rows: rows),
+            contents: "Ratings of \(DisplayText.count(rows.count, "country", "countries"))",
+            isEmpty: rows.isEmpty
+        )
     }
+
+    /// Every check of the chosen period, the oldest of each country first. Each
+    /// country has one check a day.
+    /// - Parameter storefrontCode: Nil for all countries.
+    static func history(
+        appStoreID: Int64, appName: String, storefrontCode: String?, period: Period, in modelContext: ModelContext
+    ) throws -> CSVExport {
+        let checks = try RatingHistoryStore.fetch(
+            appStoreIDs: [appStoreID],
+            storefronts: storefrontCode.map(StorefrontCatalog.storefrontCodeAliases) ?? [],
+            from: period.start() ?? .distantPast,
+            in: modelContext
+        )
+        let countries = Dictionary(grouping: checks) { StorefrontCatalog.country($0.storefront) }
+            .sorted { $0.key.name.localizedStandardCompare($1.key.name) == .orderedAscending }
+
+        let rows = countries.flatMap { country, checks in
+            checks.sorted { $0.observedAt < $1.observedAt }.map { historyCells(for: $0, in: country, appName: appName) }
+        }
+        let contents = "\(DisplayText.count(rows.count, "check")) of \(DisplayText.count(countries.count, "country", "countries"))"
+        return CSVExport(
+            csv: CSVTable.encode(headers: historyHeaders, rows: rows),
+            contents: period == .allTime ? contents : "\(contents) from the \(period.title.lowercased())",
+            isEmpty: rows.isEmpty
+        )
+    }
+
+    private static func historyCells(
+        for check: RatingHistoryRecord, in country: StorefrontDefinition, appName: String
+    ) -> [String] {
+        let counts = [
+            check.ratingCount, check.oneStarRatingCount, check.twoStarRatingCount, check.threeStarRatingCount,
+            check.fourStarRatingCount, check.fiveStarRatingCount
+        ].map { $0.map(String.init) ?? "" }
+        let place = [CSVTable.text(appName), String(check.appStoreID), country.name, country.code, check.ratingDate]
+        let average = check.averageRating.map(ratingDecimalString) ?? ""
+        return place + [counts[0], average] + counts.dropFirst() + [CSVTable.string(from: check.observedAt)]
+    }
+
+    private static let historyHeaders = [
+        "App Name", "App Id", "Country", "Country Code", "Date", "Rating Count", "Average Rating",
+        "1 Star Rating Count", "2 Star Rating Count", "3 Star Rating Count", "4 Star Rating Count", "5 Star Rating Count",
+        "Checked At"
+    ]
 
     private static func fetchRatingsExportData(
         appStoreID: Int64,

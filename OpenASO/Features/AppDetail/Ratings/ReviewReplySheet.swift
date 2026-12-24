@@ -1,71 +1,126 @@
 import SwiftUI
 
-struct ReviewReplyDraft: Identifiable {
-    let review: AppStoreReviewValue
-
-    var id: String {
-        review.reviewKey
-    }
-}
-
+/// Answers a review, or changes the answer it has. The review stays readable above the field.
 struct ReviewReplySheet: View {
     let review: AppStoreReviewValue
-    let errorMessage: String?
-    let isSending: Bool
-    let send: (String) -> Void
+    let showsTranslation: Bool
+    let send: (String) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var bodyText: String
+    @State private var reply: ReviewReplyText
+    @State private var failure: AppStoreConnectFailure?
+    @State private var isSending = false
+    @State private var asksBeforeClosing = false
+    @FocusState private var isEditing: Bool
 
-    init(
-        review: AppStoreReviewValue,
-        errorMessage: String?,
-        isSending: Bool,
-        send: @escaping (String) -> Void
-    ) {
+    init(review: AppStoreReviewValue, showsTranslation: Bool, send: @escaping (String) async throws -> Void) {
         self.review = review
-        self.errorMessage = errorMessage
-        self.isSending = isSending
+        self.showsTranslation = showsTranslation
         self.send = send
-        _bodyText = State(initialValue: review.developerResponseBody ?? "")
+        _reply = State(initialValue: ReviewReplyText(sentText: review.reply))
     }
 
+    private var isNew: Bool { review.reply == nil }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(review.developerResponseBody == nil ? "Reply to Review" : "Edit Review Reply")
-                .font(.title3.weight(.semibold))
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(isNew ? "Reply to Review" : "Edit Reply")
 
-            Text(review.title)
-                .font(.headline)
+            ReviewQuote(review: review, showsTranslation: showsTranslation)
 
-            TextEditor(text: $bodyText)
-                .font(.body)
-                .frame(minHeight: 160)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(.quaternary)
+            VStack(alignment: .leading, spacing: 6) {
+                TextBox("Reply", prompt: "Write your reply", text: $reply.text)
+                    .focused($isEditing)
+                    .frame(height: 160)
+                    .disabled(isSending)
+                Text("Your reply is public on the App Store. It can take up to 24 hours to appear.")
+                    .captionText()
+                if let countText = reply.countText {
+                    Text(countText)
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(reply.isTooLong ? .negative : .caption)
                 }
-
-            if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .font(.caption)
             }
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .disabled(isSending)
+            if let failure {
+                AppStoreConnectFailureRow(failure: failure) { Task { await submit() } }
+            }
 
-                Button("Send Reply") {
-                    send(bodyText)
-                }
-                .disabled(isSending || bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .keyboardShortcut(.defaultAction)
+            SheetFooter {
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isSending)
+                Button(sendTitle) { Task { await submit() } }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!reply.canBeSent || isSending)
             }
         }
         .padding(20)
+        .frame(width: 560)
+        .interactiveDismissDisabled()
+        .onAppear { isEditing = true }
+        .confirmationDialog(isNew ? "Discard your reply?" : "Discard your changes?", isPresented: $asksBeforeClosing) {
+            Button(isNew ? "Discard Reply" : "Discard Changes", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text(isNew ? "The text you wrote will be lost." : "The reply on the App Store stays as it is.")
+        }
+    }
+
+    private var sendTitle: String {
+        if isSending { return "Sending…" }
+        return isNew ? "Send Reply" : "Update Reply"
+    }
+
+    private func cancel() {
+        if reply.hasChanges {
+            asksBeforeClosing = true
+        } else {
+            dismiss()
+        }
+    }
+
+    private func submit() async {
+        guard reply.canBeSent, !isSending else { return }
+        isSending = true
+        failure = nil
+        do {
+            try await send(reply.text)
+            AccessibilityNotification.Announcement("Reply sent").post()
+            dismiss()
+        } catch {
+            failure = AppStoreConnectFailure(error)
+            isSending = false
+            isEditing = true
+        }
+    }
+}
+
+/// The review that gets the answer. A long one scrolls.
+private struct ReviewQuote: View {
+    let review: AppStoreReviewValue
+    let showsTranslation: Bool
+
+    @State private var contentHeight: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ReviewHeader(review: review, showsTranslation: showsTranslation)
+                ReviewText(review: review, showsTranslation: showsTranslation)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // Shows that there is more to read.
+        .scrollIndicatorsFlash(onAppear: true)
+        .frame(height: min(contentHeight, 210))
+        .background(.quinary, in: .rect(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Review")
     }
 }
