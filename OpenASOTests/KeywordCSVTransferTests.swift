@@ -101,10 +101,29 @@ struct KeywordCSVExportTests {
         #expect(try keywords(.storefront(code: "de", title: "Germany")) == ["budget de"])
         #expect(try keywords(search: " SAV ") == ["savings us"])
         #expect(try keywords { $0.period = .allTime } == ["budget de", "budget us", "old us", "savings us"])
-        #expect(try keywords { $0.showsOnlyChangedKeywords = true } == ["budget de", "budget us"])
-        #expect(try keywords { $0.popularityFilterRange = 50...100 } == ["budget us"])
-        #expect(try keywords { $0.positionFilterRange = 1...10 } == ["savings us"])
+        #expect(try keywords { $0.change = KeywordChangeFilter(change: .up, since: .period) } == ["budget us"])
+        #expect(try keywords { $0.popularity = NumberRange(50...100) } == ["budget us"])
+        #expect(try keywords { $0.rank = .range(NumberRange(1...10)) } == ["savings us"])
         #expect(try keywords { $0.selectedPlatformFilter = .platform(.mac) }.isEmpty)
+    }
+
+    @Test
+    func historyHasKeywordsThatLostOrGotTheirRank() throws {
+        try insertRanks([12, nil], of: insertKeyword("lost", of: app, in: modelContext))
+        try insertRanks([nil, 30], of: insertKeyword("found", of: app, in: modelContext))
+        try insertRanks([5, 4], of: insertKeyword("steady", of: app, in: modelContext))
+
+        func keywords(_ change: (inout KeywordWorkspaceState) -> Void = { _ in }) throws -> Set<String> {
+            var state = KeywordWorkspaceState()
+            change(&state)
+            return Set(historyRows(try export(state: state).rankingHistory(in: modelContext)).compactMap { $0["Keyword"] })
+        }
+        #expect(try keywords() == ["lost", "found", "steady"])
+        #expect(try keywords { $0.rank = .notRanked } == ["lost"])
+        #expect(try keywords { $0.change = KeywordChangeFilter(change: .droppedOut, since: .lastCheck) } == ["lost"])
+        #expect(try keywords { $0.change = KeywordChangeFilter(change: .new, since: .period) } == ["found"])
+        #expect(try keywords { $0.rank = .allRanks } == ["found", "steady"])
+        #expect(try keywords { $0.rank = .notChecked }.isEmpty)
     }
 
     // MARK: - Helpers
@@ -216,7 +235,6 @@ struct KeywordCSVImportTests {
         // The page counts with them.
         let rows = try KeywordWorkspaceLoader.load(appStoreID: 1, in: modelContext).rows
         #expect(rows.first { $0.track.term == "largest" }?.remainingRankingAppCount == .max)
-        #expect(KeywordInsightsSummary.normalizedRank(nil, resultCount: .max) == SearchRankingCrawl.fullKeywordRankingLimit + 1)
     }
 
     @Test

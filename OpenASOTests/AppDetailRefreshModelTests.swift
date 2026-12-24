@@ -103,13 +103,10 @@ struct AppDetailRefreshModelTests {
 
         await network.resume()
         try await eventually { model.checkingKeywordIDs.isEmpty }
-        let problem = try #require(model.problems[1])
-        #expect(Set(problem.keywords.keys) == ids)
-        #expect(problem.reason(on: .keywords) != nil)
-        #expect(problem.reason(on: .ratings) == nil)
-        #expect(model.problems[2] == nil)
-
-        model.closeProblem(ofApp: 1)
+        let workspace = services.keywordWorkspaces.workspace(for: 1)
+        await workspace.reload()
+        #expect(Set(workspace.failedChecks.map(\.keywordID)) == ids)
+        #expect(workspace.failedChecks.allSatisfy { !$0.reason.isEmpty && !$0.reason.hasPrefix("Ranking failed") })
         #expect(model.problems.isEmpty)
     }
 

@@ -26,7 +26,7 @@ struct AppDetailToolbar: ToolbarContent {
             AppDetailToolbarSpacer()
 
             ToolbarItem(placement: .primaryAction) {
-                AppDetailAddKeywordsButton(options: options)
+                AppDetailAddKeywordsButton(app: app, options: options)
             }
         }
     }
@@ -130,12 +130,21 @@ private struct AppDetailTransferMenu: View {
 }
 
 private struct AppDetailAddKeywordsButton: View {
+    @Environment(AppServices.self) private var services
+
+    let app: AppDetailRefreshAppSnapshot
     let options: AppDetailOptions
 
     var body: some View {
-        Button("Add Keywords", systemImage: "plus") { options.isAddingKeywords = true }
+        let button = Button("Add Keywords", systemImage: "plus") { options.isAddingKeywords = true }
             .labelStyle(.titleAndIcon)
-            .buttonStyle(.borderedProminent)
             .help("Add Keywords")
+
+        // Without keywords the page has the same button in its middle.
+        if services.keywordWorkspaces.keywordCounts[app.appStoreID] == 0 {
+            button
+        } else {
+            button.buttonStyle(.borderedProminent)
+        }
     }
 }

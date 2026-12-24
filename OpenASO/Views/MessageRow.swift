@@ -14,15 +14,17 @@ struct MessageRow: View {
 
     struct Action {
         let title: String
+        let isEnabled: Bool
         let perform: () -> Void
 
-        init(_ title: String, perform: @escaping () -> Void) {
+        init(_ title: String, isEnabled: Bool = true, perform: @escaping () -> Void) {
             self.title = title
+            self.isEnabled = isEnabled
             self.perform = perform
         }
 
-        static func tryAgain(_ perform: @escaping () -> Void) -> Action {
-            Action("Try Again", perform: perform)
+        static func tryAgain(isEnabled: Bool = true, _ perform: @escaping () -> Void) -> Action {
+            Action("Try Again", isEnabled: isEnabled, perform: perform)
         }
     }
 
@@ -65,9 +67,7 @@ struct MessageRow: View {
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             // Without it the smallest size of a page has one letter in each line, and the window grows to that height.
-            .frame(minWidth: 200, alignment: .leading)
-
-            Spacer(minLength: 0)
+            .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
 
             if text.details != nil {
                 Button(showsDetails ? "Hide Details" : "Details") { showsDetails.toggle() }
@@ -76,10 +76,12 @@ struct MessageRow: View {
             if let otherAction {
                 Button(otherAction.title, action: otherAction.perform)
                     .controlSize(.small)
+                    .disabled(!otherAction.isEnabled)
             }
             if let action {
                 Button(action.title, action: action.perform)
                     .controlSize(.small)
+                    .disabled(!action.isEnabled)
             }
             if let close {
                 Button("Close", systemImage: "xmark", action: close)

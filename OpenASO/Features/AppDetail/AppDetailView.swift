@@ -10,11 +10,16 @@ struct AppDetailView: View {
     @State private var options = AppDetailOptions()
     @State private var refresh = AppDetailRefreshModel()
     @State private var transfer = AppDetailTransfer()
+    @State private var hasRoomForChart = false
+
+    /// The page is a little wider in the smallest window, next to the sidebar.
+    private static let minWidth: CGFloat = 640
+    /// Below this height of the window, the chart would leave only a few keywords visible.
+    private nonisolated static let minHeightForChart: CGFloat = 850
 
     var body: some View {
         let app = AppDetailRefreshAppSnapshot(trackedApp)
         let workspace = services.keywordWorkspaces.workspace(for: app.appStoreID)
-        let keywordCount = services.keywordWorkspaces.keywordCounts[app.appStoreID] ?? 0
 
         VStack(spacing: 0) {
             AppDetailProblemRow(app: app, workspace: workspace, options: options, refresh: refresh)
@@ -23,12 +28,19 @@ struct AppDetailView: View {
                 workspace: workspace,
                 ratings: services.ratings.ratings(for: app.appStoreID),
                 options: options,
-                refresh: refresh
+                refresh: refresh,
+                hasRoomForChart: hasRoomForChart
             )
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Narrower, the filter tags would take so many lines that the window grows.
+        .frame(minWidth: Self.minWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onGeometryChange(for: Bool.self) { page in
+            page.size.height + page.safeAreaInsets.top >= Self.minHeightForChart
+        } action: {
+            hasRoomForChart = $0
+        }
         .navigationTitle(app.name)
-        .navigationSubtitle(keywordCount == 0 ? "No keywords yet" : DisplayText.count(keywordCount, "keyword"))
+        .navigationSubtitle(subtitle(for: app))
         .toolbar {
             AppDetailToolbar(app: app, options: options, refresh: refresh, transfer: transfer)
         }
@@ -36,8 +48,18 @@ struct AppDetailView: View {
         .appDetailTransfer(transfer, app: app, refresh: refresh)
         .environment(options)
         .environment(refresh)
+        .onChange(of: app.appStoreID) { options.clearForNextApp() }
         .onChange(of: options.workspaceView, initial: true) { _, workspaceView in
             services.analyticsService.capture(.workspaceViewed(workspaceView))
+        }
+    }
+
+    /// Empty until the keywords were counted.
+    private func subtitle(for app: AppDetailRefreshAppSnapshot) -> String {
+        switch services.keywordWorkspaces.keywordCounts[app.appStoreID] {
+        case nil: ""
+        case 0: "No keywords yet"
+        case let count?: DisplayText.count(count, "keyword")
         }
     }
 }
@@ -84,40 +106,6 @@ private struct AddKeywordsPresentation: ViewModifier {
     }
 }
 
-/// What the last refresh of this app could not update, or why its keywords could not be read again.
-private struct AppDetailProblemRow: View {
-    @Environment(AppServices.self) private var services
-
-    let app: AppDetailRefreshAppSnapshot
-    let workspace: KeywordWorkspaceModel
-    let options: AppDetailOptions
-    let refresh: AppDetailRefreshModel
-
-    var body: some View {
-        Group {
-            if let reason = refresh.problems[app.appStoreID]?.reason(on: options.workspaceView) {
-                MessageRow(error: reason, action: .tryAgain(tryAgain)) {
-                    refresh.closeProblem(ofApp: app.appStoreID)
-                }
-            } else if workspace.rows != nil, let loadError = workspace.loadError {
-                MessageRow(.failed, loadError, action: .tryAgain { Task { await workspace.reload() } })
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-    }
-
-    private func tryAgain() {
-        let failedKeywords = refresh.problems[app.appStoreID]?.keywords.keys
-        let scope: AppDetailManualRefreshScope = if options.workspaceView == .keywords, let failedKeywords, !failedKeywords.isEmpty {
-            .keywords(Set(failedKeywords))
-        } else {
-            .app
-        }
-        refresh.start(scope, appStoreID: app.appStoreID, workspace: options.workspaceView, services: services)
-    }
-}
-
 /// Both pages stay once they were open, because building one anew takes much
 /// longer than updating it. The one on screen covers the other.
 private struct AppDetailPages: View {
@@ -126,6 +114,7 @@ private struct AppDetailPages: View {
     let ratings: AppRatingsModel
     let options: AppDetailOptions
     let refresh: AppDetailRefreshModel
+    let hasRoomForChart: Bool
 
     @Environment(AppServices.self) private var services
     @State private var hasShownRatings = false
@@ -140,7 +129,8 @@ private struct AppDetailPages: View {
                 table: options.keywordTable(for: app.appStoreID),
                 storefront: options.storefront,
                 searchText: options.searchText,
-                state: options.keywordState
+                state: options.keywordState,
+                hasRoomForChart: hasRoomForChart
             ))
 
             if showsRatings || hasShownRatings {
@@ -174,6 +164,8 @@ private struct PausablePage<Content: View>: View {
             .background(.background)
             .environment(\.isCovered, !isActive)
             .allowsHitTesting(isActive)
+            // Otherwise the Tab key goes to its fields, which nobody sees.
+            .disabled(!isActive)
             .accessibilityHidden(!isActive)
             .zIndex(isActive ? 1 : 0)
     }

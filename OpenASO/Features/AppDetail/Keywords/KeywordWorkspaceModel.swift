@@ -18,9 +18,12 @@ final class KeywordWorkspaceModel {
     let appStoreID: Int64
     /// All keywords, best rank first. Nil until they were read.
     private(set) var rows: [KeywordWorkspaceRow]?
-    /// The newest check of any keyword.
-    private(set) var lastCheckedAt: Date?
-    private(set) var loadError: String?
+    /// How many keywords each country has.
+    private(set) var countryCounts: [String: Int] = [:]
+    /// The keywords that could not be checked again.
+    private(set) var failedChecks: [KeywordFailedCheck] = []
+    private(set) var hasPopularity = false
+    private(set) var loadError: ErrorText?
 
     @ObservationIgnored private let load: Load
     @ObservationIgnored private var content: KeywordWorkspaceContent?
@@ -71,7 +74,9 @@ final class KeywordWorkspaceModel {
         } catch {
             if number > max(shownLoad, failedLoad), !(error is CancellationError) {
                 failedLoad = number
-                loadError = OpenASOError.map(error).localizedDescription
+                loadError = ErrorText(
+                    "Your keywords could not be read.", details: OpenASOError.map(error).localizedDescription
+                )
             }
             return false
         }
@@ -95,7 +100,11 @@ final class KeywordWorkspaceModel {
         guard newRows != rows else { return }
         rowsVersion += 1
         rows = newRows
-        lastCheckedAt = newRows?.compactMap(\.latestSnapshot?.searchedAt).max()
+
+        let keywords = newRows ?? []
+        countryCounts = keywords.reduce(into: [:]) { $0[$1.track.storefront, default: 0] += 1 }
+        failedChecks = keywords.compactMap(KeywordFailedCheck.init)
+        hasPopularity = keywords.contains { $0.displayedPopularityScore != nil }
     }
 
     // MARK: - Editing
@@ -139,13 +148,13 @@ final class KeywordWorkspaceModel {
         let keywords = keywords(for: options, now: now, calendar: calendar)
         let input = PageInput(options: options, today: calendar.startOfDay(for: now))
         if let page, page.input == input { return page.page }
-        let page = KeywordWorkspacePage(keywords, options: options, now: now)
+        let page = KeywordWorkspacePage(keywords, options: options, now: now, calendar: calendar)
         self.page = (input, page)
         return page
     }
 
-    /// The keywords with their checks in the period. Stay the same until the
-    /// oldest of these checks gets too old for it.
+    /// The keywords with their checks in the chosen period. Stay the same until
+    /// the oldest of these checks gets too old for it.
     private func keywords(for options: KeywordWorkspaceOptions, now: Date, calendar: Calendar) -> RangedKeywords {
         let period = options.state.period
         let cutoff = period.start(endingAt: now, calendar: calendar)

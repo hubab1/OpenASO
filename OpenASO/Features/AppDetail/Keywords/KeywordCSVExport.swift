@@ -60,20 +60,15 @@ struct KeywordCSVExport: Sendable {
     private func rankingHistory(
         of keyword: KeywordTrackSnapshot, metrics: KeywordMetricsSnapshot?, in modelContext: ModelContext
     ) throws -> [KeywordRankingHistoryCSVRow] {
-        guard MetricFilterRange.popularity.matches(metrics?.popularityScore, in: state.popularityFilterRange),
-              MetricFilterRange.difficulty.matches(metrics?.difficultyScore, in: state.difficultyFilterRange)
-        else { return [] }
+        guard state.popularity.contains(metrics?.popularityScore) else { return [] }
 
         let cutoff = state.period.start() ?? .distantPast
         let ranks = Array(try fetchRanks(of: keyword, since: cutoff, in: modelContext).reversed())
-        guard ranks.count > 1,
-              let firstRank = ranks.first?.validRank,
-              let lastRank = ranks.last?.validRank,
-              MetricFilterRange.position.matches(lastRank, in: state.positionFilterRange),
-              MetricFilterRange.change.matches(firstRank - lastRank, in: state.changeFilterRange),
-              !state.showsOnlyChangedKeywords || firstRank != lastRank
-        else { return [] }
+        guard ranks.count > 1, state.rank.matches(rank: ranks.last?.validRank, isChecked: true), matchesChange(ranks) else {
+            return []
+        }
 
+        let firstRank = ranks.first?.validRank
         let previousRanks = [nil] + ranks.map(\.validRank)
         return zip(ranks, previousRanks).map { day, previousRank in
             KeywordRankingHistoryCSVRow(
@@ -94,6 +89,12 @@ struct KeywordCSVExport: Sendable {
                 error: day.errorMessage ?? ""
             )
         }
+    }
+
+    private func matchesChange(_ ranks: [TrackedKeywordDailyRanking]) -> Bool {
+        guard let filter = state.change else { return true }
+        let checks = ranks.map(KeywordRankingCrawlSummary.init)
+        return KeywordChange(filter.since == .lastCheck ? checks.suffix(2) : checks[...]) == filter.change
     }
 
     // MARK: - Reading

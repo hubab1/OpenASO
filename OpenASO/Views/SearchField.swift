@@ -23,6 +23,12 @@ struct SearchField: View {
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .focused(isFocused ?? $ownFocus)
+                .onKeyPress(.escape) {
+                    // With an empty field, Escape closes the popover or sheet around it.
+                    guard !text.isEmpty else { return .ignored }
+                    text = ""
+                    return .handled
+                }
 
             if !text.isEmpty {
                 Button("Clear Search", systemImage: "xmark.circle.fill") { text = "" }

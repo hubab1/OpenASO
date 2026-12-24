@@ -20,8 +20,9 @@ final class AppDetailOptions {
     var reviewFilters = ReviewFilterState()
     /// Shows the sheet "Add Keywords".
     var isAddingKeywords = false
-    /// Counts up when the search field on screen should get the cursor.
-    private(set) var searchRequest = 0
+    /// Count up when the search field of a page should get the cursor.
+    private(set) var keywordSearchRequest = 0
+    private(set) var reviewSearchRequest = 0
     @ObservationIgnored private var keywordTables: [Int64: KeywordTableState] = [:]
 
     /// The table of an app stays as it is while other apps are open.
@@ -40,12 +41,49 @@ final class AppDetailOptions {
         }
     }
 
-    /// Puts the cursor into the search field.
+    /// Puts the cursor into the search field of the page on screen.
     func search() {
-        if workspaceView == .ratings {
+        switch workspaceView {
+        case .keywords:
+            keywordSearchRequest += 1
+        case .ratings:
             ratingsSection = .reviews
+            reviewSearchRequest += 1
         }
-        searchRequest += 1
+    }
+
+    // MARK: - Search and filters
+
+    /// What limits the list of keywords, for the line above the table.
+    var keywordFilterTags: [KeywordFilterTag] {
+        KeywordFilterTag.all(searchText: searchText, state: keywordState)
+    }
+
+    func remove(_ tag: KeywordFilterTag) {
+        if tag.kind == .search {
+            searchText = ""
+        } else {
+            keywordState.remove(tag.kind)
+        }
+    }
+
+    func clearKeywordFilters() {
+        searchText = ""
+        keywordState.resetFilters()
+    }
+
+    /// Lists the keywords whose last check failed, and all of them.
+    func showFailedChecks() {
+        clearKeywordFilters()
+        keywordState.showsOnlyFailedChecks = true
+    }
+
+    /// The next app starts with its complete lists. Country and periods stay,
+    /// because their menus show them.
+    func clearForNextApp() {
+        clearKeywordFilters()
+        reviewSearchText = ""
+        reviewFilters = ReviewFilterState(period: reviewFilters.period)
     }
 }
 

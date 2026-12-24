@@ -36,7 +36,7 @@ struct ReviewFilterBar<Country: View>: View {
                 .captionText()
                 .fixedSize()
         }
-        .onChange(of: options.searchRequest) {
+        .onChange(of: options.reviewSearchRequest) {
             isSearchFocused = true
         }
     }

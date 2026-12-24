@@ -1,33 +1,4 @@
 import Foundation
-import SwiftData
-
-struct KeywordWorkspaceState: Equatable {
-    var period = Period.last7Days
-    var selectedPlatformFilter = PlatformFilter.all
-    var popularityFilterRange = MetricFilterRange.popularity.defaultRange
-    var difficultyFilterRange = MetricFilterRange.difficulty.defaultRange
-    var positionFilterRange = MetricFilterRange.position.defaultRange
-    var changeFilterRange = MetricFilterRange.change.defaultRange
-    var showsOnlyChangedKeywords = false
-
-    var hasActiveFilters: Bool {
-        selectedPlatformFilter != .all
-            || !MetricFilterRange.popularity.isDefault(popularityFilterRange)
-            || !MetricFilterRange.difficulty.isDefault(difficultyFilterRange)
-            || !MetricFilterRange.position.isDefault(positionFilterRange)
-            || !MetricFilterRange.change.isDefault(changeFilterRange)
-            || showsOnlyChangedKeywords
-    }
-
-    mutating func resetFilters() {
-        selectedPlatformFilter = .all
-        popularityFilterRange = MetricFilterRange.popularity.defaultRange
-        difficultyFilterRange = MetricFilterRange.difficulty.defaultRange
-        positionFilterRange = MetricFilterRange.position.defaultRange
-        changeFilterRange = MetricFilterRange.change.defaultRange
-        showsOnlyChangedKeywords = false
-    }
-}
 
 enum PlatformFilter: Identifiable, Equatable, Hashable, CaseIterable {
     case all
@@ -71,54 +42,6 @@ enum PlatformFilter: Identifiable, Equatable, Hashable, CaseIterable {
         case .platform(let selectedPlatform):
             return selectedPlatform == platform
         }
-    }
-}
-
-enum MetricFilterRange {
-    case popularity
-    case difficulty
-    case position
-    case change
-
-    var title: String {
-        switch self {
-        case .popularity:
-            return "Popularity"
-        case .difficulty:
-            return "Difficulty"
-        case .position:
-            return "Position"
-        case .change:
-            return "Change"
-        }
-    }
-
-    var bounds: ClosedRange<Double> {
-        switch self {
-        case .popularity, .difficulty:
-            return 0...100
-        case .position:
-            return 1...300
-        case .change:
-            return -100...100
-        }
-    }
-
-    var defaultRange: ClosedRange<Double> {
-        bounds
-    }
-
-    var step: Double {
-        1
-    }
-
-    func isDefault(_ range: ClosedRange<Double>) -> Bool {
-        range.lowerBound <= defaultRange.lowerBound && range.upperBound >= defaultRange.upperBound
-    }
-
-    /// A missing value only passes a filter that was left alone.
-    func matches(_ value: Int?, in range: ClosedRange<Double>) -> Bool {
-        isDefault(range) || value.map { range.contains(Double($0)) } == true
     }
 }
 

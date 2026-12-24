@@ -14,34 +14,45 @@ struct AppRefreshProblemTests {
         #expect(AppRefreshProblem(makeResult(["a": nil, "b": nil]), of: request, after: old) == nil)
     }
 
+    /// The page counts failed keywords itself, also those of the nightly refresh.
     @Test
-    func eachPageShowsItsOwnReason() throws {
-        let result = makeResult(["a": .rateLimited, "b": nil], ratings: .networkUnavailable)
-        let problem = try #require(AppRefreshProblem(result, of: makeRequest(["a", "b"], ratings: true), after: nil))
-        #expect(Array(problem.keywords.keys) == ["a"])
-        #expect(problem.reason(on: .keywords) == ErrorText(OpenASOError.rateLimited))
-        #expect(problem.reason(on: .ratings) == ErrorText(OpenASOError.networkUnavailable))
+    func failedKeywordsAreNoProblemOfTheRefresh() {
+        let request = makeRequest(["a", "b"], ratings: true)
+        #expect(AppRefreshProblem(makeResult(["a": .rateLimited, "b": nil]), of: request, after: nil) == nil)
+    }
+
+    @Test
+    func eachPageHasItsOwnReason() throws {
+        let result = makeResult(["a": nil], ratings: .networkUnavailable)
+        let problem = try #require(AppRefreshProblem(result, of: makeRequest(["a"], ratings: true), after: nil))
+        #expect(problem.ratings == ErrorText(OpenASOError.networkUnavailable))
+        #expect(problem.wholeRefresh == nil)
+        #expect(problem.popularity == nil)
     }
 
     @Test
     func aSmallerRefreshOnlyReplacesWhatItCovered() throws {
-        let all = makeRequest(["a", "b", "c"], ratings: true)
-        let first = AppRefreshProblem(
-            makeResult(["a": .rateLimited, "b": .rateLimited, "c": nil], ratings: .networkUnavailable), of: all, after: nil
-        )
-        let second = try #require(AppRefreshProblem(
-            makeResult(["a": nil]), of: makeRequest(["a"], ratings: false), after: first
-        ))
-        #expect(Array(second.keywords.keys) == ["b"])
-        #expect(second.ratings != nil)
-        #expect(AppRefreshProblem(makeResult(["a": nil, "b": nil, "c": nil]), of: all, after: second) == nil)
+        let all = makeRequest(["a", "b"], ratings: true)
+        let first = AppRefreshProblem(makeResult(["a": nil, "b": nil], ratings: .networkUnavailable), of: all, after: nil)
+        let second = AppRefreshProblem(makeResult(["a": nil]), of: makeRequest(["a"], ratings: false), after: first)
+        #expect(second?.ratings != nil)
+        #expect(AppRefreshProblem(makeResult(["a": nil, "b": nil]), of: all, after: second) == nil)
     }
 
     @Test
-    func aRefreshThatCouldNotStartShowsOnBothPages() {
+    func aRefreshThatCouldNotStartIsAProblemOfBothPages() {
         let problem = AppRefreshProblem(OpenASOError.networkUnavailable)
-        #expect(problem.reason(on: .keywords) == problem.reason(on: .ratings))
-        #expect(problem.reason(on: .keywords) != nil)
+        #expect(problem.wholeRefresh == ErrorText(OpenASOError.networkUnavailable))
+        #expect(problem.closed(on: .keywords) == nil)
+        #expect(problem.closed(on: .ratings) == nil)
+    }
+
+    @Test
+    func closingTheLineOnOnePageKeepsTheOther() throws {
+        let result = makeResult(["a": nil], ratings: .networkUnavailable)
+        let problem = try #require(AppRefreshProblem(result, of: makeRequest(["a"], ratings: true), after: nil))
+        #expect(problem.closed(on: .keywords) == problem)
+        #expect(problem.closed(on: .ratings) == nil)
     }
 
     private func makeRequest(_ keywordIDs: [String], ratings: Bool) -> AppDetailRefreshRequest {

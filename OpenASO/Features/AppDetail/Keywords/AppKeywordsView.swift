@@ -4,8 +4,11 @@ import SwiftUI
 /// values, because building the chart and the table anew takes much longer.
 struct AppKeywordsView: View {
     @Environment(AppServices.self) private var services
+    @Environment(\.isCovered) private var isCovered
     @CodableAppStorage("keywordRankingChartSelectionByApp", defaultValue: [:], store: .openASOShared)
     private var chartPlaces: [String: [String]]
+    /// Nil until a person showed or hid the chart.
+    @AppStorage("showsKeywordRankingChart", store: .openASOShared) private var chosenShowsChart: Bool?
 
     let app: AppDetailRefreshAppSnapshot
     let workspace: KeywordWorkspaceModel
@@ -13,6 +16,8 @@ struct AppKeywordsView: View {
     let storefront: StorefrontFilter
     let searchText: String
     let state: KeywordWorkspaceState
+    /// Shows the chart as long as nobody decided about it.
+    var hasRoomForChart = true
 
     @State private var windowID = UUID()
 
@@ -21,40 +26,58 @@ struct AppKeywordsView: View {
     }
 
     var body: some View {
+        let showsChart = chosenShowsChart ?? hasRoomForChart
         let page = workspace.page(for: KeywordWorkspaceOptions(
             storefront: storefront,
             searchText: searchText,
             state: state,
             chartSelection: chartPlaces[chartSelectionKey].map(KeywordChartSelection.init),
+            showsChart: showsChart,
             sortOrder: table.sortOrder
         ))
-        let isReady = workspace.rows != nil && page.hasKeywords
+        let content = KeywordPageContent(
+            appKeywordCount: workspace.rows?.count,
+            loadError: workspace.loadError,
+            keywordCount: page.keywordCount,
+            matchCount: page.rows.count
+        )
 
         VStack(spacing: 0) {
-            KeywordFilterBar(workspace: workspace)
-            Divider()
+            if content != .noKeywords {
+                KeywordFilterBar(countryCounts: workspace.countryCounts, page: page)
+                Divider()
+            }
+
+            VStack(spacing: 0) {
+                if page.lastCheckedAt != nil {
+                    KeywordWorkspaceHeader(
+                        page: page, period: state.period,
+                        showsChart: Binding { showsChart } set: { chosenShowsChart = $0 }
+                    )
+                } else if page.keywordCount > 0 {
+                    KeywordFirstCheckRow(workspace: workspace, country: storefront)
+                }
+
+                KeywordFilterTagsRow(matchCount: page.rows.count, keywordCount: page.keywordCount)
+            }
+            .overlay(alignment: .bottom) {
+                if page.keywordCount > 0 { Divider() }
+            }
 
             ZStack {
-                VStack(spacing: 0) {
-                    KeywordWorkspaceHeader(
-                        chart: page.chart,
-                        summary: page.summary,
-                        screenshotDownloadProgressStore: services.screenshotDownloadProgressStore
-                    )
-                    KeywordTableView(app: app, workspace: workspace, page: page, table: table) { chartSelection in
-                        chartPlaces[chartSelectionKey] = chartSelection.places.map(\.value)
-                    }
+                KeywordTableView(app: app, workspace: workspace, page: page, table: table) { chartSelection in
+                    chartPlaces[chartSelectionKey] = chartSelection.places.map(\.value)
                 }
-                .frame(minHeight: 300)
-                .accessibilityHidden(!isReady)
+                .environment(\.isCovered, isCovered || content != .table)
+                .accessibilityHidden(content != .table)
 
-                if !isReady {
-                    // It covers the page, which stays for the next app.
-                    KeywordWorkspacePlaceholder(isLoaded: workspace.rows != nil, loadError: workspace.loadError) {
+                if content != .table {
+                    // It covers the table, which stays for the next app.
+                    KeywordPagePlaceholder(
+                        content: content, appName: app.name, country: storefront, keywordCount: page.keywordCount
+                    ) {
                         services.keywordWorkspaces.show(workspace.appStoreID, in: windowID)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.background)
                 }
             }
         }
@@ -64,32 +87,6 @@ struct AppKeywordsView: View {
         }
         .onDisappear {
             services.keywordWorkspaces.close(windowID)
-        }
-    }
-}
-
-private struct KeywordWorkspacePlaceholder: View {
-    let isLoaded: Bool
-    let loadError: String?
-    let retry: () -> Void
-
-    var body: some View {
-        if isLoaded {
-            ContentUnavailableView(
-                "No Keywords Yet",
-                systemImage: "list.bullet.rectangle",
-                description: Text("Add one or more keywords and choose countries to start tracking this app.")
-            )
-        } else if let loadError {
-            ContentUnavailableView {
-                Label("Keywords Unavailable", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(loadError)
-            } actions: {
-                Button("Try Again", action: retry)
-            }
-        } else {
-            DelayedProgressView(title: "Loading keywords…")
         }
     }
 }

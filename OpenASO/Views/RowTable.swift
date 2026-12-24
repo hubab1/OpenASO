@@ -180,8 +180,12 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        scrollView.isHidden = context.environment.isCovered
+        // A hidden table must not lose rows: AppKit then asks the page around it
+        // for its VoiceOver elements, and the page waits for this update forever.
+        let isCovered = context.environment.isCovered
+        if !isCovered { scrollView.isHidden = false }
         context.coordinator.update(to: self)
+        if isCovered { scrollView.isHidden = true }
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {

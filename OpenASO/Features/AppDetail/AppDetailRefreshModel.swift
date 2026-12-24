@@ -98,9 +98,9 @@ final class AppDetailRefreshModel {
         return result
     }
 
-    /// Hides what did not work for an app until the next refresh.
-    func closeProblem(ofApp appStoreID: Int64) {
-        problems[appStoreID] = nil
+    /// Hides what one page says about an app until the next refresh.
+    func closeProblem(ofApp appStoreID: Int64, on page: AppDetailWorkspaceView) {
+        problems[appStoreID] = problems[appStoreID]?.closed(on: page)
     }
 
     func stop() {
