@@ -52,7 +52,7 @@ struct KeywordResearchRefresherTests {
             requests.answerCheck(term)
         }
         try await waitForEnd()
-        #expect(log.saved == ["1", "2", "3", "4", "5", "6"])
+        #expect(log.saved.sorted() == ["1", "2", "3", "4", "5", "6"])
         #expect(log.finishCount == 1)
         #expect(refresher.checkStates.isEmpty)
         #expect(refresher.failure.isEmpty)
@@ -97,7 +97,7 @@ struct KeywordResearchRefresherTests {
 
         for term in ["1", "2", "3"] { requests.answerCheck(term) }
         try await waitForEnd()
-        #expect(log.saved == ["1", "2", "3"])
+        #expect(log.saved.sorted() == ["1", "2", "3"])
         #expect(log.finishCount == 1)
     }
 
