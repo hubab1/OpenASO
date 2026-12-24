@@ -4,42 +4,67 @@ import SwiftUI
 /// The ratings page. One instance shows every app and only takes over their
 /// values, because building the lists anew takes much longer.
 struct AppRatingsView: View {
+    /// The overview needs 450 points and the reviews 420.
+    private nonisolated static let minWidthForBoth: CGFloat = 880
+
     @Environment(AppServices.self) private var services
+    @Environment(AppDetailOptions.self) private var options
     @Environment(\.isCovered) private var isCovered
 
     let model: AppRatingsModel
     let bundleID: String?
     let storefront: StorefrontFilter
-    let searchText: String
     let finishedRefreshCount: Int
 
-    var body: some View {
-        HSplitView {
-            RatingsSidebar(ratings: model.ratings, storefront: storefront, searchText: searchText)
-                .frame(minWidth: 300, idealWidth: 480, maxWidth: 620)
+    @State private var reviews: ReviewListModel
+    @State private var showsBoth = false
 
-            RatingsReviewsView(
-                appStoreID: model.appStoreID,
-                storefront: storefront,
-                appStoreConnectStatus: appStoreConnectStatus,
-                modelStore: services.backgroundModelStore
-            )
-            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .safeAreaInset(edge: .top) {
+    init(
+        model: AppRatingsModel, bundleID: String?, storefront: StorefrontFilter,
+        finishedRefreshCount: Int, modelStore: BackgroundModelStore?
+    ) {
+        self.model = model
+        self.bundleID = bundleID
+        self.storefront = storefront
+        self.finishedRefreshCount = finishedRefreshCount
+        _reviews = State(initialValue: ReviewListModel(modelStore: modelStore))
+    }
+
+    var body: some View {
+        // Nil when the overview and the reviews are next to each other.
+        let section = showsBoth ? nil : options.ratingsSection
+
+        VStack(spacing: 0) {
+            RatingsFilterBar(ratings: model.ratings, reviews: reviews, section: section)
+            Divider()
+
             if let loadError = model.loadError {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("Rating history couldn’t be loaded", systemImage: "exclamationmark.triangle")
-                        Text(loadError).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Retry") { Task { await model.reload() } }
-                }
-                .padding()
-                .background(.bar)
+                MessageRow(.failed, "The rating history could not be loaded.", details: loadError, action: .tryAgain {
+                    Task { await model.reload() }
+                })
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
             }
+
+            HSplitView {
+                if section != .reviews {
+                    RatingsSidebar(ratings: model.ratings, storefront: storefront, period: options.ratingsPeriod)
+                        .frame(minWidth: 450, idealWidth: 520, maxWidth: showsBoth ? 640 : .infinity, maxHeight: .infinity)
+                }
+                if section != .overview {
+                    RatingsReviewsView(
+                        list: reviews,
+                        filter: reviewFilter,
+                        appStoreConnectStatus: appStoreConnectStatus,
+                        showsFilters: showsBoth
+                    )
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            // Without it the two pages side by side would set the narrowest window.
+            .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.minWidthForBoth } action: { showsBoth = $0 }
         .followDatabase(model.appStoreID) { _ in
             await model.reload()
         }
@@ -47,6 +72,16 @@ struct AppRatingsView: View {
             guard ownershipCheck != nil else { return }
             await model.checkAppStoreConnect(bundleID: bundleID, using: services.appStoreConnectReviewService)
         }
+    }
+
+    private var reviewFilter: ReviewFilter {
+        ReviewFilter(
+            appStoreID: model.appStoreID,
+            storefrontCode: storefront.storefrontCode,
+            period: options.reviewFilters.period,
+            rating: options.reviewFilters.rating,
+            source: appStoreConnectStatus.usesAppStoreConnectReviews ? .appStoreConnect : nil
+        )
     }
 
     private var appStoreConnectStatus: RatingsAppStoreConnectStatus {
@@ -74,6 +109,49 @@ struct AppRatingsView: View {
     }
 }
 
+/// The row above the ratings: what is shown, for which countries and which period.
+private struct RatingsFilterBar: View {
+    @Environment(AppDetailOptions.self) private var options
+
+    let ratings: AppRatings?
+    let reviews: ReviewListModel
+    /// Nil when the overview and the reviews are next to each other.
+    let section: RatingsSection?
+
+    var body: some View {
+        @Bindable var options = options
+
+        HStack(spacing: 8) {
+            if section != nil {
+                Picker("Ratings", selection: $options.ratingsSection) {
+                    ForEach(RatingsSection.allCases) { section in
+                        Text(section.title).tag(section)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+
+            if section == .reviews {
+                ReviewFilterBar(list: reviews) { countryPicker }
+            } else {
+                countryPicker
+                PeriodPicker(period: $options.ratingsPeriod)
+                Spacer(minLength: 8)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 9)
+    }
+
+    private var countryPicker: some View {
+        @Bindable var options = options
+        let counts = (ratings?.countries ?? [:]).compactMapValues(\.latest.count)
+        return CountryPicker(selectionOrAll: $options.storefrontCode, counts: CountryCounts(title: "Ratings", values: counts))
+    }
+}
+
 #Preview("Ratings Dashboard") {
     AppRatingsPreview()
 }
@@ -93,9 +171,10 @@ private struct AppRatingsPreview: View {
             model: model,
             bundleID: "com.openai.chat",
             storefront: .all,
-            searchText: "",
-            finishedRefreshCount: 0
+            finishedRefreshCount: 0,
+            modelStore: BackgroundModelStore(modelContainer: previewContainer.modelContainer)
         )
+        .environment(AppDetailOptions())
         .openASOPreviewEnvironment(previewContainer)
         .frame(width: 1180, height: 720)
     }

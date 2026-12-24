@@ -5,10 +5,9 @@ import Testing
 @Suite
 struct AppDetailManualRefreshScopeTests {
     @Test
-    func focusedAllCountriesUsesTrackedStorefronts() {
+    func anAppUsesTheCountriesOfItsKeywords() {
         let selection = AppDetailManualRefreshScopeResolver.selection(
-            scope: .focused,
-            selectedStorefrontFilter: .all,
+            scope: .app,
             trackedStorefronts: [" GB ", "us", "gb", ""],
             defaultStorefront: "ca",
             bundledStorefronts: ["us", "ca", "gb"]
@@ -18,10 +17,9 @@ struct AppDetailManualRefreshScopeTests {
     }
 
     @Test
-    func focusedAllCountriesFallsBackToDefaultStorefront() {
+    func anAppWithoutKeywordsUsesItsDefaultCountry() {
         let selection = AppDetailManualRefreshScopeResolver.selection(
-            scope: .focused,
-            selectedStorefrontFilter: .all,
+            scope: .app,
             trackedStorefronts: [],
             defaultStorefront: " CA ",
             bundledStorefronts: ["us", "ca", "gb"]
@@ -31,10 +29,9 @@ struct AppDetailManualRefreshScopeTests {
     }
 
     @Test
-    func focusedAllCountriesFallsBackToUnitedStates() {
+    func anAppWithoutAnyCountryUsesTheUnitedStates() {
         let selection = AppDetailManualRefreshScopeResolver.selection(
-            scope: .focused,
-            selectedStorefrontFilter: .all,
+            scope: .app,
             trackedStorefronts: [],
             defaultStorefront: nil,
             bundledStorefronts: ["gb", " US ", "ca"]
@@ -44,10 +41,9 @@ struct AppDetailManualRefreshScopeTests {
     }
 
     @Test
-    func focusedSpecificCountryUsesOnlySelectedStorefront() {
+    func aSingleCountryLeavesOutTheOthers() {
         let selection = AppDetailManualRefreshScopeResolver.selection(
-            scope: .focused,
-            selectedStorefrontFilter: .storefront(code: " GB ", title: "🇬🇧 United Kingdom"),
+            scope: .country(" GB "),
             trackedStorefronts: ["us", "ca"],
             defaultStorefront: "us",
             bundledStorefronts: ["us", "ca", "gb"]
@@ -57,10 +53,9 @@ struct AppDetailManualRefreshScopeTests {
     }
 
     @Test
-    func allStorefrontsUsesEveryBundledStorefront() {
+    func allCountriesMeansEveryKnownCountry() {
         let selection = AppDetailManualRefreshScopeResolver.selection(
-            scope: .allStorefronts,
-            selectedStorefrontFilter: .storefront(code: "gb", title: "United Kingdom"),
+            scope: .allCountries,
             trackedStorefronts: ["gb"],
             defaultStorefront: "gb",
             bundledStorefronts: [" GB ", "us", "ca", "us", ""]
@@ -123,41 +118,47 @@ struct AppDetailManualRefreshPlanTests {
 
     @Test
     func theOtherScopesOnlyCoverTheAppOnScreen() throws {
-        #expect(try load(.focused, appStoreID: 3).map(\.app.appStoreID) == [3])
-        let plans = try load(.allStorefronts, appStoreID: 3)
+        #expect(try load(.app, appStoreID: 3).map(\.app.appStoreID) == [3])
+        let plans = try load(.allCountries, appStoreID: 3)
         #expect(plans.map(\.app.appStoreID) == [3])
         #expect(plans.first?.storefrontSelection.codes.count == StorefrontCatalog.definitions.count)
         #expect(plans.first?.trackIdentityKeys.count == 2)
     }
 
     @Test
-    func theDeviceLimitsKeywordsButNotCountries() throws {
-        let plan = try #require(try load(.focused, appStoreID: 1, platform: .platform(.iphone)).first)
-        #expect(plan.trackIdentityKeys == ["1::budget::us::iphone"])
+    func anAppIsRefreshedOnAllDevicesAndInAllCountries() throws {
+        let plan = try #require(try load(.app, appStoreID: 1).first)
+        #expect(Set(plan.trackIdentityKeys) == ["1::budget::us::iphone", "1::budget::de::ipad"])
         #expect(plan.storefrontSelection.codes == ["de", "us"])
     }
 
     @Test
-    func theCountryLimitsBoth() throws {
-        let germany = StorefrontFilter.storefront(code: "de", title: "Germany")
-        let plan = try #require(try load(.focused, appStoreID: 1, storefront: germany).first)
+    func aCountryLimitsKeywordsAndRatings() throws {
+        let plan = try #require(try load(.country("de"), appStoreID: 1).first)
         #expect(plan.trackIdentityKeys == ["1::budget::de::ipad"])
         #expect(plan.storefrontSelection.codes == ["de"])
     }
 
     @Test
-    func eachScopeHasItsOwnTrigger() {
-        #expect(AppDetailManualRefreshScope.focused.trigger == "manual")
-        #expect(AppDetailManualRefreshScope.allStorefronts.trigger == "manual_all_storefronts")
-        #expect(AppDetailManualRefreshScope.allApps.trigger == "manual_all")
+    func singleKeywordsLeaveOutRatings() throws {
+        let scope = AppDetailManualRefreshScope.keywords(["1::budget::de::ipad", "deleted"])
+        let plan = try #require(try load(scope, appStoreID: 1).first)
+        #expect(plan.trackIdentityKeys == ["1::budget::de::ipad"])
+        #expect(plan.storefrontSelection.codes == ["de"])
+        #expect(!scope.includesRatingsAndReviews)
+        #expect(AppDetailManualRefreshScope.app.includesRatingsAndReviews)
     }
 
-    private func load(
-        _ scope: AppDetailManualRefreshScope, appStoreID: Int64,
-        storefront: StorefrontFilter = .all, platform: PlatformFilter = .all
-    ) throws -> [AppDetailManualRefreshPlan] {
-        try AppDetailManualRefreshPlan.load(
-            scope: scope, appStoreID: appStoreID, storefront: storefront, platform: platform, in: modelContext
-        )
+    @Test
+    func eachScopeHasItsOwnTrigger() {
+        #expect(AppDetailManualRefreshScope.app.trigger == "manual")
+        #expect(AppDetailManualRefreshScope.country("de").trigger == "manual")
+        #expect(AppDetailManualRefreshScope.allCountries.trigger == "manual_all_storefronts")
+        #expect(AppDetailManualRefreshScope.allApps.trigger == "manual_all")
+        #expect(AppDetailManualRefreshScope.keywords([]).trigger == "manual_keywords")
+    }
+
+    private func load(_ scope: AppDetailManualRefreshScope, appStoreID: Int64) throws -> [AppDetailManualRefreshPlan] {
+        try AppDetailManualRefreshPlan.load(scope: scope, appStoreID: appStoreID, in: modelContext)
     }
 }

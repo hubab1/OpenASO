@@ -7,10 +7,11 @@ struct KeywordTableView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openSettings) private var openSettings
 
+    let app: AppDetailRefreshAppSnapshot
     let workspace: KeywordWorkspaceModel
     let page: KeywordWorkspacePage
     @Bindable var table: KeywordTableState
-    let saveChartKeys: (Set<ExactText>) -> Void
+    let saveChartSelection: (KeywordChartSelection) -> Void
 
     @State private var sheet: KeywordTableSheet?
     @State private var keywordsPendingDeletion: [KeywordWorkspaceRow] = []
@@ -142,7 +143,7 @@ struct KeywordTableView: View {
             perform(.showRankedApps($0))
         }
         KeywordNotesCell(row: row) { perform(.editNotes(row)) }
-        ChartSelectionButton(isSelected: tableRow.isSelectedForChart) { isSelected in
+        ChartSelectionButton(isSelected: tableRow.chartPlace != nil) { isSelected in
             perform(.setChart(row, isSelected: isSelected))
         }
         .frame(maxWidth: .infinity, alignment: .center)
@@ -160,8 +161,13 @@ struct KeywordTableView: View {
         case .editNotes(let row):
             sheet = .notes(row)
         case .setChart(let row, let isSelected):
-            let id = ExactText(row.id)
-            saveChartKeys(isSelected ? page.chartKeys.union([id]) : page.chartKeys.subtracting([id]))
+            var chartSelection = page.chartSelection
+            if isSelected {
+                chartSelection.insert(row.id)
+            } else {
+                chartSelection.remove(row.id)
+            }
+            saveChartSelection(chartSelection)
         case .openAppleAdsSettings:
             services.settingsStore.requestSettingsFocus(.webSession)
             openSettings()
@@ -234,13 +240,13 @@ struct KeywordTableView: View {
 
     private func delete(_ keywords: [KeywordWorkspaceRow]) {
         let keywordIDs = Set(keywords.map(\.id))
-        let chartKeys = page.chartKeys
-        saveChartKeys(chartKeys.filter { !keywordIDs.contains($0.value) })
+        let chartSelection = page.chartSelection
+        saveChartSelection(keywordIDs.reduce(into: chartSelection) { $0.remove($1) })
         run {
             do {
                 try await services.keywordWorkspaces.delete(keywordIDs, ofApp: workspace.appStoreID)
             } catch {
-                saveChartKeys(chartKeys)
+                saveChartSelection(chartSelection)
                 throw error
             }
             services.analyticsService.capture(.keywordDeleted(deleteCount: keywords.count))

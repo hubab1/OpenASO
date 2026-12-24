@@ -2,16 +2,28 @@ import Foundation
 import SwiftData
 
 enum AppDetailManualRefreshScope: Equatable, Sendable {
-    case focused
-    case allStorefronts
-    /// Every tracked app, each like `focused`.
+    /// All keywords of the app, and ratings and reviews of their countries.
+    case app
+    /// The same for a single country.
+    case country(String)
+    /// Ratings and reviews of all countries, not only those with keywords.
+    case allCountries
+    /// Every tracked app, each like `app`.
     case allApps
+    /// Only these keywords, by their IDs, without ratings and reviews.
+    case keywords(Set<String>)
+
+    var includesRatingsAndReviews: Bool {
+        if case .keywords = self { false } else { true }
+    }
 
     var trigger: String {
         switch self {
-        case .focused:
+        case .app, .country:
             return "manual"
-        case .allStorefronts:
+        case .keywords:
+            return "manual_keywords"
+        case .allCountries:
             return "manual_all_storefronts"
         case .allApps:
             return "manual_all"
@@ -27,31 +39,20 @@ struct AppDetailManualRefreshTrack: Equatable, Sendable {
 enum AppDetailManualRefreshScopeResolver {
     static func selection(
         scope: AppDetailManualRefreshScope,
-        selectedStorefrontFilter: StorefrontFilter,
         trackedStorefronts: [String],
         defaultStorefront: String?,
         bundledStorefronts: [String]
     ) -> AppDetailRefreshStorefrontSelection {
         switch scope {
-        case .focused, .allApps:
-            switch selectedStorefrontFilter {
-            case .all:
-                return .all(codes: DailyRefreshStorefrontScope.codes(
-                    trackedStorefronts: trackedStorefronts,
-                    defaultStorefront: defaultStorefront,
-                    fallback: bundledStorefronts
-                ))
-            case .storefront(let code, _):
-                guard let code = normalized(code) else {
-                    return .all(codes: DailyRefreshStorefrontScope.codes(
-                        trackedStorefronts: trackedStorefronts,
-                        defaultStorefront: defaultStorefront,
-                        fallback: bundledStorefronts
-                    ))
-                }
-                return .storefront(code: code)
-            }
-        case .allStorefronts:
+        case .app, .allApps, .keywords:
+            return .all(codes: DailyRefreshStorefrontScope.codes(
+                trackedStorefronts: trackedStorefronts,
+                defaultStorefront: defaultStorefront,
+                fallback: bundledStorefronts
+            ))
+        case .country(let code):
+            return .storefront(code: normalized(code) ?? code)
+        case .allCountries:
             return .all(codes: normalized(bundledStorefronts).sorted())
         }
     }
@@ -90,13 +91,10 @@ struct AppDetailManualRefreshPlan: Sendable {
     let storefrontSelection: AppDetailRefreshStorefrontSelection
     let trackIdentityKeys: [String]
 
-    /// The app on screen comes first. The device only limits the keywords, not
-    /// the countries whose ratings are refreshed.
+    /// The app on screen comes first.
     static func load(
         scope: AppDetailManualRefreshScope,
         appStoreID: Int64,
-        storefront: StorefrontFilter,
-        platform: PlatformFilter,
         in modelContext: ModelContext
     ) throws -> [AppDetailManualRefreshPlan] {
         let includesAllApps = scope == .allApps
@@ -104,10 +102,12 @@ struct AppDetailManualRefreshPlan: Sendable {
             predicate: #Predicate { includesAllApps || $0.appStoreID == appStoreID }
         ))
         return try sorted(apps, first: appStoreID).map { app in
-            let tracks = try fetchTracks(appStoreID: app.appStoreID, in: modelContext)
+            var tracks = try fetchTracks(appStoreID: app.appStoreID, in: modelContext)
+            if case .keywords(let ids) = scope {
+                tracks.removeAll { !ids.contains($0.identityKey) }
+            }
             let storefronts = AppDetailManualRefreshScopeResolver.selection(
                 scope: scope,
-                selectedStorefrontFilter: storefront,
                 trackedStorefronts: tracks.map(\.storefront),
                 defaultStorefront: app.storeApp.defaultStorefront,
                 bundledStorefronts: StorefrontCatalog.definitions.map(\.code)
@@ -116,7 +116,7 @@ struct AppDetailManualRefreshPlan: Sendable {
                 app: AppDetailRefreshAppSnapshot(app),
                 storefrontSelection: storefronts,
                 trackIdentityKeys: AppDetailManualRefreshScopeResolver.identityKeys(
-                    for: tracks.filter { platform.matches($0.platform) }.map {
+                    for: tracks.map {
                         AppDetailManualRefreshTrack(identityKey: $0.identityKey, storefront: $0.storefront)
                     },
                     storefrontSelection: storefronts

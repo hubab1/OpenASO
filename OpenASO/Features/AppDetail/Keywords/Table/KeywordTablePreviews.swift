@@ -377,7 +377,8 @@ struct KeywordTablePreview: View {
     let previewContainer: OpenASOPreviewContainer<(rows: [KeywordWorkspaceRow], trackedAppStoreID: Int64)>
     let services: AppServices
     private let workspace: KeywordWorkspaceModel
-    @State private var table = KeywordTableState()
+    private let options = AppDetailOptions()
+    private let refresh = AppDetailRefreshModel()
 
     init() {
         let previewContainer = OpenASOPreviewContainer(seed: Self.seed)
@@ -402,8 +403,18 @@ struct KeywordTablePreview: View {
 
     var body: some View {
         AppKeywordsView(
-            workspace: workspace, table: table, storefront: .all, searchText: "", state: KeywordWorkspaceState()
+            app: AppDetailRefreshAppSnapshot(
+                appStoreID: trackedAppStoreID, bundleID: nil, name: "ChatGPT", subtitle: nil, sellerName: nil,
+                defaultPlatform: .iphone
+            ),
+            workspace: workspace,
+            table: KeywordTableState(),
+            storefront: options.storefront,
+            searchText: options.searchText,
+            state: options.keywordState
         )
+        .environment(options)
+        .environment(refresh)
         .task { await workspace.reload() }
         .frame(width: 1280, height: 760)
         .padding(24)

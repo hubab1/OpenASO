@@ -143,7 +143,7 @@ struct KeywordInsightsSummary {
         }
     }
 
-    private static func overallMovement(from series: KeywordInsightSeries) -> KeywordMovement? {
+    private static func overallMovement(from series: KeywordInsightSeries) -> KeywordRankShift? {
         let ordered = series.points.sorted { $0.observedAt < $1.observedAt }
         guard let first = ordered.first, let last = ordered.last, ordered.count > 1 else {
             return nil
@@ -151,7 +151,7 @@ struct KeywordInsightsSummary {
 
         let firstRank = normalizedRank(first.rank, resultCount: first.resultCount)
         let lastRank = normalizedRank(last.rank, resultCount: last.resultCount)
-        return KeywordMovement(
+        return KeywordRankShift(
             queryKey: series.queryKey,
             keyword: series.keyword,
             date: last.date,
@@ -159,14 +159,14 @@ struct KeywordInsightsSummary {
         )
     }
 
-    private static func historicalMovements(from series: KeywordInsightSeries) -> [KeywordMovement] {
+    private static func historicalMovements(from series: KeywordInsightSeries) -> [KeywordRankShift] {
         let ordered = series.points.sorted { $0.observedAt < $1.observedAt }
         guard ordered.count > 1 else {
             return []
         }
 
         return zip(ordered, ordered.dropFirst()).map { previous, current in
-            KeywordMovement(
+            KeywordRankShift(
                 queryKey: series.queryKey,
                 keyword: series.keyword,
                 date: current.date,
@@ -329,7 +329,7 @@ struct KeywordVisibilityContributor: Identifiable {
     }
 }
 
-private struct KeywordMovement {
+private struct KeywordRankShift {
     let queryKey: String
     let keyword: String
     let date: Date

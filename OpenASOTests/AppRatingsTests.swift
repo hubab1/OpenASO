@@ -137,20 +137,20 @@ struct AppRatingsTests {
     @Test
     func theChartEndsAboveTheHighestValue() throws {
         let history = makeHistory(days: 3) { Double(850 + $0 * 10) }
-        let counts = try #require(RatingsHistoryChart(history, metric: .ratingCount, timeFrame: .lastMonth))
+        let counts = try #require(RatingsHistoryChart(history, metric: .ratingCount, period: .last30Days))
         #expect(counts.points == history)
         #expect(counts.valueTicks.map(\.value) == [0, 250, 500, 750, 1_000])
         #expect(counts.valueTicks.map(\.label).prefix(2) == ["0", "250"])
 
         func values(_ metric: RatingsMetric, _ value: Double) -> ClosedRange<Double>? {
-            RatingsHistoryChart(makeHistory(days: 1) { _ in value }, metric: metric, timeFrame: .lastMonth)?.values
+            RatingsHistoryChart(makeHistory(days: 1) { _ in value }, metric: metric, period: .last30Days)?.values
         }
         #expect(values(.ratingCount, 0) == 0...100)
         #expect(values(.ratingCount, 1_001) == 0...2_000)
         #expect(values(.ratingCount, 2_000) == 0...2_000)
         #expect(values(.averageRating, 4.5) == 3.5...5)
         #expect(values(.averageRating, 0.5) == 0...1.5)
-        #expect(RatingsHistoryChart([], metric: .ratingCount, timeFrame: .lastMonth) == nil)
+        #expect(RatingsHistoryChart([], metric: .ratingCount, period: .last30Days) == nil)
     }
 
     @Test
@@ -158,18 +158,18 @@ struct AppRatingsTests {
         let history = makeHistory(days: 400) { Double($0) }
         let last = try #require(history.last?.date)
 
-        let week = try #require(RatingsHistoryChart(history, metric: .ratingCount, timeFrame: .last7Days))
+        let week = try #require(RatingsHistoryChart(history, metric: .ratingCount, period: .last7Days))
         #expect(week.points == history.suffix(8))
         // Days begin at midnight, and the last value gets a line of its own only on another day.
         #expect(week.dateTicks.map(\.date) == (0...7).map { startOfDay(last, minus: 7 - $0) })
 
-        let month = try #require(RatingsHistoryChart(history, metric: .ratingCount, timeFrame: .lastMonth))
+        let month = try #require(RatingsHistoryChart(history, metric: .ratingCount, period: .last30Days))
         #expect(month.dateTicks.last?.date == last)
         #expect(zip(month.dateTicks, month.dateTicks.dropFirst()).dropLast().allSatisfy {
             Calendar.current.dateComponents([.day], from: $0.date, to: $1.date).day == 7
         })
 
-        let short = try #require(RatingsHistoryChart(history.suffix(3), metric: .ratingCount, timeFrame: .lastYear))
+        let short = try #require(RatingsHistoryChart(history.suffix(3), metric: .ratingCount, period: .last12Months))
         #expect(short.points.count == 3)
         #expect(short.dates == history[397].date...last)
     }

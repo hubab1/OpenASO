@@ -16,9 +16,9 @@ struct RatingsHistoryChart: Equatable {
     let valueTicks: [ValueTick]
 
     /// Nil when the history, which begins with its oldest day, is empty.
-    init?(_ history: [RatingHistoryPoint], metric: RatingsMetric, timeFrame: RatingsTimeFrame) {
+    init?(_ history: [RatingHistoryPoint], metric: RatingsMetric, period: Period) {
         guard let first = history.first?.date, let last = history.last?.date else { return nil }
-        let dates = max(first, timeFrame.cutoffDate(relativeTo: last))...last
+        let dates = max(first, period.start(endingAt: last) ?? first)...last
         let points = history.filter { dates.contains($0.date) }
         let values = Self.values(of: metric, for: points.map(\.value))
 
@@ -26,7 +26,7 @@ struct RatingsHistoryChart: Equatable {
         self.points = points
         self.dates = dates
         self.values = values
-        dateTicks = Self.dateTicks(in: dates, timeFrame: timeFrame)
+        dateTicks = Self.dateTicks(in: dates)
         valueTicks = (0...4).map { index in
             let value = values.lowerBound + (values.upperBound - values.lowerBound) * Double(index) / 4
             return ValueTick(value: value, label: Self.label(of: metric, for: value))
@@ -66,19 +66,16 @@ struct RatingsHistoryChart: Equatable {
 
     // MARK: Dates
 
-    private static func dateTicks(in dates: ClosedRange<Date>, timeFrame: RatingsTimeFrame) -> [HistoryChartDateTick] {
+    private static func dateTicks(in dates: ClosedRange<Date>) -> [HistoryChartDateTick] {
         let calendar = Calendar.current
-        let step: (unit: Calendar.Component, count: Int) = switch timeFrame {
-        case .lastYear: (.month, 2)
-        case .last6Months, .last3Months: (.month, 1)
-        case .lastMonth: (.day, 7)
-        case .last14Days: (.day, 2)
-        case .last7Days: (.day, 1)
-        }
-        let format: Date.FormatStyle = switch timeFrame {
-        case .lastYear, .last6Months: .dateTime.month(.abbreviated).year(.twoDigits)
-        case .last3Months, .lastMonth: .dateTime.month(.abbreviated).day()
-        case .last14Days, .last7Days: .dateTime.weekday(.abbreviated).day()
+        let days = calendar.dateComponents([.day], from: dates.lowerBound, to: dates.upperBound).day ?? 0
+        let step: (unit: Calendar.Component, count: Int)
+        let format: Date.FormatStyle
+        switch days {
+        case ...8: (step, format) = ((.day, 1), .dateTime.weekday(.abbreviated).day())
+        case ...62: (step, format) = ((.day, 7), .dateTime.month(.abbreviated).day())
+        case ...190: (step, format) = ((.month, 1), .dateTime.month(.abbreviated).day())
+        default: (step, format) = ((.month, max(2, days / 180)), .dateTime.month(.abbreviated).year())
         }
 
         var ticks: [Date] = []

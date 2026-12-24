@@ -32,10 +32,9 @@ struct AppDetailRefreshModelTests {
     @Test
     func refreshRunsUntilTheNetworkAnswersAndReportsItsError() async throws {
         try await addApps([1])
-        let options = AppDetailOptions()
         #expect(!model.isBusy(services))
 
-        model.start(.focused, appStoreID: 1, options: options, services: services)
+        model.start(.app, appStoreID: 1, workspace: .keywords, services: services)
         #expect(model.isRefreshing)
         await network.waitUntilUsed()
         #expect(model.isBusy(services))
@@ -43,7 +42,7 @@ struct AppDetailRefreshModelTests {
 
         await network.resume()
         try await eventually { !model.isRefreshing }
-        #expect(model.errorMessage != nil)
+        #expect(model.problems[1]?.ratings != nil)
         #expect(!services.refreshProgressStore.isRefreshRunning)
         // Once for the app on screen and once at the end.
         #expect(model.finishedCount == 2)
@@ -52,14 +51,15 @@ struct AppDetailRefreshModelTests {
     @Test
     func aStoppedRefreshReportsNoError() async throws {
         try await addApps([1])
-        model.start(.allApps, appStoreID: 1, options: .init(), services: services)
+        model.start(.allApps, appStoreID: 1, workspace: .keywords, services: services)
         await network.waitUntilUsed()
         model.stop()
         #expect(model.isStopping)
         await network.resume()
         try await eventually { !model.isRefreshing }
         #expect(!model.isStopping)
-        #expect(model.errorMessage == nil)
+        #expect(model.problems.isEmpty)
+        #expect(model.checkingKeywordIDs.isEmpty)
         try await eventually { !model.isBusy(services) }
     }
 
@@ -67,55 +67,50 @@ struct AppDetailRefreshModelTests {
     func addingKeywordsReturnsBeforeTheirRanksAreKnown() async throws {
         try await addApps([1])
         let request = try await makeRequest(["budget", "savings"], ["us", "de"], app: 1)
-        #expect(try await model.add(request, services: services))
+        #expect(try await model.add(request, services: services).count == 4)
         #expect(try await terms(ofApp: 1) == ["budget de", "budget us", "savings de", "savings us"])
         #expect(services.keywordWorkspaces.workspace(for: 1).rows?.count == 4)
 
-        #expect(try await !model.add(request, services: services))
+        #expect(try await model.add(request, services: services).isEmpty)
         await network.resume()
     }
 
-    /// The person can open another app before the keywords are added.
+    /// The person can open another app or stop the refresh in the meantime.
     @Test
-    func queuedKeywordsGoToTheAppTheyWereEnteredFor() async throws {
+    func keywordsAreSavedAtOnceWhileAnotherAppIsRefreshed() async throws {
         try await addApps([1, 2])
-        let refreshID = services.refreshProgressStore.beginRefresh(services.refreshRequest(
-            for: try await app(2), workspace: .keywords, storefronts: .all(codes: ["us"]),
-            trackIdentityKeys: [], trigger: "daily"
-        ))
-        #expect(model.isBusy(services))
+        model.start(.app, appStoreID: 2, workspace: .keywords, services: services)
+        await network.waitUntilUsed()
 
-        model.queue(try await makeRequest(["budget"], ["us"], app: 1), services: services)
-        model.queue(try await makeRequest(["savings"], ["us", "de"], app: 2), services: services)
-        #expect(services.refreshProgressStore.pendingKeywordTrackCountsByAppStoreID == [1: 1, 2: 2])
-        #expect(try await terms(ofApp: 1).isEmpty)
+        let added = try await model.add(try await makeRequest(["budget"], ["us", "de"], app: 1), services: services)
+        #expect(added.map(\.appStoreID) == [1, 1])
+        #expect(model.isRefreshing)
+        #expect(try await terms(ofApp: 1) == ["budget de", "budget us"])
+        #expect(try await terms(ofApp: 2).isEmpty)
 
+        model.stop()
         await network.resume()
-        services.refreshProgressStore.finish(refreshID: refreshID, error: nil)
-        #expect(!services.refreshProgressStore.isRefreshRunning)
-        model.addQueuedKeywords(services)
-        try await eventually { !model.isBusy(services) }
-        #expect(try await terms(ofApp: 1) == ["budget us"])
-        #expect(try await terms(ofApp: 2) == ["savings de", "savings us"])
-        #expect(services.refreshProgressStore.pendingKeywordTrackCount == 0)
-        #expect(await network.requestCount > 0)
+        try await eventually { !model.isBusy(services) && services.refreshProgressStore.pendingAppRefreshCount == 0 }
+        #expect(try await terms(ofApp: 1) == ["budget de", "budget us"])
     }
 
     @Test
-    func keywordsQueuedAroundAStopAreAddedWithoutAnotherRefresh() async throws {
-        try await addApps([1])
-        model.start(.focused, appStoreID: 1, options: .init(), services: services)
-        await network.waitUntilUsed()
-        model.queue(try await makeRequest(["budget"], ["us"], app: 1), services: services)
-        model.stop()
-        model.queue(try await makeRequest(["savings"], ["us"], app: 1), services: services)
-        await network.resume()
-        try await eventually { !model.isRefreshing }
-        let requestCount = await network.requestCount
+    func newKeywordsAreCheckedAndKeepTheReasonOfAFailure() async throws {
+        try await addApps([1, 2])
+        let added = try await model.add(try await makeRequest(["budget"], ["us", "de"], app: 1), services: services)
+        let ids = Set(added.map(\.id))
+        try await eventually { model.checkingKeywordIDs == ids }
 
-        try await eventually { !model.isBusy(services) }
-        #expect(try await terms(ofApp: 1) == ["budget us", "savings us"])
-        #expect(await network.requestCount == requestCount)
+        await network.resume()
+        try await eventually { model.checkingKeywordIDs.isEmpty }
+        let problem = try #require(model.problems[1])
+        #expect(Set(problem.keywords.keys) == ids)
+        #expect(problem.reason(on: .keywords) != nil)
+        #expect(problem.reason(on: .ratings) == nil)
+        #expect(model.problems[2] == nil)
+
+        model.closeProblem(ofApp: 1)
+        #expect(model.problems.isEmpty)
     }
 
     // MARK: - Helpers

@@ -6,7 +6,7 @@ struct KeywordRankingHistorySheet: View {
     /// The keyword with its complete history.
     let row: KeywordWorkspaceRow
 
-    @State private var timeframe: TrendDateRange = .last30Days
+    @State private var period = Period.last30Days
     @State private var projectionReferenceDate = Date.now
 
     private var storefrontMetadataText: String {
@@ -25,7 +25,7 @@ struct KeywordRankingHistorySheet: View {
     var body: some View {
         let projection = KeywordRankingHistoryProjection(
             observations: row.trendSnapshots,
-            timeframe: timeframe,
+            period: period,
             now: projectionReferenceDate,
             calendar: .autoupdatingCurrent
         )
@@ -53,16 +53,16 @@ struct KeywordRankingHistorySheet: View {
 
             Spacer()
 
-            Picker("Timeframe", selection: $timeframe) {
-                ForEach(TrendDateRange.allCases) { range in
-                    Text(range.compactTitle)
-                        .accessibilityLabel(range.title)
-                        .tag(range)
+            Picker("Period", selection: $period) {
+                ForEach(Period.allCases) { period in
+                    Text(period.shortTitle)
+                        .accessibilityLabel(period.title)
+                        .tag(period)
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 300)
-            .accessibilityLabel("Ranking history timeframe")
+            .fixedSize()
+            .labelsHidden()
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 18)

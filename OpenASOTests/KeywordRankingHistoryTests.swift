@@ -21,25 +21,25 @@ struct KeywordRankingHistoryTests {
 
         let sevenDays = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .last7Days,
+            period: .last7Days,
             now: now,
             calendar: calendar
         )
         let thirtyDays = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .last30Days,
+            period: .last30Days,
             now: now,
             calendar: calendar
         )
         let ninetyDays = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .last90Days,
+            period: .last90Days,
             now: now,
             calendar: calendar
         )
         let allTime = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .allTime,
+            period: .allTime,
             now: now,
             calendar: calendar
         )
@@ -64,13 +64,13 @@ struct KeywordRankingHistoryTests {
 
         let recentProjection = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .last7Days,
+            period: .last7Days,
             now: now,
             calendar: calendar
         )
         let allTimeProjection = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .allTime,
+            period: .allTime,
             now: now,
             calendar: calendar
         )
@@ -98,7 +98,7 @@ struct KeywordRankingHistoryTests {
 
         let projection = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .last30Days,
+            period: .last30Days,
             now: now,
             calendar: calendar
         )
@@ -119,7 +119,7 @@ struct KeywordRankingHistoryTests {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let projection = KeywordRankingHistoryProjection(
             observations: [makeSummary(id: "only", rank: 4, date: now)],
-            timeframe: .allTime,
+            period: .allTime,
             now: now,
             calendar: utcCalendar()
         )
@@ -154,7 +154,7 @@ struct KeywordRankingHistoryTests {
 
         let projection = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .allTime,
+            period: .allTime,
             now: startDate.addingTimeInterval(TimeInterval(1_300 * 3_600)),
             calendar: utcCalendar()
         )
@@ -186,7 +186,7 @@ struct KeywordRankingHistoryTests {
         }
         let fragmentedProjection = KeywordRankingHistoryProjection(
             observations: fragmentedObservations,
-            timeframe: .allTime,
+            period: .allTime,
             now: startDate.addingTimeInterval(TimeInterval(1_300 * 3_600)),
             calendar: utcCalendar()
         )
@@ -211,7 +211,7 @@ struct KeywordRankingHistoryTests {
         }
         let projection = KeywordRankingHistoryProjection(
             observations: observations,
-            timeframe: .allTime,
+            period: .allTime,
             now: startDate.addingTimeInterval(TimeInterval(600 * 3_600)),
             calendar: utcCalendar()
         )

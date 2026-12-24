@@ -6,10 +6,13 @@ import SwiftData
 struct ReviewFilter: Hashable, Sendable {
     let appStoreID: Int64
     var storefrontCode: String?
-    var timeFrame = ReviewTimeFrame.all
+    var period = Period.allTime
     var rating = ReviewRatingFilter.all
     /// Nil for reviews from everywhere.
     var source: AppStorefrontReviewSource?
+
+    /// Whether the person asked for some reviews only, besides the country.
+    var isLimited: Bool { period != .allTime || rating != .all }
 }
 
 /// The newest reviews that match a filter. More are read while the list scrolls.
@@ -131,7 +134,7 @@ struct ReviewPage: Equatable, Sendable {
         let keys = StoredKeyRange(childrenOf: String(filter.appStoreID))
         let (firstKey, endKey) = (keys.first, keys.end)
         let storefronts = filter.storefrontCode.map(StorefrontCatalog.storefrontCodeAliases) ?? []
-        let cutoffDate = filter.timeFrame.cutoffDate(relativeTo: .now) ?? .distantPast
+        let cutoffDate = filter.period.start() ?? .distantPast
         let rating = filter.rating.rating ?? 0
         let sourceRaw = filter.source?.rawValue ?? ""
         // One predicate for all of this takes the compiler too long.

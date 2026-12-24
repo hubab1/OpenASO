@@ -73,7 +73,7 @@ struct AddKeywordsSheet: View {
                 Text(errorMessage)
                     .foregroundStyle(.red)
             } else if isRefreshInProgress {
-                Text("A refresh is running. Add Tracks will queue this change in the background and close this sheet.")
+                Text("A refresh is running. The ranks of new keywords are checked after it.")
                     .foregroundStyle(.secondary)
             }
 
@@ -83,7 +83,7 @@ struct AddKeywordsSheet: View {
                     dismiss()
                 }
                 .disabled(isSubmitting)
-                Button(isRefreshInProgress ? "Queue Add Tracks" : "Add Tracks", action: addTracks)
+                Button("Add Keywords", action: addKeywords)
                     .disabled(isSubmitting)
                     .keyboardShortcut(.defaultAction)
             }
@@ -95,7 +95,7 @@ struct AddKeywordsSheet: View {
         .interactiveDismissDisabled(isSubmitting)
     }
 
-    private func addTracks() {
+    private func addKeywords() {
         guard !isSubmitting else { return }
         let keywords = parsedKeywords
         guard !keywords.isEmpty else {
@@ -110,18 +110,11 @@ struct AddKeywordsSheet: View {
         let request = KeywordAddRequest(
             app: app, keywords: keywords, storefrontCodes: selectedStorefrontCodes, platform: selectedPlatform
         )
-        guard !refresh.isBusy(services) else {
-            refresh.queue(request, services: services)
-            didAdd()
-            dismiss()
-            return
-        }
-
         isSubmitting = true
         errorMessage = nil
         Task {
             do {
-                if try await refresh.add(request, services: services) {
+                if try await !refresh.add(request, services: services).isEmpty {
                     didAdd()
                     return dismiss()
                 }

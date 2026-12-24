@@ -296,12 +296,12 @@ struct KeywordWorkspaceModelTests {
 
     /// A window can stay open for days without any new search.
     @Test
-    func aSearchLeavesTheDateRangeWhenItGetsTooOld() async throws {
+    func aSearchLeavesThePeriodWhenItGetsTooOld() async throws {
         let now = Date.now
-        let cutoff = try #require(TrendDateRange.last7Days.cutoffDate(relativeTo: now, calendar: .current))
+        let cutoff = try #require(Period.last7Days.start(endingAt: now))
         await load([makeKeywordRow("budget", ranks: [9, 4], latestSearch: cutoff.addingTimeInterval(86_400 + 60))])
         var options = KeywordWorkspaceOptions()
-        options.state.selectedDateRange = .last7Days
+        options.state.period = .last7Days
         func ranks(after seconds: TimeInterval) -> [Int?]? {
             model.page(for: options, now: now.addingTimeInterval(seconds)).rows.first?.row.trendSnapshots.map(\.rank)
         }

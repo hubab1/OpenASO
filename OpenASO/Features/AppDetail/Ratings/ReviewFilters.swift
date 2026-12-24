@@ -1,54 +1,9 @@
 import Foundation
 
-enum ReviewTimeFrame: CaseIterable, Identifiable, Sendable {
-    case all
-    case lastYear
-    case last6Months
-    case last3Months
-    case lastMonth
-    case last14Days
-    case last7Days
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .all:
-            return "All Time"
-        case .lastYear:
-            return "Last Year"
-        case .last6Months:
-            return "Last 6 Months"
-        case .last3Months:
-            return "Last 3 Months"
-        case .lastMonth:
-            return "Last Month"
-        case .last14Days:
-            return "Last 14 Days"
-        case .last7Days:
-            return "Last 7 Days"
-        }
-    }
-
-    func cutoffDate(relativeTo date: Date) -> Date? {
-        let calendar = Calendar.current
-        switch self {
-        case .all:
-            return nil
-        case .lastYear:
-            return calendar.date(byAdding: .year, value: -1, to: date)
-        case .last6Months:
-            return calendar.date(byAdding: .month, value: -6, to: date)
-        case .last3Months:
-            return calendar.date(byAdding: .month, value: -3, to: date)
-        case .lastMonth:
-            return calendar.date(byAdding: .month, value: -1, to: date)
-        case .last14Days:
-            return calendar.date(byAdding: .day, value: -14, to: date)
-        case .last7Days:
-            return calendar.date(byAdding: .day, value: -7, to: date)
-        }
-    }
+/// What limits the list of reviews besides the country and the search.
+struct ReviewFilterState: Equatable {
+    var period = Period.allTime
+    var rating = ReviewRatingFilter.all
 }
 
 enum ReviewRatingFilter: CaseIterable, Identifiable, Sendable {
