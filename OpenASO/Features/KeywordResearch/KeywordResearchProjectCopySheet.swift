@@ -1,11 +1,5 @@
 import SwiftUI
 
-struct KeywordResearchCopyContext: Identifiable {
-    let project: KeywordResearchProjectSnapshot
-
-    var id: KeywordResearchProjectRevision { project.revision }
-}
-
 /// Copies keywords of a research project to an app in the sidebar. The project keeps them.
 struct KeywordResearchProjectCopySheet: View {
     @State private var model: KeywordResearchProjectCopyModel

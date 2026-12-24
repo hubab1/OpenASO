@@ -98,14 +98,6 @@ struct KeywordRefreshStatusSnapshot: Equatable, Hashable, Sendable {
     var preferredMessage: String? {
         rankingMessage ?? popularityMessage
     }
-
-    var displayMessage: String? {
-        let messages: [String] = [popularityMessage, rankingMessage].compactMap { message -> String? in
-            guard let message, !message.isEmpty else { return nil }
-            return message
-        }
-        return messages.isEmpty ? nil : messages.joined(separator: "\n")
-    }
 }
 
 enum TrackedKeywordRefreshStatusStore {

@@ -206,6 +206,7 @@ struct KeywordTargetingTests {
         #expect(restored.audit.metadataHash == baseline.audit.metadataHash)
         #expect(try await reopened.list(appStoreID: 123).map(\.id) == [baseline.id])
         await #expect(throws: OpenASOError.self) { try await reopened.save(baseline) }
+        await #expect(throws: OpenASOError.self) { try await reopened.load(UUID()) }
         let attributes = try FileManager.default.attributesOfItem(
             atPath: fixture.directory.appendingPathComponent(baseline.id.uuidString + ".json").path
         )

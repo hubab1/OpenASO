@@ -290,28 +290,3 @@ extension Binding {
         }
     }
 }
-
-struct KeywordResearchStatusRow: View {
-    let title: String
-    let message: String
-    let systemImage: String
-    let actionTitle: String
-    let action: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: systemImage)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).fontWeight(.medium)
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            Button(actionTitle, action: action)
-                .controlSize(.small)
-        }
-        .padding(10)
-    }
-}

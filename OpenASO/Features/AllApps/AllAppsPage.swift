@@ -12,8 +12,6 @@ struct AllAppsOptions: Equatable {
     /// Lists only the keywords that did this.
     var change: KeywordChange?
 
-    var hasFilters: Bool { self != AllAppsOptions(period: period) }
-
     /// The period stays, because its menu shows it.
     mutating func clearFilters() { self = AllAppsOptions(period: period) }
 

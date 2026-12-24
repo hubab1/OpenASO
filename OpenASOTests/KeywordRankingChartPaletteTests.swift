@@ -24,7 +24,7 @@ struct KeywordRankingChartPaletteTests {
 
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
     func linesAndLabelsStandOutFromTheBackground(appearance: NSAppearance.Name) {
-        let background = luminance(Color(nsColor: .windowBackgroundColor), in: appearance)
+        let background = luminance(Color(nsColor: .textBackgroundColor), in: appearance)
         for place in 0..<5 {
             let line = luminance(KeywordRankingChartPalette.color(ofPlace: place), in: appearance)
             let text = luminance(KeywordRankingChartPalette.textColor(ofPlace: place), in: appearance)

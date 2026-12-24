@@ -196,7 +196,7 @@ struct AllAppsPageTests {
         model.toggle(.down)
         #expect(model.options.change == .down)
         model.toggle(.down)
-        #expect(!model.options.hasFilters)
+        #expect(model.options.change == nil)
     }
 
     private func page(

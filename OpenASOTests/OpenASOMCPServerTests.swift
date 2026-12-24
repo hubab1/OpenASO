@@ -7,6 +7,29 @@ import Darwin
 
 @MainActor
 struct OpenASOMCPServerTests {
+    @Test(arguments: [URLError(.timedOut), POSIXError(.EPERM)] as [any Error])
+    func aToolWithoutAConnectionSaysWhatToDo(error: any Error) async throws {
+        let context = try ServerTestContext(httpHandler: { _ in throw error })
+        let server = await OpenASOMCPServerFactory(service: context.service).makeServer()
+        let client = Client(name: "OpenASO MCP Test Client", version: "1.0")
+        let transports = await InMemoryTransport.createConnectedPair()
+        try await server.start(transport: transports.server)
+        defer {
+            Task {
+                await client.disconnect()
+                await server.stop()
+            }
+        }
+        _ = try await client.connect(transport: transports.client)
+
+        do {
+            _ = try await client.callTool(name: "fetch_website_markdown", arguments: ["url": "https://example.com"])
+            Issue.record("A page without a connection must fail.")
+        } catch {
+            #expect("\(error)".contains("Check your internet connection"))
+        }
+    }
+
     @Test
     func serverExposesToolsResourcesPromptsAndReturnsJSONToolContent() async throws {
         let context = try ServerTestContext()

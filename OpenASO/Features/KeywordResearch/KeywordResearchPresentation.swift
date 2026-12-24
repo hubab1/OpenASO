@@ -1,45 +1,5 @@
 import Foundation
 
-enum KeywordResearchPageLoadState: Equatable, Sendable {
-    case idle
-    case loading
-    case loaded
-    case loadingNextPage
-    case failed(KeywordResearchErrorPresentation)
-
-    var isLoading: Bool {
-        switch self {
-        case .loading, .loadingNextPage:
-            return true
-        case .idle, .loaded, .failed:
-            return false
-        }
-    }
-}
-
-enum KeywordResearchRefreshState<Value: Equatable & Sendable>: Equatable, Sendable {
-    case idle
-    case refreshing(previous: Value?)
-    case current(Value)
-    case failed(previous: Value?, KeywordResearchErrorPresentation)
-
-    var value: Value? {
-        switch self {
-        case .idle:
-            return nil
-        case .refreshing(let previous), .failed(let previous, _):
-            return previous
-        case .current(let value):
-            return value
-        }
-    }
-
-    var isRefreshing: Bool {
-        if case .refreshing = self { return true }
-        return false
-    }
-}
-
 struct KeywordResearchProjectDraft: Equatable, Identifiable, Sendable {
     let id: UUID
     var name: String

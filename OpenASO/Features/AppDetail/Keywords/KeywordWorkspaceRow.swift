@@ -148,10 +148,6 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
 
     var id: String { track.identityKey }
 
-    /// The number of places won over all checks in `trendSnapshots`, below zero
-    /// for lost ones. Nil when nobody can tell it, see `RankChange`.
-    var trendDelta: Int? { movement?.places }
-
     var positionSortValue: Int { currentRank ?? .max }
 
     // MARK: - Popularity

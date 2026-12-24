@@ -55,7 +55,13 @@ struct OpenASOMCPServerFactory: Sendable {
         }
 
         await server.withMethodHandler(CallTool.self) { parameters in
-            try await callTool(parameters)
+            do {
+                return try await callTool(parameters)
+            } catch let error as URLError where error.code != .cancelled {
+                throw OpenASOError.map(error)
+            } catch let error as POSIXError {
+                throw OpenASOError.map(error)
+            }
         }
     }
 
