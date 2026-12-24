@@ -648,14 +648,37 @@
 		F07D759CF12FE01F784CF46B /* ComparedCountries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F7A774FD201F0485E3D68E1 /* ComparedCountries.swift */; };
 		12FDC358734A119450AF9C7F /* PurchaseList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59BFD968C8233938F143F2F4 /* PurchaseList.swift */; };
 		DAD16F5A7E867AE2B83E7DB4 /* PriceCountryBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98CE470E015381FDAF756A60 /* PriceCountryBar.swift */; };
+		C68778A969F4BEB08B6E8A44 /* AppleAdsPopularityReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 936455F3D8367FF360731196 /* AppleAdsPopularityReport.swift */; };
+		9386C79C10AAF85376B09DE6 /* AppleAdsOwnedAppsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BC6B100E653799A5BA4848F /* AppleAdsOwnedAppsView.swift */; };
+		7C175D2EFCF92D49C9058D82 /* AppleAdsPopularityTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FCC1404942A1C685A29286A /* AppleAdsPopularityTable.swift */; };
+		F7AA2C2888C27CBE07A14CC0 /* AppleAdsOwnedAppsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB422AFE6083D491CC186BAD /* AppleAdsOwnedAppsModel.swift */; };
+		1225481ABDC8A7EF6CEA63A5 /* AppleAdsRequestViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10436394CEDCDFE859C0504 /* AppleAdsRequestViews.swift */; };
+		2EA7F9A0CA432A0ED8F7068B /* AppleAdsPopularityModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56D42AE561E04A7CCE24240E /* AppleAdsPopularityModel.swift */; };
+		3A1714E8BEDE428C362365C1 /* AppleAdsCampaignsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CCDB80CC089F534B5C71494 /* AppleAdsCampaignsModel.swift */; };
+		3F89ADA2390086F5050D7B86 /* AppleAdsCampaignList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 436B09B1CB2C76D0A1E66213 /* AppleAdsCampaignList.swift */; };
+		7AEEC5A96E2992167F3D0BB0 /* AppleAdsPageControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D75CD5DF7C0E6BFFE93D51A7 /* AppleAdsPageControls.swift */; };
+		37EDE9BB5670623C36115DC7 /* AppleAdsPlatformWorkspaceModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E805F0A0B472E05E8626F41 /* AppleAdsPlatformWorkspaceModel.swift */; };
+		10130D8E5D2260F139B97085 /* AppleAdsPopularityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89C930ADF7BFCF3F5521566F /* AppleAdsPopularityView.swift */; };
+		9280C197CF2EC90C808D2605 /* AppleAdsAddKeywordsBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041305B79E10E6A9831DAB70 /* AppleAdsAddKeywordsBar.swift */; };
+		18644B7D62DB6C7232BBD77A /* AppleAdsRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E2024D7184604469DD92A30 /* AppleAdsRequest.swift */; };
+		51FF91838C24A08E9D88B8FA /* AppleAdsCampaignsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F64F2470464BD8C0F4B3DE8 /* AppleAdsCampaignsView.swift */; };
+		3F1700770A97FA63DA7DC5C3 /* AppleAdsTrendLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F0130AE199E664BD6E0427E /* AppleAdsTrendLine.swift */; };
 		51DA1D5D0649C89811A28C14 /* AppStorePurchaseReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4700731C443F6E946782524 /* AppStorePurchaseReader.swift */; };
+		031EC6F62B6993E566FD7B50 /* AppleAdsCampaignListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26CBA8C360798AF9A02877EB /* AppleAdsCampaignListTests.swift */; };
 		95A72336848939CA4CA6AC13 /* ComparedCountriesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DBFE44100B2E899AFF1932E /* ComparedCountriesTests.swift */; };
+		C51F6A92980F25B17C2B13B4 /* AppleAdsPopularityReportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 057D4356761466C51FBD2EBB /* AppleAdsPopularityReportTests.swift */; };
 		3EE2A9976A1DAF66F4CA2FF2 /* AppPricesModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4103D4A1FF62C59AA9FFDAAD /* AppPricesModelTests.swift */; };
 		11258F140980D3129E44ACB2 /* AppStorePageFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = D73426D9011077A084EE55FA /* AppStorePageFixtures.swift */; };
 		21F3D4D9315728B08880A03F /* PriceProblemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D718CF584CD777A40B212EAB /* PriceProblemTests.swift */; };
+		00611F0E6DA8DF28055B94C4 /* AppleAdsCampaignsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32580C55578CDD179DD2D2E /* AppleAdsCampaignsModelTests.swift */; };
+		67DB3B63711575289923CB92 /* AppleAdsPopularityModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41D085FFDAA6A8F1D9E2745F /* AppleAdsPopularityModelTests.swift */; };
+		7D86B133EF9044F472AB4D86 /* AppleAdsFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F083CD1F400AD70D25AAB2 /* AppleAdsFailureTests.swift */; };
 		1BE4A027E7DBCB76BA2DE5FE /* AppPurchasesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18C232CF628821EB7A2A4235 /* AppPurchasesTests.swift */; };
+		965D18DE563FBDDB396CADF5 /* FakeAppleAdsPageAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AC22B5DCB1C562278558344 /* FakeAppleAdsPageAPI.swift */; };
+		C3CBAB9889F62BAA7762E1C9 /* AppleAdsWorkspaceModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D57E989FC8480B314A6EA60 /* AppleAdsWorkspaceModelTests.swift */; };
 		98EA07A5816A4A8FCF971CCE /* PriceColumnsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ADB871B4897CC4221E7808F /* PriceColumnsTests.swift */; };
 		BA660C4816F6BD7DAB919545 /* AppStorePurchaseReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E07E9C55B48B17AD14F1820 /* AppStorePurchaseReaderTests.swift */; };
+		5F44D047C9634F4E2B620380 /* AppleAdsOwnedAppsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC748EFA3683510CE48184AF /* AppleAdsOwnedAppsModelTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1223,14 +1246,37 @@
 		7F7A774FD201F0485E3D68E1 /* ComparedCountries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComparedCountries.swift; sourceTree = "<group>"; };
 		59BFD968C8233938F143F2F4 /* PurchaseList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PurchaseList.swift; sourceTree = "<group>"; };
 		98CE470E015381FDAF756A60 /* PriceCountryBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceCountryBar.swift; sourceTree = "<group>"; };
+		936455F3D8367FF360731196 /* AppleAdsPopularityReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsPopularityReport.swift; sourceTree = "<group>"; };
+		3BC6B100E653799A5BA4848F /* AppleAdsOwnedAppsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsOwnedAppsView.swift; sourceTree = "<group>"; };
+		5FCC1404942A1C685A29286A /* AppleAdsPopularityTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsPopularityTable.swift; sourceTree = "<group>"; };
+		AB422AFE6083D491CC186BAD /* AppleAdsOwnedAppsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsOwnedAppsModel.swift; sourceTree = "<group>"; };
+		D10436394CEDCDFE859C0504 /* AppleAdsRequestViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsRequestViews.swift; sourceTree = "<group>"; };
+		56D42AE561E04A7CCE24240E /* AppleAdsPopularityModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsPopularityModel.swift; sourceTree = "<group>"; };
+		4CCDB80CC089F534B5C71494 /* AppleAdsCampaignsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsCampaignsModel.swift; sourceTree = "<group>"; };
+		436B09B1CB2C76D0A1E66213 /* AppleAdsCampaignList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsCampaignList.swift; sourceTree = "<group>"; };
+		D75CD5DF7C0E6BFFE93D51A7 /* AppleAdsPageControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsPageControls.swift; sourceTree = "<group>"; };
+		7E805F0A0B472E05E8626F41 /* AppleAdsPlatformWorkspaceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsPlatformWorkspaceModel.swift; sourceTree = "<group>"; };
+		89C930ADF7BFCF3F5521566F /* AppleAdsPopularityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsPopularityView.swift; sourceTree = "<group>"; };
+		041305B79E10E6A9831DAB70 /* AppleAdsAddKeywordsBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsAddKeywordsBar.swift; sourceTree = "<group>"; };
+		9E2024D7184604469DD92A30 /* AppleAdsRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsRequest.swift; sourceTree = "<group>"; };
+		8F64F2470464BD8C0F4B3DE8 /* AppleAdsCampaignsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsCampaignsView.swift; sourceTree = "<group>"; };
+		2F0130AE199E664BD6E0427E /* AppleAdsTrendLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsTrendLine.swift; sourceTree = "<group>"; };
 		E4700731C443F6E946782524 /* AppStorePurchaseReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStorePurchaseReader.swift; sourceTree = "<group>"; };
+		26CBA8C360798AF9A02877EB /* AppleAdsCampaignListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsCampaignListTests.swift; sourceTree = "<group>"; };
 		1DBFE44100B2E899AFF1932E /* ComparedCountriesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComparedCountriesTests.swift; sourceTree = "<group>"; };
+		057D4356761466C51FBD2EBB /* AppleAdsPopularityReportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsPopularityReportTests.swift; sourceTree = "<group>"; };
 		4103D4A1FF62C59AA9FFDAAD /* AppPricesModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPricesModelTests.swift; sourceTree = "<group>"; };
 		D73426D9011077A084EE55FA /* AppStorePageFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStorePageFixtures.swift; sourceTree = "<group>"; };
 		D718CF584CD777A40B212EAB /* PriceProblemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceProblemTests.swift; sourceTree = "<group>"; };
+		C32580C55578CDD179DD2D2E /* AppleAdsCampaignsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsCampaignsModelTests.swift; sourceTree = "<group>"; };
+		41D085FFDAA6A8F1D9E2745F /* AppleAdsPopularityModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsPopularityModelTests.swift; sourceTree = "<group>"; };
+		45F083CD1F400AD70D25AAB2 /* AppleAdsFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsFailureTests.swift; sourceTree = "<group>"; };
 		18C232CF628821EB7A2A4235 /* AppPurchasesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPurchasesTests.swift; sourceTree = "<group>"; };
+		2AC22B5DCB1C562278558344 /* FakeAppleAdsPageAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeAppleAdsPageAPI.swift; sourceTree = "<group>"; };
+		7D57E989FC8480B314A6EA60 /* AppleAdsWorkspaceModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsWorkspaceModelTests.swift; sourceTree = "<group>"; };
 		5ADB871B4897CC4221E7808F /* PriceColumnsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceColumnsTests.swift; sourceTree = "<group>"; };
 		6E07E9C55B48B17AD14F1820 /* AppStorePurchaseReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStorePurchaseReaderTests.swift; sourceTree = "<group>"; };
+		CC748EFA3683510CE48184AF /* AppleAdsOwnedAppsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAdsOwnedAppsModelTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1270,7 +1316,14 @@
 			children = (
 				5CAFBFD71692DC8301B97EE1 /* AppAdderTests.swift */,
 				8DA9A44E28375A9C32606E39 /* AppDetailMessageTests.swift */,
+				26CBA8C360798AF9A02877EB /* AppleAdsCampaignListTests.swift */,
+				C32580C55578CDD179DD2D2E /* AppleAdsCampaignsModelTests.swift */,
+				45F083CD1F400AD70D25AAB2 /* AppleAdsFailureTests.swift */,
+				CC748EFA3683510CE48184AF /* AppleAdsOwnedAppsModelTests.swift */,
 				AD5300000000000000000002 /* AppleAdsPlatformServiceTests.swift */,
+				41D085FFDAA6A8F1D9E2745F /* AppleAdsPopularityModelTests.swift */,
+				057D4356761466C51FBD2EBB /* AppleAdsPopularityReportTests.swift */,
+				7D57E989FC8480B314A6EA60 /* AppleAdsWorkspaceModelTests.swift */,
 				4103D4A1FF62C59AA9FFDAAD /* AppPricesModelTests.swift */,
 				18C232CF628821EB7A2A4235 /* AppPurchasesTests.swift */,
 				E03EB1C603E7B4E1C7F304EE /* AppRefreshProblemTests.swift */,
@@ -1294,6 +1347,7 @@
 				D10A6898A108D2B341439934 /* DisplayTextTimeTests.swift */,
 				62DB14EA5A27688F01ED7BC8 /* Eventually.swift */,
 				17F99FD79BCEB4A9E243D4D9 /* ExactAverageRatingTests.swift */,
+				2AC22B5DCB1C562278558344 /* FakeAppleAdsPageAPI.swift */,
 				B45BEE7240A82C57EBE3A91F /* HeadlessRefreshResearchTests.swift */,
 				BF73EB3EBF33C347BEDA806D /* HistoryTimelineTests.swift */,
 				CF908E2C054F7B01495B8F80 /* JoinedRankingStorageTests.swift */,
@@ -1473,7 +1527,22 @@
 		AD5200000000000000000003 /* AppleAds */ = {
 			isa = PBXGroup;
 			children = (
+				041305B79E10E6A9831DAB70 /* AppleAdsAddKeywordsBar.swift */,
+				436B09B1CB2C76D0A1E66213 /* AppleAdsCampaignList.swift */,
+				4CCDB80CC089F534B5C71494 /* AppleAdsCampaignsModel.swift */,
+				8F64F2470464BD8C0F4B3DE8 /* AppleAdsCampaignsView.swift */,
+				AB422AFE6083D491CC186BAD /* AppleAdsOwnedAppsModel.swift */,
+				3BC6B100E653799A5BA4848F /* AppleAdsOwnedAppsView.swift */,
+				D75CD5DF7C0E6BFFE93D51A7 /* AppleAdsPageControls.swift */,
+				7E805F0A0B472E05E8626F41 /* AppleAdsPlatformWorkspaceModel.swift */,
 				AD5200000000000000000002 /* AppleAdsPlatformWorkspaceView.swift */,
+				56D42AE561E04A7CCE24240E /* AppleAdsPopularityModel.swift */,
+				936455F3D8367FF360731196 /* AppleAdsPopularityReport.swift */,
+				5FCC1404942A1C685A29286A /* AppleAdsPopularityTable.swift */,
+				89C930ADF7BFCF3F5521566F /* AppleAdsPopularityView.swift */,
+				9E2024D7184604469DD92A30 /* AppleAdsRequest.swift */,
+				D10436394CEDCDFE859C0504 /* AppleAdsRequestViews.swift */,
+				2F0130AE199E664BD6E0427E /* AppleAdsTrendLine.swift */,
 			);
 			path = AppleAds;
 			sourceTree = "<group>";
@@ -2197,6 +2266,21 @@
 			buildActionMask = 2147483647;
 			files = (
 				51DA1D5D0649C89811A28C14 /* AppStorePurchaseReader.swift in Sources */,
+				3F1700770A97FA63DA7DC5C3 /* AppleAdsTrendLine.swift in Sources */,
+				51FF91838C24A08E9D88B8FA /* AppleAdsCampaignsView.swift in Sources */,
+				18644B7D62DB6C7232BBD77A /* AppleAdsRequest.swift in Sources */,
+				9280C197CF2EC90C808D2605 /* AppleAdsAddKeywordsBar.swift in Sources */,
+				10130D8E5D2260F139B97085 /* AppleAdsPopularityView.swift in Sources */,
+				37EDE9BB5670623C36115DC7 /* AppleAdsPlatformWorkspaceModel.swift in Sources */,
+				7AEEC5A96E2992167F3D0BB0 /* AppleAdsPageControls.swift in Sources */,
+				3F89ADA2390086F5050D7B86 /* AppleAdsCampaignList.swift in Sources */,
+				3A1714E8BEDE428C362365C1 /* AppleAdsCampaignsModel.swift in Sources */,
+				2EA7F9A0CA432A0ED8F7068B /* AppleAdsPopularityModel.swift in Sources */,
+				1225481ABDC8A7EF6CEA63A5 /* AppleAdsRequestViews.swift in Sources */,
+				F7AA2C2888C27CBE07A14CC0 /* AppleAdsOwnedAppsModel.swift in Sources */,
+				7C175D2EFCF92D49C9058D82 /* AppleAdsPopularityTable.swift in Sources */,
+				9386C79C10AAF85376B09DE6 /* AppleAdsOwnedAppsView.swift in Sources */,
+				C68778A969F4BEB08B6E8A44 /* AppleAdsPopularityReport.swift in Sources */,
 				DAD16F5A7E867AE2B83E7DB4 /* PriceCountryBar.swift in Sources */,
 				12FDC358734A119450AF9C7F /* PurchaseList.swift in Sources */,
 				F07D759CF12FE01F784CF46B /* ComparedCountries.swift in Sources */,
@@ -2600,13 +2684,21 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5F44D047C9634F4E2B620380 /* AppleAdsOwnedAppsModelTests.swift in Sources */,
 				BA660C4816F6BD7DAB919545 /* AppStorePurchaseReaderTests.swift in Sources */,
 				98EA07A5816A4A8FCF971CCE /* PriceColumnsTests.swift in Sources */,
+				C3CBAB9889F62BAA7762E1C9 /* AppleAdsWorkspaceModelTests.swift in Sources */,
+				965D18DE563FBDDB396CADF5 /* FakeAppleAdsPageAPI.swift in Sources */,
 				1BE4A027E7DBCB76BA2DE5FE /* AppPurchasesTests.swift in Sources */,
+				7D86B133EF9044F472AB4D86 /* AppleAdsFailureTests.swift in Sources */,
+				67DB3B63711575289923CB92 /* AppleAdsPopularityModelTests.swift in Sources */,
+				00611F0E6DA8DF28055B94C4 /* AppleAdsCampaignsModelTests.swift in Sources */,
 				21F3D4D9315728B08880A03F /* PriceProblemTests.swift in Sources */,
 				11258F140980D3129E44ACB2 /* AppStorePageFixtures.swift in Sources */,
 				3EE2A9976A1DAF66F4CA2FF2 /* AppPricesModelTests.swift in Sources */,
+				C51F6A92980F25B17C2B13B4 /* AppleAdsPopularityReportTests.swift in Sources */,
 				95A72336848939CA4CA6AC13 /* ComparedCountriesTests.swift in Sources */,
+				031EC6F62B6993E566FD7B50 /* AppleAdsCampaignListTests.swift in Sources */,
 				1A9BD99CE1A59D3388CC51D4 /* RowTableColumnTests.swift in Sources */,
 				A7DC1C8F36D33519F6201927 /* KeywordTableColumnTests.swift in Sources */,
 				76CC6F3C5B4769157C908257 /* KeywordTableTextTests.swift in Sources */,

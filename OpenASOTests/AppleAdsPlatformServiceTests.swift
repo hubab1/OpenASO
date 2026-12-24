@@ -1,6 +1,8 @@
+import AppleAdsClient
 import Foundation
 import HTTPTypes
 import OpenAPIRuntime
+import Synchronization
 import Testing
 @testable import OpenASO
 
@@ -41,7 +43,10 @@ struct AppleAdsPlatformServiceTests {
     @Test
     func transportReturnsErrorStatusesForTheGeneratedClientToHandle() async throws {
         let client = RecordingAppleAdsHTTPClient(statusCode: 429, headers: [:], body: Data())
-        let transport = AppleAdsHTTPClientTransport(httpClient: client)
+        let failedResponses = Mutex<[AppleAdsFailedResponse]>([])
+        let transport = AppleAdsHTTPClientTransport(httpClient: client) { response in
+            failedResponses.withLock { $0.append(response) }
+        }
 
         let (response, _) = try await transport.send(
             HTTPRequest(method: .get, scheme: nil, authority: nil, path: "/me"),
@@ -52,6 +57,54 @@ struct AppleAdsPlatformServiceTests {
 
         #expect(response.status.code == 429)
         #expect(client.recordedRequest?.httpBody == nil)
+        #expect(failedResponses.withLock { $0.map(\.statusCode) } == [429])
+    }
+
+    @Test
+    func aFailedResponseTellsWhatAppleWrites() {
+        func text(_ statusCode: Int, _ body: String) -> String {
+            AppleAdsFailedResponse(statusCode: statusCode, body: Data(body.utf8)).description
+        }
+
+        #expect(
+            text(403, #"{"error":{"code":"FORBIDDEN","message":"No access to this ad account."}}"#)
+                == "HTTP 403: No access to this ad account."
+        )
+        #expect(
+            text(400, #"{"error":{"code":"INVALID","message":"Invalid request.","details":[{"code":"FIELD","message":"Unknown field."}]}}"#)
+                == "HTTP 400: Invalid request. Unknown field."
+        )
+        #expect(text(404, #"{"code":"NOT_FOUND"}"#) == "HTTP 404: NOT_FOUND")
+        #expect(text(502, "<html>Bad Gateway</html>") == "HTTP 502")
+        #expect(text(500, "") == "HTTP 500")
+    }
+
+    @Test
+    func clientErrorsBecomeTheErrorsOfTheApp() {
+        func error(_ underlyingError: any Error, _ failedResponse: AppleAdsFailedResponse? = nil) -> OpenASOError {
+            OfficialAppleAdsPlatformAPI.openASOError(
+                for: ClientError(
+                    operationID: "searchApps", operationInput: 0, causeDescription: "Unknown", underlyingError: underlyingError
+                ),
+                failedResponse: failedResponse
+            )
+        }
+        let undocumented = CocoaError(.coderInvalidValue)
+
+        #expect(error(URLError(.notConnectedToInternet)) == .networkUnavailable)
+        #expect(error(OpenASOError.rateLimited) == .rateLimited)
+        #expect(error(undocumented, AppleAdsFailedResponse(statusCode: 429, body: Data())) == .rateLimited)
+        #expect(
+            error(undocumented, AppleAdsFailedResponse(statusCode: 403, body: Data()))
+                == .providerUnavailable("Apple Ads Platform API: HTTP 403")
+        )
+        #expect(
+            error(AppleAdsAuthError(code: .tokenFetchFailed, message: "Network error fetching a token")) == .networkUnavailable
+        )
+        #expect(
+            error(AppleAdsAuthError(code: .tokenFetchFailed, message: "HTTP 400 invalid_client"))
+                == .providerUnavailable("Apple Ads Platform API: [tokenFetchFailed] HTTP 400 invalid_client")
+        )
     }
 
     @Test
@@ -145,6 +198,28 @@ struct AppleAdsPlatformServiceTests {
 
         #expect(window.start == "2026-07-12")
         #expect(window.end == "2026-08-08")
+    }
+
+    @Test(arguments: [
+        ("2026-12-20T12:00:00Z", "2026-12-12"), ("2026-12-21T06:59:59Z", "2026-12-12"),
+        ("2026-12-21T07:00:00Z", "2026-12-19"), ("2026-12-26T12:00:00Z", "2026-12-19")
+    ])
+    func aWeekIsPublishedOnMondayMorning(date: String, lastDay: String) throws {
+        let date = try #require(ISO8601DateFormatter().date(from: date))
+
+        let window = AppleAdsSearchTermPopularityWindow.publishedWeeks(asOf: date, weekCount: 1)
+
+        #expect(window.end == lastDay)
+    }
+
+    @Test
+    func aLongPeriodStartsOnSunday() throws {
+        let date = try #require(ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z"))
+
+        let window = AppleAdsSearchTermPopularityWindow.publishedWeeks(asOf: date, weekCount: 65)
+
+        #expect(window.start == "2025-09-21")
+        #expect(window.end == "2026-12-19")
     }
 
     @Test

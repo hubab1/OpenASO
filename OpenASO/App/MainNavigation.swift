@@ -18,11 +18,30 @@ final class MainNavigation {
         let origin: Page
     }
 
+    /// Keywords that are selected in the table of the open app. Other pages can start with them.
+    struct KeywordSelection: Equatable {
+        let keywords: [String]
+        /// The country that most of them have.
+        let storefrontCode: String
+
+        /// Nil when nothing is selected.
+        init?(_ rows: [(keyword: String, storefrontCode: String)]) {
+            let counts = Dictionary(grouping: rows) { $0.storefrontCode }.mapValues(\.count)
+            let countryRow = rows.max { counts[$0.storefrontCode, default: 0] < counts[$1.storefrontCode, default: 0] }
+            guard let countryRow else { return nil }
+            storefrontCode = countryRow.storefrontCode
+            var seen: Set<String> = []
+            keywords = rows.map { $0.keyword }.filter { seen.insert($0.lowercased()).inserted }
+        }
+    }
+
     private(set) var page = Page.app
     /// How many apps there are. Nil until they were read for the first time.
     private(set) var appCount: Int?
     /// The open app. It stays the same while another page is open.
     private(set) var selectedApp: TrackedApp?
+    /// The table of the open app keeps this up to date.
+    var keywordSelection: KeywordSelection?
     /// An app that opens as soon as it is in the sidebar.
     private(set) var requestedAppStoreID: Int64?
     /// Grows whenever an app opens, also when it was open already. The sidebar then scrolls to it.
@@ -94,6 +113,7 @@ final class MainNavigation {
     }
 
     private func select(_ app: TrackedApp?) {
+        if app?.appStoreID != selectedApp?.appStoreID { keywordSelection = nil }
         selectedApp = app
         openCount += 1
         if let app {

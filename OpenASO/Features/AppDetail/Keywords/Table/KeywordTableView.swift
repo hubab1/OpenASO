@@ -26,6 +26,11 @@ struct KeywordTableView: View {
     @State private var scrollTarget: String?
     @State private var failure: ErrorText?
 
+    private struct Selection: Equatable {
+        let appStoreID: Int64
+        let keywordIDs: Set<String>
+    }
+
     var body: some View {
         let columns = KeywordTableColumn.visible(without: hiddenColumns)
         let sortsByHiddenColumn = !columns.contains { column in
@@ -33,10 +38,15 @@ struct KeywordTableView: View {
         }
 
         rowTable(columns)
-            .onChange(of: workspace.pendingDeletions) { deselectMissingKeywords() }
             .onChange(of: page.rows) {
                 guard !table.selection.isEmpty else { return }
                 deselectMissingKeywords()
+                shareSelection()
+            }
+            .onChange(of: workspace.pendingDeletions) { deselectMissingKeywords() }
+            // Every app keeps its own selection.
+            .onChange(of: Selection(appStoreID: workspace.appStoreID, keywordIDs: table.selection), initial: true) {
+                shareSelection()
             }
             .onChange(of: sortsByHiddenColumn, initial: true) {
                 if sortsByHiddenColumn { table.sortOrder = KeywordTableColumn.defaultSortOrder }
@@ -111,6 +121,12 @@ struct KeywordTableView: View {
     }
 
     // MARK: - Actions
+
+    /// Lets other pages start with the selected keywords.
+    private func shareSelection() {
+        let tracks = page.rows.filter { table.selection.contains($0.id) }.map(\.row.track)
+        navigation.keywordSelection = .init(tracks.map { ($0.term, $0.storefront) })
+    }
 
     private func perform(_ action: KeywordTableAction) {
         switch action {
