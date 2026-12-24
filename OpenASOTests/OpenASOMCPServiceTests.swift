@@ -1444,6 +1444,27 @@ struct OpenASOMCPServiceTests {
     }
 
     @Test
+    func keywordSummaryCountsNoChangeBetweenDifferentSources() async throws {
+        let context = try MCPTestContext()
+        let app = try context.insertTrackedApp(appStoreID: 123, name: "Cal AI").storeApp
+        let track = try context.insertKeyword("calorie tracker", trackedApp: app, storefront: "us")
+        let checks: [(day: String, rank: Int, source: RankingSource)] = [
+            ("01", 9, .appStoreWebFirst(11)), ("02", 4, .appStoreWebFirst(12)), ("03", 7, .iTunesFallback)
+        ]
+
+        var changes: [Int?] = []
+        for check in checks {
+            try context.insertDailyRanking(
+                track: track, rank: check.rank, resultCount: 100,
+                searchedAt: isoDate("2026-05-\(check.day)T10:00:00Z"), source: check.source
+            )
+            let keywords = try await context.service.listKeywords(appStoreID: 123, storefronts: ["us"], platform: "iphone")
+            changes.append(try #require(keywords.items.first).rankDelta)
+        }
+        #expect(changes == [nil, 5, nil])
+    }
+
+    @Test
     func refreshKeywordRankingsPersistsRanksAndMetricsFailGracefullyWithoutCredentials() async throws {
         let rankingProvider = StubMCPRankingProvider(pages: [
             "calorie tracker::us::iphone": SearchRankingPage(items: [

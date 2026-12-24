@@ -71,6 +71,24 @@ struct AppStoreFirstAppsTests {
         #expect(await service.requestedLimits == [SearchRankingCrawl.fullKeywordRankingLimit])
     }
 
+    /// Apple reads a plain "+" as a space, and "c++" would find the apps for "c".
+    @Test
+    func aPlusSignReachesBothSearches() async throws {
+        var queries: [String?] = []
+        let provider = SearchRankingProviderFactory.makeProduction(httpClient: MockHTTPClient { request in
+            queries.append(request.url?.query())
+            throw URLError(.cannotConnectToHost)
+        })
+
+        await #expect(throws: SearchRankingProviderError.self) {
+            _ = try await provider.search(keyword: "c++ & more", storefrontCode: "us", platform: .iphone, limit: 200)
+        }
+        #expect(queries == [
+            "term=c%2B%2B%20%26%20more",
+            "term=c%2B%2B%20%26%20more&entity=software&country=us&limit=200",
+        ])
+    }
+
     @Test
     func joinedListEndsAtTheLimit() async throws {
         let service = FixedRankingProvider(.success(Self.servicePage(Array(1...200))))

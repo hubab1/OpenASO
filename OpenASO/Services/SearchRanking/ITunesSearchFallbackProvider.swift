@@ -16,7 +16,7 @@ final class ITunesSearchFallbackProvider: SearchRankingProvider {
         )
 
         var components = URLComponents(string: "https://itunes.apple.com/search")!
-        components.queryItems = [
+        components.setSearch([
             URLQueryItem(name: "term", value: validatedRequest.keyword),
             URLQueryItem(
                 name: "entity",
@@ -24,7 +24,7 @@ final class ITunesSearchFallbackProvider: SearchRankingProvider {
             ),
             URLQueryItem(name: "country", value: validatedRequest.storefrontCode),
             URLQueryItem(name: "limit", value: String(validatedRequest.limit))
-        ]
+        ])
 
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 20

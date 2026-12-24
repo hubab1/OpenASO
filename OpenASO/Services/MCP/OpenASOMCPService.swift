@@ -4877,12 +4877,9 @@ extension OpenASOMCPService {
   {
     let latest = recentRankings.first
     let previous = recentRankings.dropFirst().first
-    let rankDelta: Int?
-    if let latestRank = latest?.validRank, let previousRank = previous?.validRank {
-      rankDelta = previousRank - latestRank
-    } else {
-      rankDelta = nil
-    }
+    let change = RankChange.over([previous, latest].compactMap { check in
+      check.map { CheckedRank(rank: $0.validRank, source: $0.source) }
+    })
 
     let resolvedStatus = TrackedKeywordRefreshStatusStore.snapshot(
       for: track,
@@ -4898,7 +4895,7 @@ extension OpenASOMCPService {
       platform: track.platform.rawValue,
       latestRank: latest?.validRank,
       previousRank: previous?.validRank,
-      rankDelta: rankDelta,
+      rankDelta: change?.places,
       resultCount: latest?.resultCount ?? track.rankingAppCount,
       popularityScore: resolvedStatus.popularityMessage?.hasPrefix("Popularity unavailable.") == true
         ? nil

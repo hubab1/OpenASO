@@ -113,7 +113,7 @@ final class AppStoreWebRankingProvider: SearchRankingProvider {
         components.scheme = "https"
         components.host = "apps.apple.com"
         components.path = "/\(request.storefrontCode)/\(request.platform.appStorePathComponent)/search"
-        components.queryItems = [URLQueryItem(name: "term", value: request.keyword)]
+        components.setSearch([URLQueryItem(name: "term", value: request.keyword)])
 
         guard let url = components.url else {
             throw SearchRankingProviderError.invalidStorefront(request.storefrontCode)

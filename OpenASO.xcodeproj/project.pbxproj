@@ -562,6 +562,8 @@
 		2EB871E3B594808CA77A4798 /* SettingsStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039B32222ADF98FDED5B41C0 /* SettingsStatusTests.swift */; };
 		F556705109EA79BAB05E2174 /* FailedAppRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D19C050EFD1CFF85D026074F /* FailedAppRefreshTests.swift */; };
 		EDC9EC5BD701CDB40EF08D84 /* SavedPopularityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D6D4437D0906DACB4387D0 /* SavedPopularityTests.swift */; };
+		3FB7693C91E6C5F9D2104A31 /* RankTrendLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90FB47E279F9CB5AFD30297F /* RankTrendLine.swift */; };
+		F1C0029EFC25A49DB738244B /* RankTrendLineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44C05D87101F8F31B6337035 /* RankTrendLineTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1043,6 +1045,8 @@
 		039B32222ADF98FDED5B41C0 /* SettingsStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStatusTests.swift; sourceTree = "<group>"; };
 		D19C050EFD1CFF85D026074F /* FailedAppRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FailedAppRefreshTests.swift; sourceTree = "<group>"; };
 		E1D6D4437D0906DACB4387D0 /* SavedPopularityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedPopularityTests.swift; sourceTree = "<group>"; };
+		90FB47E279F9CB5AFD30297F /* RankTrendLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankTrendLine.swift; sourceTree = "<group>"; };
+		44C05D87101F8F31B6337035 /* RankTrendLineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankTrendLineTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1139,6 +1143,7 @@
 				6FF59A8BDC164492E52861CA /* RankedAppTrackerTests.swift */,
 				C245430D45212703DC8151B2 /* RankingSourceTests.swift */,
 				64BF8CE486030BB89261B3C2 /* PrivateKeyFileTests.swift */,
+				44C05D87101F8F31B6337035 /* RankTrendLineTests.swift */,
 				D02000000000000000000007 /* ReleasedV1StoreFixture.swift */,
 				D77BC4C40000000000000011 /* ExactV4StoreFixtureTests.swift */,
 				D60000000000000000000019 /* RankingSchemaV6MigrationTests.swift */,
@@ -1552,6 +1557,7 @@
 				A08A2D05F81C49F4A34FB388 /* KeywordTrendSparklineView.swift */,
 				A0D71B4C0000000000000018 /* KeywordRankingChartView.swift */,
 				B6674E2C33754B30A5FFC7FC /* KeywordWorkspaceHeader.swift */,
+				90FB47E279F9CB5AFD30297F /* RankTrendLine.swift */,
 			);
 			path = Insights;
 			sourceTree = "<group>";
@@ -1914,6 +1920,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3FB7693C91E6C5F9D2104A31 /* RankTrendLine.swift in Sources */,
 				4383E7AE461E7F2E361265EF /* KeywordResearchProjectSettings.swift in Sources */,
 				866158CBD7E8C70516C2E46C /* KeywordResearchProjectCopyPreview.swift in Sources */,
 				02B7AABD87B92C37E27B1B4C /* HeadlessRefreshResearch.swift in Sources */,
@@ -2251,6 +2258,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F1C0029EFC25A49DB738244B /* RankTrendLineTests.swift in Sources */,
 				68E06D71BFA36C472DCD2CB5 /* KeywordResearchProjectSettingsTests.swift in Sources */,
 				96B971D8024D1C9FF03435D3 /* KeywordResearchProjectFormTests.swift in Sources */,
 				6BE3C4FE09BCCA67FD93D5E3 /* HeadlessRefreshResearchTests.swift in Sources */,

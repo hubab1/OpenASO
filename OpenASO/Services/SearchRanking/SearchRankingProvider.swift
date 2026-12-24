@@ -45,6 +45,15 @@ extension HTTPClient {
     }
 }
 
+extension URLComponents {
+    /// `queryItems` leaves "+" as it is, and Apple reads that as a space: a
+    /// search for "c++" would find the apps for "c".
+    mutating func setSearch(_ items: [URLQueryItem]) {
+        queryItems = items
+        percentEncodedQuery = percentEncodedQuery?.replacing("+", with: "%2B")
+    }
+}
+
 enum SearchRankingProviderFactory {
     static func makeProduction(httpClient: any HTTPClient) -> any SearchRankingProvider {
         PrimaryFallbackSearchRankingProvider(

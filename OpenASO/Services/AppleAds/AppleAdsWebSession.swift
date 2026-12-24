@@ -920,7 +920,7 @@ struct AppleAdsCMPopularityClient {
 
         if let status = response.status,
            status.localizedCaseInsensitiveCompare("success") != .orderedSame {
-            throw OpenASOError.providerUnavailable("Apple Ads returned status \(status).")
+            throw OpenASOError.unexpectedResponse.with(details: "Apple Ads returned the status \(status).")
         }
 
         return response

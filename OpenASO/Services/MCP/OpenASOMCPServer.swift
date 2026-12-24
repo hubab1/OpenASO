@@ -654,7 +654,7 @@ private extension OpenASOMCPServerFactory {
                     "cursor": .string
                 ]) { current, _ in current }
             ), readOnly: true),
-            tool("list_keywords", "List tracked keywords with latest rank and metrics.", schema(
+            tool("list_keywords", "List tracked keywords with latest rank and metrics. rankDelta is missing when the latest and the previous rank come from different sources, because they can't be compared.", schema(
                 required: ["appStoreID"],
                 optional: commonAppFilters.merging(["limit": .integer, "cursor": .string]) { current, _ in current }
             ), readOnly: true),

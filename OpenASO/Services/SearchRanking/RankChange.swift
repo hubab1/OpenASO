@@ -2,10 +2,38 @@ import Foundation
 
 /// The rank of one app in one check, nil when it was not among the results.
 struct CheckedRank: Equatable, Sendable {
+    /// Only ranks of the same list can be subtracted from each other.
+    fileprivate enum List {
+        case page
+        /// Apps of the search service that follow those of the page. The page
+        /// can push them down by up to twelve places.
+        case belowPage
+        case searchService
+    }
+
     let rank: Int?
     let source: RankingSource
 
-    fileprivate var isFromAppStorePage: Bool { source.isFromAppStorePage(rank: rank) }
+    fileprivate var list: List {
+        if source.isFromAppStorePage(rank: rank) {
+            .page
+        } else if source == .iTunesFallback {
+            .searchService
+        } else {
+            .belowPage
+        }
+    }
+
+    /// Whether the app is lower in the other check for certain, or not in it
+    /// at all. This is only asked when the two ranks can't be subtracted.
+    fileprivate func isAhead(of other: CheckedRank) -> Bool {
+        guard let rank else { return false }
+        return switch list {
+        // The other page was long enough to show the app at this place.
+        case .page: other.source.isFromAppStorePage(rank: rank)
+        case .belowPage, .searchService: other.rank == nil && other.source != .appStoreWeb
+        }
+    }
 }
 
 /// How an app moved between two checks.
@@ -13,7 +41,7 @@ struct CheckedRank: Equatable, Sendable {
 /// The App Store's page and Apple's search service order apps differently: the
 /// app at 11 on the page can be at 18 in the service. Subtracting one from the
 /// other would show a change although nothing moved. So places are counted only
-/// between two ranks of the same kind.
+/// between two ranks of the same list.
 enum RankChange: Equatable, Sendable {
     /// Places gained, below zero when the app went down.
     case places(Int)
@@ -29,23 +57,11 @@ enum RankChange: Equatable, Sendable {
 
     /// The change between two checks, nil when they can't be compared.
     static func between(_ earlier: CheckedRank, _ later: CheckedRank) -> RankChange? {
-        if earlier.isFromAppStorePage == later.isFromAppStorePage {
-            return switch (earlier.rank, later.rank) {
-            case (let old?, let new?): .places(old - new)
-            case (_?, nil): .down
-            case (nil, _?): .up
-            case (nil, nil): nil
-            }
+        if earlier.list == later.list, let old = earlier.rank, let new = later.rank {
+            return .places(old - new)
         }
-        // One rank is from the page and the other is not. The app moved for
-        // certain only if the other page was long enough to show it at the
-        // same place.
-        if let old = earlier.rank, earlier.isFromAppStorePage, later.source.isFromAppStorePage(rank: old) {
-            return .down
-        }
-        if let new = later.rank, later.isFromAppStorePage, earlier.source.isFromAppStorePage(rank: new) {
-            return .up
-        }
+        if earlier.isAhead(of: later) { return .down }
+        if later.isAhead(of: earlier) { return .up }
         return nil
     }
 
@@ -55,7 +71,9 @@ enum RankChange: Equatable, Sendable {
         guard let last = checks.last else { return nil }
         for check in checks.dropLast() {
             let change = between(check, last)
-            if change != nil || check.isFromAppStorePage == last.isFromAppStorePage {
+            // An app that is missing at both ends has no change, whatever
+            // happened in between.
+            if change != nil || (check.rank == nil && last.rank == nil) {
                 return change
             }
         }

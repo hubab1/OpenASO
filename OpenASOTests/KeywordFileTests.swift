@@ -30,6 +30,25 @@ struct KeywordFileTests {
         #expect(file.rows(in: []).map(\.storeDomain) == ["de", "fr"])
     }
 
+    @Test(arguments: ["bebé", "forêt", "être", "menú", "ölwechsel", "på", "für uni", "resumé – “cv”"])
+    func lettersAreRightInAShortFile(keyword: String) throws {
+        for text in [keyword, "Keyword;Country\r\nnotes;Germany\r\n\(keyword);France\r\n"] {
+            let data = try #require(text.data(using: .windowsCP1252))
+            #expect(TextFile.text(from: data, language: "en") == text)
+        }
+    }
+
+    @Test(arguments: [
+        ("ćwiczenia\r\nzdjęcia\r\n", String.Encoding.windowsCP1250, "pl"),
+        ("zdjęcia\r\nnotatki głosowe\r\nżółw\r\n", .windowsCP1250, "en"),
+        ("заметки\r\nдиктофон\r\n", .windowsCP1251, "en"),
+        ("議事録\r\n録音\r\n", .shiftJIS, "en")
+    ])
+    func lettersOfOtherAlphabetsAreRight(text: String, encoding: String.Encoding, language: String) throws {
+        let data = try #require(text.data(using: encoding))
+        #expect(TextFile.text(from: data, language: language) == text)
+    }
+
     @Test(arguments: [String.Encoding.utf16LittleEndian, .utf16BigEndian])
     func plainLettersInUTF16AreReadWithoutAMark(encoding: String.Encoding) throws {
         let data = try #require("Keyword,Country\nfocus,us\n".data(using: encoding))
