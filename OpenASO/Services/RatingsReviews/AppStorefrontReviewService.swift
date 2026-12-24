@@ -84,6 +84,7 @@ final class AppStorefrontReviewService: Sendable {
         storeApp: StoreApp,
         in modelContext: ModelContext
     ) throws -> Int {
+        let results = try PublicReviewCopies.withoutCopies(results, in: modelContext)
         let existingReviews = try fetchReviews(for: results, in: modelContext)
         var storedCount = 0
         for result in results {

@@ -104,25 +104,14 @@ private struct StoredReviews {
         }
     }
 
-    /// The same review has another ID in each place, so the reviewer and the title have to tell.
-    private struct Identity: Hashable {
-        let country: String
-        let reviewer: String
-        let title: String
-
-        init(_ review: AppStorefrontReview) {
-            country = StorefrontCatalog.normalizedStorefrontCode(review.storefront)
-            reviewer = review.reviewerName.trimmingCharacters(in: .whitespacesAndNewlines)
-            title = review.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
-
     private static func keysOfPublicReviews(
         _ isPublic: Predicate<AppStorefrontReview>, missingIn isFromConnect: Predicate<AppStorefrontReview>,
         modelContext: ModelContext
     ) throws -> [String] {
         var descriptor = FetchDescriptor(predicate: isPublic)
-        descriptor.propertiesToFetch = [\.reviewKey, \.storefront, \.reviewerName, \.title]
+        descriptor.propertiesToFetch = [
+            \.reviewKey, \.storefront, \.reviewerName, \.title, \.content, \.reviewedAt
+        ]
         let publicReviews = try modelContext.fetch(descriptor)
 
         // An app can have many thousand reviews in App Store Connect, but only few of these reviewers.
@@ -130,8 +119,11 @@ private struct StoredReviews {
         descriptor.predicate = #Predicate { review in
             isFromConnect.evaluate(review) && reviewers.contains(review.reviewerName)
         }
-        let known = Set(try modelContext.fetch(descriptor).map(Identity.init))
-        return publicReviews.filter { !known.contains(Identity($0)) }.map(\.reviewKey)
+        let known = Dictionary(grouping: try modelContext.fetch(descriptor).map(ReviewContent.init), by: \.key)
+        return publicReviews.filter { review in
+            let content = ReviewContent(review)
+            return known[content.key]?.contains { $0.isSameReview(as: content) } != true
+        }.map(\.reviewKey)
     }
 
     // MARK: - Questions
@@ -166,6 +158,10 @@ private struct StoredReviews {
         let connect = AppStorefrontReviewSource.appStoreConnect.rawValue
         // Without a review from App Store Connect there is nothing to answer, so everything stays.
         let needsReply = filter.needsReply && hasAppStoreConnectReviews
+        let removed = ReviewReplyState.removed.rawValue
+        let hasNoReply = #Predicate<AppStorefrontReview> { review in
+            (review.developerResponseBody ?? "") == "" || review.developerResponseState == removed
+        }
         // In one piece this is too much for the compiler.
         let hasCountry = #Predicate<AppStorefrontReview> { review in
             countryCodes.isEmpty || countryCodes.contains(review.storefront)
@@ -174,7 +170,7 @@ private struct StoredReviews {
             stars.isEmpty || stars.contains(review.rating)
         }
         let isUnanswered = #Predicate<AppStorefrontReview> { review in
-            !needsReply || (review.sourceRaw == connect && (review.developerResponseBody ?? "") == "")
+            !needsReply || (review.sourceRaw == connect && hasNoReply.evaluate(review))
         }
         let meetsConditions = #Predicate<AppStorefrontReview> { review in
             isShown.evaluate(review) && hasCountry.evaluate(review) && review.reviewedAt >= start

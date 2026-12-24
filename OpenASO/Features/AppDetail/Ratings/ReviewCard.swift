@@ -230,8 +230,11 @@ private struct ReviewReplyBox: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let state = review.replyStateText {
-                Text(state).captionText()
+            if let state = review.replyState {
+                Text(state.text)
+                    .font(.subheadline)
+                    .foregroundStyle(state == .removed ? .attention : .caption)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)

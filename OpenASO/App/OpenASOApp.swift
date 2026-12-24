@@ -156,6 +156,9 @@ struct OpenASOApp: App {
                         }
                         services.analyticsService.captureLaunch()
                         launchAlert = await Self.seedStorefrontCatalogIfNeeded(using: services)
+                        if let modelStore = services.backgroundModelStore {
+                            await PublicReviewCopyCleanup(modelStore: modelStore).runOnce()
+                        }
                     }
                     .alert(item: $launchAlert) { alert in
                         Alert(

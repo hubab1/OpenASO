@@ -50,7 +50,7 @@ struct AppStoreReviewValueTests {
             let review = makeStoredReview(1)
             review.developerResponseBody = "Thanks"
             review.developerResponseState = state
-            return AppStoreReviewValue(review).replyStateText
+            return AppStoreReviewValue(review).replyState?.text
         }
 
         #expect(text("PUBLISHED") == "Live on the App Store")

@@ -163,15 +163,13 @@ struct AppStoreConnectReviewServiceTests {
             throw OpenASOError.providerUnavailable("Unexpected request to \(url.absoluteString)")
         }
 
-        let outcomes = await service.refreshReviews(for: storeApp, in: modelContext)
+        let counts = try await refreshReviews(with: service, in: container)
 
-        let outcome = try #require(outcomes.first)
-        #expect(outcome.error == nil)
-        #expect(outcome.fetchedReviews == 2)
-        #expect(outcome.storedReviews == 2)
+        #expect(counts.fetched == 2)
+        #expect(counts.stored == 2)
         #expect(requestedPaths == ["/v1/apps", "/v1/apps/asc-app-1/customerReviews"])
 
-        let reviews = try modelContext.fetch(FetchDescriptor<AppStorefrontReview>())
+        let reviews = try ModelContext(container).fetch(FetchDescriptor<AppStorefrontReview>())
         #expect(reviews.count == 2)
 
         let reviewWithResponse = try #require(reviews.first { $0.reviewID == "review-1" })
@@ -186,7 +184,7 @@ struct AppStoreConnectReviewServiceTests {
         #expect(reviewWithoutResponse.source == .appStoreConnect)
         #expect(reviewWithoutResponse.storefront == "gb")
         #expect(reviewWithoutResponse.developerResponseID == nil)
-        #expect(storeApp.reviews.count == 2)
+        #expect(reviews.allSatisfy { $0.storeApp?.appStoreID == storeApp.appStoreID })
     }
 
     @Test
@@ -212,7 +210,7 @@ struct AppStoreConnectReviewServiceTests {
         try modelContext.save()
 
         var requestedReviewCursors: [String?] = []
-        let service = try makeService { request in
+        let service = try makeService(hasAllReviews: true) { request in
             let url = try #require(request.url)
             if url.path == "/v1/apps" {
                 return (Data(Self.appResponseJSON(id: "asc-app-1").utf8), makeHTTPURLResponse(url: url, statusCode: 200))
@@ -241,17 +239,15 @@ struct AppStoreConnectReviewServiceTests {
             throw OpenASOError.providerUnavailable("Unexpected request to \(url.absoluteString)")
         }
 
-        let outcomes = await service.refreshReviews(for: storeApp, in: modelContext)
+        let counts = try await refreshReviews(with: service, in: container)
 
-        let outcome = try #require(outcomes.first)
-        #expect(outcome.error == nil)
-        #expect(outcome.fetchedReviews == 3)
-        #expect(outcome.storedReviews == 2)
+        #expect(counts.fetched == 3)
+        #expect(counts.stored == 2)
         #expect(requestedReviewCursors.count == 2)
         #expect(requestedReviewCursors[0] == nil)
         #expect(requestedReviewCursors[1] == "page2")
 
-        let reviews = try modelContext.fetch(FetchDescriptor<AppStorefrontReview>())
+        let reviews = try ModelContext(container).fetch(FetchDescriptor<AppStorefrontReview>())
         #expect(reviews.count == 3)
         #expect(reviews.contains { $0.reviewID == "review-1" })
         #expect(reviews.contains { $0.reviewID == "review-3" })
@@ -300,14 +296,12 @@ struct AppStoreConnectReviewServiceTests {
             throw OpenASOError.providerUnavailable("Unexpected request to \(url.absoluteString)")
         }
 
-        let outcomes = await service.refreshReviews(for: storeApp, in: modelContext)
+        let counts = try await refreshReviews(with: service, in: container)
 
-        let outcome = try #require(outcomes.first)
-        #expect(outcome.error == nil)
-        #expect(outcome.fetchedReviews == 2)
-        #expect(outcome.storedReviews == 1)
+        #expect(counts.fetched == 2)
+        #expect(counts.stored == 1)
 
-        let storedReview = try #require(try modelContext.fetch(FetchDescriptor<AppStorefrontReview>()).first { $0.reviewID == "review-1" })
+        let storedReview = try #require(try ModelContext(container).fetch(FetchDescriptor<AppStorefrontReview>()).first { $0.reviewID == "review-1" })
         #expect(storedReview.storefront == "us")
         #expect(storedReview.reviewKey == AppStorefrontReview.makeReviewKey(appStoreID: storeApp.appStoreID, storefront: "us", reviewID: "review-1"))
         #expect(storedReview.title == "Still good")
@@ -378,52 +372,30 @@ struct AppStoreConnectReviewServiceTests {
     }
 
     @Test
-    func refreshReviewsReportsMissingBundleIDWithoutNetwork() async throws {
-        let container = try makeModelContainer()
-        let modelContext = ModelContext(container)
-        let storeApp = makeStoreApp(bundleID: nil)
-        modelContext.insert(storeApp)
-        try modelContext.save()
-
+    func anAppOfAnotherAccountIsNotFound() async throws {
         let service = try makeService { request in
-            throw OpenASOError.providerUnavailable("Unexpected request to \(request.url?.absoluteString ?? "unknown URL")")
+            let url = try #require(request.url)
+            return (Data(#"{ "data": [] }"#.utf8), makeHTTPURLResponse(url: url, statusCode: 200))
         }
 
-        let outcomes = await service.refreshReviews(for: storeApp, in: modelContext)
-
-        let outcome = try #require(outcomes.first)
-        #expect(outcome.fetchedReviews == 0)
-        #expect(outcome.storedReviews == 0)
-        #expect(outcome.error?.errorDescription?.contains("bundle ID") == true)
-        #expect(try modelContext.fetch(FetchDescriptor<AppStorefrontReview>()).isEmpty)
+        await #expect(throws: OpenASOError.appNotFound) {
+            try await service.resolveApp(bundleID: "com.example.app")
+        }
     }
 
     @Test
-    func refreshReviewsMapsInvisibleASCAppToAppNotFoundOutcome() async throws {
-        let container = try makeModelContainer()
-        let modelContext = ModelContext(container)
-        let storeApp = makeStoreApp()
-        modelContext.insert(storeApp)
-        try modelContext.save()
-
-        var requestedPaths: [String] = []
+    func anAppWhoseBundleIDOnlyStartsTheSameIsAnotherApp() async throws {
         let service = try makeService { request in
             let url = try #require(request.url)
-            requestedPaths.append(url.path)
-            if url.path == "/v1/apps" {
-                return (Data(#"{ "data": [] }"#.utf8), makeHTTPURLResponse(url: url, statusCode: 200))
-            }
-            throw OpenASOError.providerUnavailable("Unexpected request to \(url.absoluteString)")
+            let answer = #"{ "data": [{ "id": "2", "attributes": { "bundleId": "com.example.app.pro" } }, "#
+                + #"{ "id": "1", "attributes": { "bundleId": "com.example.app" } }] }"#
+            return (Data(answer.utf8), makeHTTPURLResponse(url: url, statusCode: 200))
         }
 
-        let outcomes = await service.refreshReviews(for: storeApp, in: modelContext)
-
-        let outcome = try #require(outcomes.first)
-        #expect(outcome.fetchedReviews == 0)
-        #expect(outcome.storedReviews == 0)
-        #expect(outcome.error == .appNotFound)
-        #expect(requestedPaths == ["/v1/apps"])
-        #expect(try modelContext.fetch(FetchDescriptor<AppStorefrontReview>()).isEmpty)
+        #expect(try await service.resolveApp(bundleID: "com.example.app").id == "1")
+        await #expect(throws: OpenASOError.appNotFound) {
+            try await service.resolveApp(bundleID: "com.example")
+        }
     }
 
     @Test
@@ -445,22 +417,40 @@ struct AppStoreConnectReviewServiceTests {
         #expect(requestCount == 1)
     }
 
+    private func refreshReviews(
+        with service: AppStoreConnectReviewService, in container: ModelContainer
+    ) async throws -> AppStoreConnectReviewService.RefreshCounts {
+        let app = try await service.resolveApp(bundleID: "com.example.app")
+        return try await service.refreshReviews(
+            appStoreConnectAppID: app.id, appStoreID: 123,
+            credentials: AppStoreConnectCredentials(issuerID: "issuer", keyID: "key", privateKey: Self.privateKey),
+            in: BackgroundModelStore(modelContainer: container)
+        ) { try #require(try $0.fetch(FetchDescriptor<StoreApp>()).first) }
+    }
+
     private func makeService() -> AppStoreConnectReviewService {
         let store = AppStoreConnectCredentialStore(defaults: .previewSuiteForTests(), keychain: InMemoryKeychainService())
         return AppStoreConnectReviewService(
             httpClient: MockHTTPClient { request in
                 throw OpenASOError.providerUnavailable("Unexpected request to \(request.url?.absoluteString ?? "unknown URL")")
             },
-            credentialStore: store
+            credentialStore: store,
+            defaults: .previewSuiteForTests()
         )
     }
 
+    /// - Parameter hasAllReviews: Whether an earlier refresh got to the oldest review of the app.
     private func makeService(
+        hasAllReviews: Bool = false,
         handler: @escaping (URLRequest) throws -> (Data, URLResponse)
     ) throws -> AppStoreConnectReviewService {
         let store = AppStoreConnectCredentialStore(defaults: .previewSuiteForTests(), keychain: InMemoryKeychainService())
         try store.save(AppStoreConnectCredentials(issuerID: "issuer", keyID: "key", privateKey: Self.privateKey))
-        return AppStoreConnectReviewService(httpClient: MockHTTPClient(handler: handler), credentialStore: store)
+        let defaults = UserDefaults.previewSuiteForTests()
+        defaults.set(hasAllReviews, forKey: "appStoreConnect.hasAllReviews.123")
+        return AppStoreConnectReviewService(
+            httpClient: MockHTTPClient(handler: handler), credentialStore: store, defaults: defaults
+        )
     }
 
     private func makeModelContainer() throws -> ModelContainer {
