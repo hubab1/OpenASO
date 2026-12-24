@@ -1,152 +1,178 @@
 import Foundation
 import SwiftData
 
-/// Writes the keywords of one app, or their daily ranks, as CSV.
+/// Writes the keywords that the page of an app shows, or their checks, as CSV.
 struct KeywordCSVExport: Sendable {
     let appStoreID: Int64
     let appName: String
     let storefront: StorefrontFilter
     let searchText: String
     let state: KeywordWorkspaceState
+    /// All keywords of the app with their checks, when the page has them already.
+    var rows: [KeywordWorkspaceRow]?
 
-    /// Stands for "not among the results".
-    private static let missingRank = "1000"
-
-    /// The keywords on the chosen device with their latest rank.
-    func keywords(in modelContext: ModelContext) throws -> String {
-        let keywords = try fetchKeywords(in: modelContext)
-        let metrics = try fetchMetrics(of: keywords, in: modelContext)
-        let rows = try keywords.map { keyword in
-            let ranks = try fetchRanks(of: keyword, since: .distantPast, limit: 2, in: modelContext)
-            let (latest, previous) = (ranks.first, ranks.dropFirst().first)
-            let change = if let rank = latest?.validRank, let previousRank = previous?.validRank { previousRank - rank } else { 0 }
-            let metrics = metrics[keyword.queryKey]
-
-            return TrackedKeywordCSVRow(
-                appName: appName,
-                appID: String(appStoreID),
-                platform: keyword.platform.rawValue,
-                keyword: keyword.term,
-                storeDomain: keyword.storefront,
-                store: Self.storeName(for: keyword.storefront),
-                note: keyword.notes,
-                lastUpdate: TrackedKeywordCSVFormat.string(from: keyword.lastRefreshAt ?? latest?.searchedAt),
-                ranking: latest?.validRank.map(String.init) ?? Self.missingRank,
-                change: String(change),
-                popularity: metrics?.popularityScore.map(String.init) ?? "",
-                difficulty: metrics?.difficultyScore.map(String.init) ?? "",
-                appsInRanking: String(keyword.rankingAppCount ?? latest?.resultCount ?? 0),
-                tags: ""
-            )
-        }
-        return TrackedKeywordCSVFormat.encode(rows: rows)
-    }
-
-    /// Every daily rank in the chosen period for the keywords that match the
-    /// filters of the keyword page.
-    func rankingHistory(in modelContext: ModelContext) throws -> String {
-        let searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let keywords = try fetchKeywords(in: modelContext).filter { keyword in
-            storefront.matches(keyword.storefront)
-                && (searchText.isEmpty || keyword.term.localizedCaseInsensitiveContains(searchText))
-        }
-        let metrics = try fetchMetrics(of: keywords, in: modelContext)
-        let rows = try keywords.flatMap { keyword in
-            try rankingHistory(of: keyword, metrics: metrics[keyword.queryKey], in: modelContext)
-        }
-        return KeywordRankingHistoryCSVFormat.encode(rows: rows)
-    }
-
-    private func rankingHistory(
-        of keyword: KeywordTrackSnapshot, metrics: KeywordMetricsSnapshot?, in modelContext: ModelContext
-    ) throws -> [KeywordRankingHistoryCSVRow] {
-        guard state.popularity.contains(metrics?.popularityScore) else { return [] }
-
-        let cutoff = state.period.start() ?? .distantPast
-        let ranks = Array(try fetchRanks(of: keyword, since: cutoff, in: modelContext).reversed())
-        guard ranks.count > 1, state.rank.matches(rank: ranks.last?.validRank, isChecked: true), matchesChange(ranks) else {
-            return []
-        }
-
-        let firstRank = ranks.first?.validRank
-        let previousRanks = [nil] + ranks.map(\.validRank)
-        return zip(ranks, previousRanks).map { day, previousRank in
-            KeywordRankingHistoryCSVRow(
-                appName: appName,
-                appID: String(appStoreID),
-                platform: keyword.platform.rawValue,
-                keyword: keyword.term,
-                storeDomain: keyword.storefront,
-                store: Self.storeName(for: keyword.storefront),
-                observedAt: KeywordRankingHistoryCSVFormat.string(from: day.searchedAt),
-                ranking: day.validRank.map(String.init) ?? Self.missingRank,
-                change: Self.changeText(from: previousRank, to: day.validRank),
-                periodChange: Self.changeText(from: firstRank, to: day.validRank),
-                popularity: metrics?.popularityScore.map(String.init) ?? "",
-                difficulty: metrics?.difficultyScore.map(String.init) ?? "",
-                appsInRanking: String(day.resultCount),
-                source: day.sourceRaw,
-                error: day.errorMessage ?? ""
-            )
-        }
-    }
-
-    private func matchesChange(_ ranks: [TrackedKeywordDailyRanking]) -> Bool {
-        guard let filter = state.change else { return true }
-        let checks = ranks.map(KeywordRankingCrawlSummary.init)
-        return KeywordChange(filter.since == .lastCheck ? checks.suffix(2) : checks[...]) == filter.change
-    }
-
-    // MARK: - Reading
-
-    private func fetchKeywords(in modelContext: ModelContext) throws -> [KeywordTrackSnapshot] {
-        let appStoreID = appStoreID
-        return try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
-            predicate: #Predicate { $0.appStoreID == appStoreID },
-            sortBy: [
-                SortDescriptor(\.term, order: .forward),
-                SortDescriptor(\.storefront, order: .forward),
-                SortDescriptor(\.platformRaw, order: .forward)
-            ]
-        ))
-        .filter { state.selectedPlatformFilter.matches($0.platform) }
-        .map(KeywordTrackSnapshot.init)
-    }
-
-    private func fetchMetrics(
-        of keywords: [KeywordTrackSnapshot], in modelContext: ModelContext
-    ) throws -> [String: KeywordMetricsSnapshot] {
-        try KeywordMetricsSnapshot.map(for: keywords.map(\.queryKey), in: modelContext)
-    }
-
-    /// Newest first.
-    private func fetchRanks(
-        of keyword: KeywordTrackSnapshot, since cutoff: Date, limit: Int? = nil, in modelContext: ModelContext
-    ) throws -> [TrackedKeywordDailyRanking] {
-        let identityKey = keyword.identityKey
-        let keys = StoredKeyRange(childrenOf: identityKey)
-        let (firstKey, endKey) = (keys.first, keys.end)
-        var descriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
-            predicate: #Predicate {
-                $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && $0.trackIdentityKey == identityKey
-                    && $0.searchedAt >= cutoff
-            },
-            sortBy: [SortDescriptor(\.searchedAt, order: .reverse)]
+    /// The keywords with their last check.
+    func keywords(in modelContext: ModelContext) throws -> CSVExport {
+        let keywords = try matchingKeywords(in: modelContext)
+        return CSVExport(
+            csv: TrackedKeywordCSVFormat.encode(rows: keywords.rows.map(csvRow)),
+            contents: keywords.countText(keywords.rows.count),
+            isEmpty: keywords.rows.isEmpty,
+            emptyText: keywords.emptyText
         )
-        descriptor.fetchLimit = limit
-        return try modelContext.fetch(descriptor)
+    }
+
+    /// Every check in the chosen period, the oldest of each keyword first.
+    func rankingHistory(in modelContext: ModelContext) throws -> CSVExport {
+        let keywords = try matchingKeywords(in: modelContext)
+        let cutoff = state.period.start() ?? .distantPast
+        let histories = keywords.rows.map { ($0, $0.trendSnapshots.drop { $0.searchedAt < cutoff }) }.filter { !$1.isEmpty }
+        let checkCount = histories.reduce(0) { $0 + $1.1.count }
+        try Task.checkCancellation()
+        return CSVExport(
+            csv: CSVTable.encode(
+                headers: Self.historyHeaders,
+                rows: histories.lazy.flatMap { keyword, checks in historyCells(of: keyword, checks: checks) }
+            ),
+            contents: "\(keywords.countText(histories.count)), \(DisplayText.count(checkCount, "check"))",
+            isEmpty: checkCount == 0,
+            emptyText: keywords.rows.isEmpty ? keywords.emptyText : "These keywords were not checked in the chosen period."
+        )
+    }
+
+    // MARK: - Keywords
+
+    private struct Keywords {
+        /// By name, country and device.
+        let rows: [KeywordWorkspaceRow]
+        /// How many the app has.
+        let total: Int
+
+        func countText(_ count: Int) -> String {
+            count == total
+                ? DisplayText.count(count, "keyword")
+                : "\(count.formatted()) of \(DisplayText.count(total, "keyword"))"
+        }
+
+        var emptyText: String {
+            total == 0 ? "This app has no keywords yet." : "No keyword matches the country, search and filters of the page."
+        }
+    }
+
+    private func matchingKeywords(in modelContext: ModelContext) throws -> Keywords {
+        let rows = try rows ?? KeywordWorkspaceLoader.load(appStoreID: appStoreID, in: modelContext).rows
+        let page = KeywordWorkspacePage(
+            RangedKeywords(rows, since: state.period.start(), sortOrder: []),
+            options: KeywordWorkspaceOptions(
+                storefront: storefront, searchText: searchText, state: state, showsChart: false
+            )
+        )
+        let matchingIDs = Set(page.rows.map(\.id))
+        let importedRanks = try ImportedRanks.fetch(appStoreID: appStoreID, in: modelContext)
+        return Keywords(
+            rows: rows.filter { matchingIDs.contains($0.id) }
+                .map { $0.addingChecks(importedRanks[$0.id] ?? []) }
+                .sorted { Self.order($0.track) < Self.order($1.track) },
+            total: rows.count
+        )
+    }
+
+    private static func order(_ keyword: KeywordTrackSnapshot) -> (String, String, String) {
+        (keyword.term, keyword.storefront, keyword.platform.rawValue)
+    }
+
+    private func csvRow(for keyword: KeywordWorkspaceRow) -> TrackedKeywordCSVRow {
+        let checks = keyword.trendSnapshots.suffix(2)
+        let change = checks.count == 2 ? places(from: checks.first, to: checks.last) : nil
+        return TrackedKeywordCSVRow(
+            appName: CSVTable.text(appName),
+            appID: String(appStoreID),
+            platform: keyword.track.platform.rawValue,
+            keyword: CSVTable.text(keyword.track.term),
+            storeDomain: keyword.track.storefront,
+            store: Self.storeName(of: keyword),
+            note: CSVTable.text(keyword.track.notes),
+            lastUpdate: CSVTable.string(from: checks.last?.searchedAt),
+            ranking: checks.last?.rank.map(String.init) ?? "",
+            change: change.map(String.init) ?? "",
+            popularity: keyword.displayedPopularityScore.map(String.init) ?? "",
+            difficulty: keyword.metrics?.difficultyScore.map(String.init) ?? "",
+            appsInRanking: keyword.rankingAppCount.map(String.init) ?? "",
+            tags: "",
+            status: KeywordCheckStatus(checks.last).rawValue
+        )
+    }
+
+    // MARK: - History
+
+    private static let historyHeaders = [
+        "App Name", "App Id", "Platform", "Keyword", "Store Domain", "Store", "Observed At", "Ranking", "Change",
+        "Period Change", "Popularity", "Difficulty", "Apps in Ranking", "Source", "Error", "Status"
+    ]
+
+    /// - Parameter checks: The end of the keyword's checks.
+    private func historyCells(
+        of keyword: KeywordWorkspaceRow, checks: ArraySlice<KeywordRankingCrawlSummary>
+    ) -> [[String]] {
+        let track = keyword.track
+        let names = [
+            CSVTable.text(appName), String(appStoreID), track.platform.rawValue, CSVTable.text(track.term),
+            track.storefront, Self.storeName(of: keyword)
+        ]
+        let popularity = keyword.displayedPopularityScore.map(String.init) ?? ""
+        let difficulty = keyword.metrics?.difficultyScore.map(String.init) ?? ""
+        let ranks = checks.map(CheckedRank.init)
+        return zip(checks.indices, checks).map { index, check in
+            let previous = index > 0 ? keyword.trendSnapshots[index - 1] : nil
+            let periodChange = RankChange.over(ranks[...(index - checks.startIndex)])?.places
+            return names + [
+                CSVTable.string(from: check.searchedAt),
+                check.rank.map(String.init) ?? "",
+                Self.signed(places(from: previous, to: check)),
+                Self.signed(periodChange),
+                popularity,
+                difficulty,
+                String(check.resultCount),
+                check.source.rawValue,
+                CSVTable.text(check.errorMessage),
+                KeywordCheckStatus(check).rawValue
+            ]
+        }
     }
 
     // MARK: - Texts
 
-    private static func storeName(for storefront: String) -> String {
-        let code = storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return StorefrontCatalog.definitionsByCode[code]?.title ?? storefront.uppercased()
+    /// Places gained, nil when the two checks can't be compared.
+    private func places(from earlier: KeywordRankingCrawlSummary?, to later: KeywordRankingCrawlSummary?) -> Int? {
+        guard let earlier, let later else { return nil }
+        return RankChange.between(CheckedRank(earlier), CheckedRank(later))?.places
     }
 
-    private static func changeText(from previousRank: Int?, to rank: Int?) -> String {
-        guard let previousRank, let rank else { return "0" }
-        let change = previousRank - rank
-        return change > 0 ? "+\(change)" : String(change)
+    private static func signed(_ places: Int?) -> String {
+        places.map { $0 > 0 ? "+\($0)" : String($0) } ?? ""
+    }
+
+    private static func storeName(of keyword: KeywordWorkspaceRow) -> String {
+        keyword.storefront?.title ?? keyword.track.storefront.uppercased()
+    }
+}
+
+/// What the column "Status" says about a check.
+enum KeywordCheckStatus: String {
+    case ranked = "Ranked"
+    case notRanked = "Not ranked"
+    case notChecked = "Not checked yet"
+
+    init(_ check: KeywordRankingCrawlSummary?) {
+        self = switch check {
+        case nil: .notChecked
+        case let check?: check.rank == nil ? .notRanked : .ranked
+        }
+    }
+}
+
+private extension CheckedRank {
+    init(_ check: KeywordRankingCrawlSummary) {
+        self.init(rank: check.rank, source: check.source)
     }
 }

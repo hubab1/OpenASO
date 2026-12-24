@@ -15,6 +15,9 @@ struct KeywordResearchKeywordsPlan: Equatable {
 
     private var totalCount: Int { keywords.count * countryCount }
 
+    /// The typed keywords in small letters.
+    var typedKeywords: Set<String> { Set(keywords.map { $0.lowercased() }) }
+
     init(
         text: String,
         countries: Set<String>,
@@ -82,9 +85,7 @@ struct KeywordResearchKeywordsPlan: Equatable {
         }
         if keywords.isEmpty { return nil }
         if countryCount == 0 { return "Select at least one country." }
-        if let keyword = keywords.first(where: { $0.utf8.count > KeywordResearchProjectStore.maximumTermByteCount }) {
-            return "“\(keyword.prefix(40))…” is too long for a keyword. Put each keyword on its own line."
-        }
+        if let lengthProblem = KeywordList.lengthProblem(in: keywords) { return lengthProblem }
         if missingCount > freeCount {
             return "Only \(DisplayText.count(freeCount, "more keyword")) will fit. "
                 + "A project can have up to \(limit.formatted())."

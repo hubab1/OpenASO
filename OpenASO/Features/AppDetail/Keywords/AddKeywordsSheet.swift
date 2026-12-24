@@ -1,19 +1,18 @@
 import SwiftUI
 
+/// Tracks many keywords at once, for one device and any number of countries.
 struct AddKeywordsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppServices.self) private var services
+    @Environment(AppDetailOptions.self) private var options: AppDetailOptions?
 
-    let app: AppDetailRefreshAppSnapshot
-    let workspace: KeywordWorkspaceModel
+    /// Only the first one counts: another app can open behind the sheet.
+    @State private var model: AddKeywordsModel
+    @State private var asksToDiscard = false
+    @FocusState private var isTyping: Bool
+
     let refresh: AppDetailRefreshModel
     let didAdd: () -> Void
-
-    @State private var keywordInput: String
-    @State private var selectedPlatform: AppPlatform
-    @State private var selectedStorefrontCodes: Set<String>
-    @State private var errorMessage: String?
-    @State private var isSubmitting = false
 
     init(
         app: AppDetailRefreshAppSnapshot,
@@ -23,212 +22,173 @@ struct AddKeywordsSheet: View {
         initialStorefrontCode: String? = nil,
         didAdd: @escaping () -> Void = {}
     ) {
-        self.app = app
-        self.workspace = workspace
         self.refresh = refresh
         self.didAdd = didAdd
-        _keywordInput = State(initialValue: initialKeywords.joined(separator: "\n"))
-        _selectedPlatform = State(initialValue: app.defaultPlatform)
-        _selectedStorefrontCodes = State(initialValue: [initialStorefrontCode ?? "us"])
+        _model = State(initialValue: AddKeywordsModel(
+            app: app, workspace: workspace, refresh: refresh, keywords: initialKeywords, country: initialStorefrontCode
+        ))
     }
 
     var body: some View {
-        let isRefreshInProgress = refresh.isBusy(services)
+        VStack(alignment: .leading, spacing: 14) {
+            AddKeywordsHeader(app: model.app)
 
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Add Keywords")
-                .font(.title2)
-                .bold()
-
-            Text("Paste one keyword per line or separate them with commas. Each keyword will be tracked for every selected country.")
-                .foregroundStyle(.secondary)
-
-            Picker("Device", selection: $selectedPlatform) {
-                ForEach(AppPlatform.allCases) { platform in
-                    Label(platform.displayName, systemImage: platform.keywordSheetSystemImage)
-                        .tag(platform)
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    DevicePicker(selection: $model.platform)
+                        .frame(height: 28)
+                    KeywordListEditor(text: $model.text)
+                        .focused($isTyping)
+                    AddKeywordsSuggestions(model: model)
+                        .padding(.top, 4)
                 }
-            }
-            .pickerStyle(.segmented)
-            .disabled(isSubmitting)
-
-            TextEditor(text: $keywordInput)
-                .font(.body.monospaced())
-                .frame(idealHeight: 180)
-                .disabled(isSubmitting)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.secondary.opacity(0.2))
-                }
-
-            Text("Countries")
-                .font(.headline)
-
-            AddKeywordsStorefrontList(
-                workspace: workspace, platform: selectedPlatform, selection: $selectedStorefrontCodes
-            )
-            .disabled(isSubmitting)
-
-            if let errorMessage {
-                Text(errorMessage)
-                    .foregroundStyle(.red)
-            } else if isRefreshInProgress {
-                Text("A refresh is running. The ranks of new keywords are checked after it.")
-                    .foregroundStyle(.secondary)
+                AddKeywordsCountries(model: model)
             }
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .disabled(isSubmitting)
-                Button("Add Keywords", action: addKeywords)
-                    .disabled(isSubmitting)
-                    .keyboardShortcut(.defaultAction)
-            }
+            AddKeywordsStatus(model: model, refresh: refresh)
+            AddKeywordsFooter(model: model, cancel: cancel, add: add)
         }
-        .padding(24)
-        .frame(minWidth: 720, idealHeight: 720)
-        .presentationSizing(.fitted)
-        // Closing it would not stop the keywords from being added.
-        .interactiveDismissDisabled(isSubmitting)
+        .padding(20)
+        .frame(width: 750, height: 640)
+        .disabled(model.isSaving)
+        .interactiveDismissDisabled()
+        .onAppear { isTyping = true }
+        .onChange(of: model.workspace.rows) { _, rows in model.update(rows: rows) }
+        .confirmationDialog("Discard these keywords?", isPresented: $asksToDiscard) {
+            Button("Discard Keywords", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("The \(DisplayText.count(model.plan.keywords.count, "keyword")) you typed won't be added.")
+        }
     }
 
-    private func addKeywords() {
-        guard !isSubmitting else { return }
-        let keywords = parsedKeywords
-        guard !keywords.isEmpty else {
-            errorMessage = "Enter at least one keyword."
-            return
+    private func cancel() {
+        if model.asksBeforeClosing {
+            asksToDiscard = true
+        } else {
+            dismiss()
         }
-        guard !selectedStorefrontCodes.isEmpty else {
-            errorMessage = "Select at least one country."
-            return
-        }
+    }
 
-        let request = KeywordAddRequest(
-            app: app, keywords: keywords, storefrontCodes: selectedStorefrontCodes, platform: selectedPlatform
-        )
-        isSubmitting = true
-        errorMessage = nil
+    private func add() {
         Task {
-            do {
-                if try await !refresh.add(request, services: services).isEmpty {
-                    didAdd()
-                    return dismiss()
-                }
-                errorMessage = "All of those keyword and country combinations already exist."
-            } catch {
-                errorMessage = OpenASOError.map(error).localizedDescription
-            }
-            isSubmitting = false
-        }
-    }
-
-    private var parsedKeywords: [String] {
-        let separators = CharacterSet(charactersIn: ",\n")
-        let parts = keywordInput
-            .components(separatedBy: separators)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-
-        var seen = Set<String>()
-        return parts.filter { keyword in
-            let normalized = keyword.lowercased()
-            let inserted = seen.insert(normalized).inserted
-            return inserted
+            guard let added = await model.add(services: services) else { return }
+            options?.show(added)
+            didAdd()
+            dismiss()
         }
     }
 }
 
-/// The countries with the most keywords on the chosen device come first.
-private struct AddKeywordsStorefrontList: View {
-    let workspace: KeywordWorkspaceModel
-    let platform: AppPlatform
-    @Binding var selection: Set<String>
+extension AppDetailOptions {
+    /// Makes sure that new keywords can be seen.
+    func show(_ added: [KeywordTrackSnapshot]) {
+        workspaceView = .keywords
+        if let storefrontCode, !added.contains(where: { $0.storefront == storefrontCode }) {
+            self.storefrontCode = nil
+        }
+        searchText = ""
+        keywordState.resetFilters()
+    }
+}
 
-    @State private var searchText = ""
+// MARK: - Parts
 
-    private var storefronts: [AddKeywordsStorefrontProjection.Candidate] {
-        AddKeywordsStorefrontProjection.candidates(
-            storefronts: StorefrontCatalog.definitions.map { ($0.code, $0.name, $0.title) },
-            trackedStorefrontCodes: (workspace.rows ?? []).compactMap { row in
-                row.track.platform == platform ? row.track.storefront : nil
-            },
-            searchText: searchText
+private struct AddKeywordsHeader: View {
+    let app: AppDetailRefreshAppSnapshot
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AppIconView(appStoreID: app.appStoreID, size: 40)
+            SheetHeader(
+                "Add Keywords to \(DisplayText.shortAppName(app.name))",
+                subtitle: "One keyword per line, or separated by commas. Each one is tracked in every country you select.",
+                titleLineLimit: 1
+            )
+            .help(app.name)
+        }
+    }
+}
+
+private struct AddKeywordsSuggestions: View {
+    let model: AddKeywordsModel
+
+    var body: some View {
+        let typedKeywords = model.plan.typedKeywords
+        KeywordSuggestionsView(
+            app: model.app, countries: model.plan.countries, platform: model.platform,
+            isListed: { suggestion, _ in typedKeywords.contains(suggestion.id) }
+        ) {
+            model.text = KeywordList.adding($0, to: model.text)
+        }
+    }
+}
+
+private struct AddKeywordsCountries: View {
+    @Bindable var model: AddKeywordsModel
+
+    var body: some View {
+        CountryChecklist(
+            selection: $model.countries,
+            counts: CountryCounts(title: "Keywords", values: model.tracked.counts(on: model.platform)),
+            device: model.platform
         )
     }
-
-    var body: some View {
-        AddKeywordsStorefrontSearchField(storefrontSearchText: $searchText)
-
-        List(storefronts) { storefront in
-            AddKeywordsStorefrontRow(storefront: storefront, isSelected: $selection[contains: storefront.code])
-        }
-        .frame(idealHeight: 220)
-    }
 }
 
-private struct AddKeywordsStorefrontRow: View {
-    let storefront: AddKeywordsStorefrontProjection.Candidate
-    @Binding var isSelected: Bool
+/// Says what the button will do, or why nothing can be added.
+private struct AddKeywordsStatus: View {
+    @Environment(AppServices.self) private var services
+
+    let model: AddKeywordsModel
+    let refresh: AppDetailRefreshModel
 
     var body: some View {
-        Toggle(isOn: $isSelected) {
-            HStack {
-                Text(storefront.title)
-                Spacer()
-                Text(storefront.keywordCount.formatted())
-                    .font(.body.monospacedDigit())
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            if let failure = model.failure {
+                MessageRow(error: failure)
+            }
+            if let problem = model.plan.lengthProblem {
+                MessageRow(.needsYou, problem)
+            } else {
+                Text(text)
+                    .monospacedDigit()
+                    .foregroundStyle(model.plan.totalCount == 0 ? .secondary : .primary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-}
-
-private extension AppPlatform {
-    var keywordSheetSystemImage: String {
-        switch self {
-        case .iphone:
-            return "iphone"
-        case .ipad:
-            return "ipad"
-        case .mac:
-            return "macbook"
+        .frame(minHeight: 34, alignment: .topLeading)
+        .task(id: text) {
+            // VoiceOver reads the line once the typing pauses.
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            AccessibilityNotification.Announcement(text).post()
         }
     }
+
+    private var text: String {
+        guard model.plan.canAdd, refresh.isBusy(services) else { return model.plan.summary }
+        return "\(model.plan.summary). Ranks are checked after the current refresh."
+    }
 }
 
-private struct AddKeywordsStorefrontSearchField: View {
-    @Binding var storefrontSearchText: String
+private struct AddKeywordsFooter: View {
+    let model: AddKeywordsModel
+    let cancel: () -> Void
+    let add: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-
-            TextField("Search countries", text: $storefrontSearchText)
-                .textFieldStyle(.plain)
-
-            if !storefrontSearchText.isEmpty {
-                Button(action: clearSearch) {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Clear Country Search")
+        SheetFooter {
+            CancelButton(action: cancel)
+            Button(model.plan.addTitle, action: add)
+                .buttonStyle(.borderedProminent)
+                // Return alone starts a new line in the editor.
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Add Keywords (⌘Return)")
+                .disabled(!model.plan.canAdd)
+        } leading: {
+            if model.isSaving {
+                DelayedProgressView(title: "Saving \(DisplayText.count(model.plan.newCount, "keyword"))…")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color(NSColor.controlBackgroundColor))
-        }
-    }
-
-    private func clearSearch() {
-        storefrontSearchText = ""
     }
 }

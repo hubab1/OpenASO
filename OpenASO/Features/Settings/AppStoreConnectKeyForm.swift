@@ -39,6 +39,7 @@ final class AppStoreConnectKeyForm {
         do {
             try services.appStoreConnectCredentialStore.save(credentials, check: SavedKeyCheck(date: .now))
             clear()
+            services.ownReviewDownload.start()
         } catch {
             problem = ErrorText(error)
         }

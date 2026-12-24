@@ -69,6 +69,18 @@ struct RankChangeTests {
     }
 
     @Test
+    func aRankFromAFileIsNotCompared() {
+        #expect(change(from: (12, .importedFile), to: (10, .iTunesFallback)) == nil)
+        #expect(change(from: (12, .importedFile), to: (nil, .appStoreWeb)) == nil)
+        #expect(change(from: (nil, .appStoreWeb), to: (12, .importedFile)) == nil)
+        #expect(RankChange.over([
+            .init(rank: 18, source: .importedFile),
+            .init(rank: 17, source: .iTunesFallback),
+            .init(rank: 10, source: .iTunesFallback),
+        ]) == .places(7))
+    }
+
+    @Test
     func periodWithoutARankAtBothEndsHasNoChange() {
         #expect(RankChange.over([
             .init(rank: nil, source: Self.joined),

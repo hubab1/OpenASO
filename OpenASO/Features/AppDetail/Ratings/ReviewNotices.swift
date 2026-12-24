@@ -132,7 +132,9 @@ private struct PublicReviewsNotice: View {
 
     var body: some View {
         // This changes many times during a refresh, so nothing else reads it.
-        if ReviewLoading(services.refreshProgressStore.activeRefresh, appStoreID: appStoreID) != nil {
+        if services.ownReviewDownload.waitingAppIDs.contains(appStoreID) {
+            ProgressLine(text: services.ownReviewDownload.state.progressText)
+        } else if ReviewLoading(services.refreshProgressStore.activeRefresh, appStoreID: appStoreID) != nil {
             ProgressLine(text: "Loading your reviews from App Store Connect…")
         } else {
             HStack(alignment: .firstTextBaseline) {

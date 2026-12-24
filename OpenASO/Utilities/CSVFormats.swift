@@ -26,72 +26,73 @@ struct CSVDocument: FileDocument {
 }
 
 enum CSVTable {
-    static func encode(headers: [String], rows: [[String]]) -> String {
-        ([headers] + rows)
-            .map { row in row.map(escape).joined(separator: ",") }
-            .joined(separator: "\n") + "\n"
+    static func encode(headers: [String], rows: some Sequence<[String]>) -> String {
+        var csv = ""
+        func append(_ row: [String]) {
+            for (index, cell) in row.enumerated() {
+                if index > 0 { csv += "," }
+                csv += escape(cell)
+            }
+            csv += "\n"
+        }
+        append(headers)
+        for row in rows { append(row) }
+        return csv
     }
 
+    /// Works on bytes, because a file can have millions of characters.
+    /// - Parameter delimiter: An ASCII character.
     static func parse(_ csv: String, delimiter: Character = ",") -> [[String]] {
+        let quote = UInt8(ascii: "\""), newline = UInt8(ascii: "\n"), carriageReturn = UInt8(ascii: "\r")
+        let delimiter = delimiter.asciiValue ?? UInt8(ascii: ",")
+        let bytes = Array(csv.utf8)
         var rows: [[String]] = []
         var row: [String] = []
-        var field = ""
-        var isInsideQuotedField = false
-        var index = csv.startIndex
+        var cell: [UInt8] = []
+        var isInsideQuotes = false
+        var index = 0
 
+        func finishCell() {
+            row.append(String(decoding: cell, as: UTF8.self))
+            cell.removeAll(keepingCapacity: true)
+        }
         func finishRow() {
-            row.append(field)
+            finishCell()
             rows.append(row)
-            row = []
-            field = ""
+            row.removeAll(keepingCapacity: true)
         }
 
-        while index < csv.endIndex {
-            let character = csv[index]
-            let nextIndex = csv.index(after: index)
+        while index < bytes.count {
+            let byte = bytes[index]
+            let next = index + 1 < bytes.count ? bytes[index + 1] : nil
+            index += 1
 
-            if isInsideQuotedField {
-                if character == "\"" {
-                    if nextIndex < csv.endIndex, csv[nextIndex] == "\"" {
-                        field.append("\"")
-                        index = csv.index(after: nextIndex)
-                        continue
-                    }
-                    isInsideQuotedField = false
+            if isInsideQuotes {
+                if byte != quote {
+                    cell.append(byte)
+                } else if next == quote {
+                    cell.append(quote)
+                    index += 1
                 } else {
-                    field.append(character)
+                    isInsideQuotes = false
                 }
-            } else {
-                switch character {
-                case "\"" where field.isEmpty:
-                    isInsideQuotedField = true
-                case "\"":
-                    field.append(character)
-                case delimiter:
-                    row.append(field)
-                    field = ""
-                case "\r\n":
-                    finishRow()
-                case "\n":
-                    finishRow()
-                case "\r":
-                    finishRow()
-                    if nextIndex < csv.endIndex, csv[nextIndex] == "\n" {
-                        index = nextIndex
-                    }
-                default:
-                    field.append(character)
-                }
+                continue
             }
-
-            index = nextIndex
+            switch byte {
+            case quote where cell.isEmpty:
+                isInsideQuotes = true
+            case delimiter:
+                finishCell()
+            case newline:
+                finishRow()
+            case carriageReturn:
+                finishRow()
+                if next == newline { index += 1 }
+            default:
+                cell.append(byte)
+            }
         }
-
-        if !field.isEmpty || !row.isEmpty {
-            row.append(field)
-            rows.append(row)
-        }
-
+        if !cell.isEmpty || !row.isEmpty { finishRow() }
         return rows
     }
 
@@ -129,16 +130,13 @@ enum CSVTable {
 enum CSVError: LocalizedError, Equatable {
     case missingColumns(found: [String])
     case noKeywords
-    case noCountries
 
     var errorDescription: String? {
         switch self {
         case .missingColumns(let names):
-            "This file has the columns \(Self.list(of: names)). OpenASO needs the columns Keyword and Country."
+            "This file has the columns \(Self.list(of: names)). OpenASO needs a column Keyword."
         case .noKeywords:
             "This file has no keywords."
-        case .noCountries:
-            "This file names no countries. Add a column Country, or paste the keywords into Add Keywords."
         }
     }
 
@@ -165,6 +163,7 @@ struct TrackedKeywordCSVRow: Equatable {
     var difficulty = ""
     var appsInRanking = ""
     var tags = ""
+    var status = ""
 }
 
 enum TrackedKeywordCSVFormat {
@@ -185,7 +184,8 @@ enum TrackedKeywordCSVFormat {
         (\.popularity, ["Popularity"]),
         (\.difficulty, ["Difficulty"]),
         (\.appsInRanking, ["Apps in Ranking"]),
-        (\.tags, ["Tags"])
+        (\.tags, ["Tags"]),
+        (\.status, ["Status"])
     ]
 
     static func encode(rows: [TrackedKeywordCSVRow]) -> String {
@@ -193,68 +193,6 @@ enum TrackedKeywordCSVFormat {
             headers: columns.map { $0.names[0] },
             rows: rows.map { row in columns.map { row[keyPath: $0.field] } }
         )
-    }
-
-    /// For an import that doesn't show which rows it skips: they come back
-    /// empty, so it counts them as invalid.
-    static func decode(_ csv: String) throws -> [TrackedKeywordCSVRow] {
-        guard case .keywords(let rows, let skipped) = try KeywordFile(text: csv) else { throw CSVError.noCountries }
-        return rows + skipped.map { _ in TrackedKeywordCSVRow() }
-    }
-
-    static func debugImportSummary(
-        csv: String,
-        fileName: String,
-        filePath: String,
-        byteCount: Int,
-        didAccessSecurityScopedResource: Bool
-    ) -> String {
-        let table = CSVTable.parse(csv)
-        let headers = table.first ?? []
-        let dataRows = table.dropFirst()
-        let firstDataRow = dataRows.first ?? []
-        let decodedRowDescription: String
-        do {
-            decodedRowDescription = "\(try decode(csv).count)"
-        } catch {
-            decodedRowDescription = "error=\(error.localizedDescription)"
-        }
-
-        return [
-            "[CSVImportDebug] file=\(fileName) path=\(filePath) bytes=\(byteCount) characters=\(csv.count) securityScoped=\(didAccessSecurityScopedResource)",
-            "[CSVImportDebug] parsedRows=\(table.count) dataRows=\(dataRows.count) headerCount=\(headers.count) headers=\(debugJoinedFields(headers))",
-            "[CSVImportDebug] firstDataRowCount=\(firstDataRow.count) firstDataRow=\(debugJoinedFields(firstDataRow))",
-            "[CSVImportDebug] decodedKeywordRows=\(decodedRowDescription)"
-        ].joined(separator: "\n")
-    }
-
-    static func string(from date: Date?) -> String {
-        CSVTable.string(from: date)
-    }
-
-    static func date(from string: String) -> Date? {
-        CSVTable.date(from: string)
-    }
-
-    private static func debugJoinedFields(_ fields: [String]) -> String {
-        guard !fields.isEmpty else {
-            return "<none>"
-        }
-
-        return fields
-            .prefix(16)
-            .map(debugField)
-            .joined(separator: " | ")
-    }
-
-    private static func debugField(_ field: String) -> String {
-        let escaped = field
-            .replacingOccurrences(of: "\r", with: "\\r")
-            .replacingOccurrences(of: "\n", with: "\\n")
-        if escaped.count <= 80 {
-            return escaped
-        }
-        return "\(escaped.prefix(80))..."
     }
 }
 
@@ -338,72 +276,6 @@ enum RatingsCSVFormat {
             row.ratingDate,
             row.observedAt,
             row.source
-        ]
-    }
-}
-
-struct KeywordRankingHistoryCSVRow {
-    var appName: String
-    var appID: String
-    var platform: String
-    var keyword: String
-    var storeDomain: String
-    var store: String
-    var observedAt: String
-    var ranking: String
-    var change: String
-    var periodChange: String
-    var popularity: String
-    var difficulty: String
-    var appsInRanking: String
-    var source: String
-    var error: String
-}
-
-enum KeywordRankingHistoryCSVFormat {
-    private static let headers = [
-        "App Name",
-        "App Id",
-        "Platform",
-        "Keyword",
-        "Store Domain",
-        "Store",
-        "Observed At",
-        "Ranking",
-        "Change",
-        "Period Change",
-        "Popularity",
-        "Difficulty",
-        "Apps in Ranking",
-        "Source",
-        "Error"
-    ]
-
-    static func encode(rows: [KeywordRankingHistoryCSVRow]) -> String {
-        CSVTable.encode(headers: headers, rows: rows.map(fields))
-    }
-
-    static func string(from date: Date) -> String {
-        CSVTable.string(from: date)
-    }
-
-    private static func fields(for row: KeywordRankingHistoryCSVRow) -> [String] {
-        [
-            row.appName,
-            row.appID,
-            row.platform,
-            row.keyword,
-            row.storeDomain,
-            row.store,
-            row.observedAt,
-            row.ranking,
-            row.change,
-            row.periodChange,
-            row.popularity,
-            row.difficulty,
-            row.appsInRanking,
-            row.source,
-            row.error
         ]
     }
 }

@@ -392,29 +392,6 @@ final class AppCatalogService: Sendable {
         } ?? resolvedApp.iconURLString
     }
 
-    /// Tracks an app from the App Store, or updates it when it is tracked already.
-    func addTrackedApp(
-        _ resolvedApp: ResolvedApp, storefrontCode: String, in modelContext: ModelContext
-    ) throws -> (app: AppDetailRefreshAppSnapshot, isNew: Bool) {
-        let storeApp = try upsertStoreApp(from: resolvedApp, storefrontCode: storefrontCode, in: modelContext)
-        let trackedApps = try modelContext.fetch(FetchDescriptor<TrackedApp>())
-        if let existing = trackedApps.first(where: { $0.appStoreID == resolvedApp.appStoreID }) {
-            existing.storeApp = storeApp
-            existing.bundleID = resolvedApp.bundleID
-            existing.name = resolvedApp.name
-            existing.subtitle = resolvedApp.subtitle
-            existing.sellerName = resolvedApp.sellerName
-            return (AppDetailRefreshAppSnapshot(existing), isNew: false)
-        }
-
-        let lastPosition = trackedApps.filter { $0.folder == nil }.map(\.sidebarSortOrder).max()
-        let trackedApp = TrackedApp(
-            appStoreID: resolvedApp.appStoreID, storeApp: storeApp, sidebarSortOrder: lastPosition.map { $0 + 1 } ?? 0
-        )
-        modelContext.insert(trackedApp)
-        return (AppDetailRefreshAppSnapshot(trackedApp), isNew: true)
-    }
-
     func shouldEnrichStorefrontMetadata(
         appStoreID: Int64,
         storefrontCode: String,
@@ -1049,7 +1026,7 @@ final class AppCatalogService: Sendable {
             return .appStoreWebSearch
         case .appStoreWebFirst:
             return item.hasFullDetails ? .iTunesSearch : .appStoreWebSearch
-        case .iTunesFallback:
+        case .iTunesFallback, .importedFile:
             return .iTunesSearch
         }
     }

@@ -44,20 +44,3 @@ struct ComparedCountries: Equatable {
         if code == keywordCountry { showsKeywordCountry = false }
     }
 }
-
-/// Country names inside a sentence.
-extension CountryNames {
-    /// "Germany, Japan and the United States". The app only speaks English, also on a Mac in another language.
-    static func inSentence(_ codes: [String]) -> String {
-        codes.map(inSentence).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
-    }
-
-    static func inSentence(_ code: String) -> String {
-        let name = StorefrontCatalog.country(code).name
-        return partsWithArticle.contains(where: name.contains) ? "the \(name)" : name
-    }
-
-    private static let partsWithArticle = [
-        "United ", "Republic", "Islands", "States", "Netherlands", "Philippines", "Bahamas", "Maldives", "Gambia"
-    ]
-}

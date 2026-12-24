@@ -64,6 +64,11 @@ enum PersistentStoreCompactor {
     // Older releases do not take the new lifetime lease. Refuse an upgrade
     // while any other process still has this exact store open.
     static func requireNoOlderClients(at storeURL: URL) throws {
+        guard try otherProcesses(using: storeURL).isEmpty else { throw StorageUpgradeError.storeInUse }
+    }
+
+    /// The other processes of this person that have the store open.
+    static func otherProcesses(using storeURL: URL) throws -> [pid_t] {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
@@ -77,10 +82,9 @@ enum PersistentStoreCompactor {
             throw CocoaError(.fileLocking)
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let otherPIDs = String(decoding: data, as: UTF8.self).split(separator: "\n")
+        return String(decoding: data, as: UTF8.self).split(separator: "\n")
             .compactMap { $0.first == "p" ? Int32($0.dropFirst()) : nil }
             .filter { $0 != ownPID }
-        guard otherPIDs.isEmpty else { throw StorageUpgradeError.storeInUse }
     }
 
     /// Use Core Data's supported SQLite maintenance option. Never edit its

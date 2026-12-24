@@ -47,6 +47,9 @@ struct AppStoreConnectSettingsTab: View {
                 }
                 .disabled(key.isChecking)
             }
+            if services.ownReviewDownload.state != .idle {
+                OwnReviewDownloadRow(download: services.ownReviewDownload)
+            }
             if let problem = key.problem, !key.isReplacing {
                 MessageRow(error: problem, close: { key.showProblem(nil) })
             }

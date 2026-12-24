@@ -90,13 +90,7 @@ struct AppStoreReviewValue: Identifiable, Hashable, Sendable {
         developerResponseBody.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// Whether everybody can read the answer already. Apple sends a code for it,
-    /// and any other than this one means that the answer is on its way.
-    var replyStateText: String? {
-        developerResponseState.map { state in
-            state.uppercased() == "PUBLISHED" ? "Live on the App Store" : "Sent. Can take up to 24 hours to appear."
-        }
-    }
+    var replyState: ReviewReplyState? { ReviewReplyState(code: developerResponseState) }
 
     // MARK: - Copying
 

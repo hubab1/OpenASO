@@ -124,25 +124,35 @@ struct ReviewPageTests {
 
     // MARK: - App Store Connect
 
+    private func makePublicReview(
+        _ number: Int, storefront: String = "de", title: String, content: String, reviewer: String
+    ) -> AppStorefrontReview {
+        makeStoredReview(
+            number, storefront: storefront, title: title, content: content, reviewer: reviewer,
+            source: .iTunesCustomerReviewsRSS
+        )
+    }
+
     @Test
     func aReviewFromBothPlacesIsShownOnce() async throws {
         try await store {
             [
-                makeStoredReview(1, storefront: "de", title: "Super", reviewer: "Maya"),
+                makeStoredReview(1, storefront: "de", title: "Super", content: "Gut", reviewer: "Maya"),
                 // The same one from the public App Store, where it has another ID.
-                makeStoredReview(101, storefront: "de", title: " Super", reviewer: "Maya ", source: .iTunesCustomerReviewsRSS),
-                // Other reviews, although two of the three things are the same.
-                makeStoredReview(102, storefront: "fr", title: "Super", reviewer: "Maya", source: .iTunesCustomerReviewsRSS),
-                makeStoredReview(103, storefront: "de", title: "Prima", reviewer: "Maya", source: .iTunesCustomerReviewsRSS),
-                makeStoredReview(104, storefront: "de", title: "Super", reviewer: "Noah", source: .iTunesCustomerReviewsRSS)
+                makePublicReview(101, title: " Super", content: "Gut ", reviewer: "Maya "),
+                // Other reviews, although nearly everything is the same.
+                makePublicReview(102, storefront: "fr", title: "Super", content: "Gut", reviewer: "Maya"),
+                makePublicReview(103, title: "Prima", content: "Gut", reviewer: "Maya"),
+                makePublicReview(104, title: "Super", content: "Gut", reviewer: "Noah"),
+                makePublicReview(105, title: "Super", content: "Noch besser", reviewer: "Maya")
             ]
         }
 
         let page = try await load(ReviewFilter(appStoreID: 123))
-        #expect(page.reviews.map(\.reviewID) == ["104", "103", "102", "1"])
-        #expect(page.summary.countText == "4 reviews")
+        #expect(page.reviews.map(\.reviewID) == ["105", "104", "103", "102", "1"])
+        #expect(page.summary.countText == "5 reviews")
         #expect(page.summary.hasAppStoreConnectReviews)
-        #expect(try await load(ReviewFilter(appStoreID: 123, storefrontCode: "de")).summary.matchingCount == 3)
+        #expect(try await load(ReviewFilter(appStoreID: 123, storefrontCode: "de")).summary.matchingCount == 4)
     }
 
     @Test

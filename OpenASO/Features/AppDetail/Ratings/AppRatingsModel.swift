@@ -31,12 +31,15 @@ final class AppRatingsStore {
 final class AppRatingsModel {
     let appStoreID: Int64
     /// Nil until they were read.
-    private(set) var ratings: AppRatings?
+    private(set) var ratings: AppRatings? {
+        didSet { lastOverview = nil }
+    }
     private(set) var loadError: String?
     /// Nil until App Store Connect answered.
     private(set) var appStoreConnectStatus: RatingsAppStoreConnectStatus?
 
     @ObservationIgnored private let load: @Sendable () async throws -> AppRatings
+    @ObservationIgnored private var lastOverview: (countryCode: String?, period: Period, today: Date, value: RatingsOverview)?
     @ObservationIgnored private var lastLoad = 0
     @ObservationIgnored private var shownLoad = 0
     @ObservationIgnored private var failedLoad = 0
@@ -62,6 +65,18 @@ final class AppRatingsModel {
             failedLoad = number
             loadError = error.localizedDescription
         }
+    }
+
+    /// What the overview shows. Views call this whenever they update, so it remembers its result.
+    /// - Parameter countryCode: Nil for all countries.
+    func overview(countryCode: String?, period: Period, today: Date) -> RatingsOverview {
+        let ratings = ratings ?? .empty
+        if let last = lastOverview, last.countryCode == countryCode, last.period == period, last.today == today {
+            return last.value
+        }
+        let value = RatingsOverview(ratings, countryCode: countryCode, period: period, today: today)
+        lastOverview = (countryCode, period, today, value)
+        return value
     }
 
     /// - Parameter hasKey: Whether Settings has a key for App Store Connect.

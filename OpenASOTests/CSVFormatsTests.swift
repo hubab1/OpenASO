@@ -7,7 +7,7 @@ struct CSVFormatsTests {
         let row = TrackedKeywordCSVRow(
             appName: "Writer, Pro",
             appID: "123",
-            platform: "iOS",
+            platform: "iphone",
             keyword: "notes \"daily\"\nplanner",
             storeDomain: "us",
             store: "United States",
@@ -22,7 +22,7 @@ struct CSVFormatsTests {
         )
 
         let csv = TrackedKeywordCSVFormat.encode(rows: [row])
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded == [row])
     }
@@ -38,10 +38,7 @@ struct CSVFormatsTests {
             "App Name", "App Id", "Platform", "Store Domain", "Store", "Note", "Last Update",
             "Ranking", "Change", "Popularity", "Difficulty", "Apps in Ranking", "Tags"
         ])) {
-            _ = try TrackedKeywordCSVFormat.decode(csv)
-        }
-        #expect(throws: CSVError.noCountries) {
-            _ = try TrackedKeywordCSVFormat.decode("Keyword\nfocus\n")
+            _ = try KeywordFile(text: csv).rows(in: [])
         }
     }
 
@@ -52,7 +49,7 @@ struct CSVFormatsTests {
         Test,123,iOS,focus,US,United States
         """
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].keyword == "focus")
@@ -67,7 +64,7 @@ struct CSVFormatsTests {
         Test,123,iOS,focus,US,United States,,,,,,,
         """
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].keyword == "focus")
@@ -81,7 +78,7 @@ struct CSVFormatsTests {
         focus,US
         """
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].keyword == "focus")
@@ -96,7 +93,7 @@ struct CSVFormatsTests {
         focus,US
         """
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].keyword == "focus")
@@ -111,7 +108,7 @@ struct CSVFormatsTests {
         123,focus,US
         """
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].appID == "123")
@@ -126,7 +123,7 @@ struct CSVFormatsTests {
         123,focus,US
         """
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].appID == "123")
@@ -138,7 +135,7 @@ struct CSVFormatsTests {
     func keywordDecodeAllowsCarriageReturnLineEndings() throws {
         let csv = "App Name,App Id,Platform,Keyword,Store Domain,Store,Note,Last Update,Ranking,Change,Popularity,Difficulty,Apps in Ranking,Tags\rCal AI - Calorie Tracker,6480417616,iphone,ai calorie counter,us,United States,,2026-05-05 19:54:09 +0100,1,0,,,197,rank-verified\r"
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].appID == "6480417616")
@@ -150,7 +147,7 @@ struct CSVFormatsTests {
     func keywordDecodeKeepsUnescapedQuotesInsideUnquotedFieldsLiteral() throws {
         let csv = "App Name,App Id,Platform,Keyword,Store Domain,Store,Note,Last Update,Ranking,Change,Popularity,Difficulty,Apps in Ranking,Tags\r\nCal AI - Calorie Tracker,6480417616,iphone,ai \"calorie\" counter,us,United States,,2026-05-05 19:54:09 +0100,1,0,,,197,\r\nOtter AI,1276437113,iphone,meeting notes,us,United States,,2026-05-05 19:54:09 +0100,2,0,,,200,\r\n"
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 2)
         #expect(decoded[0].keyword == "ai \"calorie\" counter")
@@ -165,7 +162,7 @@ struct CSVFormatsTests {
         Test,123,iOS,focus,ignored duplicate,US,United States,,,,,,,,
         """
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].keyword == "focus")
@@ -178,7 +175,7 @@ struct CSVFormatsTests {
         Test,123,iOS,,focus,US,United States,,,,,,,,
         """
 
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded.count == 1)
         #expect(decoded[0].keyword == "focus")
@@ -189,7 +186,7 @@ struct CSVFormatsTests {
         let row = TrackedKeywordCSVRow(
             appName: "Test",
             appID: "123",
-            platform: "iOS",
+            platform: "iphone",
             keyword: "focus",
             storeDomain: "us",
             store: "United States",
@@ -204,39 +201,35 @@ struct CSVFormatsTests {
         )
 
         let csv = TrackedKeywordCSVFormat.encode(rows: [row, row])
-        let decoded = try TrackedKeywordCSVFormat.decode(csv)
+        let decoded = try KeywordFile(text: csv).rows(in: [])
 
         #expect(decoded == [row, row])
     }
 
     @Test
-    func keywordDecodeReturnsEmptyRowsForTheImporterToCount() throws {
-        let decoded = try TrackedKeywordCSVFormat.decode("Keyword,Country\nfocus,Germny\ntimer,Germany\n")
-
-        #expect(decoded == [TrackedKeywordCSVRow(keyword: "timer", storeDomain: "de"), TrackedKeywordCSVRow()])
+    func aFormulaInATextIsHarmlessInASpreadsheetAndComesBackUnchanged() throws {
+        for text in ["=HYPERLINK(\"x\")", "+1", "-notes", "@home", "\tnotes"] {
+            #expect(CSVTable.text(text) == "'" + text)
+            #expect(CSVTable.withoutProtection(CSVTable.text(text)) == text)
+        }
+        for text in ["notes", "'tis", "", "a=b"] {
+            #expect(CSVTable.text(text) == text)
+            #expect(CSVTable.withoutProtection(text) == text)
+        }
+        let rows = try KeywordFile(text: "Keyword,Country,Note\n'=focus,us,'-first\n").rows(in: [])
+        #expect(rows.map(\.keyword) == ["=focus"])
+        #expect(rows.map(\.note) == ["-first"])
     }
 
     @Test
-    func sharedEncoderEscapesRankingAndRatingsExportsConsistently() {
-        let rankingCSV = KeywordRankingHistoryCSVFormat.encode(rows: [
-            KeywordRankingHistoryCSVRow(
-                appName: "Writer, Pro",
-                appID: "123",
-                platform: "iOS",
-                keyword: "notes \"daily\"",
-                storeDomain: "US",
-                store: "United States",
-                observedAt: "2026-05-04 10:00:00 +0000",
-                ranking: "1",
-                change: "",
-                periodChange: "",
-                popularity: "",
-                difficulty: "",
-                appsInRanking: "",
-                source: "iTunes",
-                error: "line one\nline two"
-            )
-        ])
+    func parserReadsEveryKindOfLineEndAndQuote() {
+        #expect(CSVTable.parse("a,b\r\nc,\"d\r\ne\"\rf,\"g\"\"h\"\n") == [["a", "b"], ["c", "d\r\ne"], ["f", "g\"h"]])
+        #expect(CSVTable.parse("größe;5\" screen;\"\"\n;", delimiter: ";") == [["größe", "5\" screen", ""], ["", ""]])
+        #expect(CSVTable.parse("").isEmpty)
+    }
+
+    @Test
+    func ratingsAreEscaped() {
         let ratingsCSV = RatingsCSVFormat.encode(rows: [
             RatingsCSVRow(
                 appName: "Writer, Pro",
@@ -253,8 +246,6 @@ struct CSVFormatsTests {
             )
         ])
 
-        #expect(rankingCSV.contains(#""Writer, Pro""#))
-        #expect(rankingCSV.contains(#""notes ""daily""""#))
         #expect(ratingsCSV.contains(#""Writer, Pro""#))
         #expect(ratingsCSV.contains(#""1,234""#))
         #expect(ratingsCSV.contains(#""lookup ""fallback""""#))

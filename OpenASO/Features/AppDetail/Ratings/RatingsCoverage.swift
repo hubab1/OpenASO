@@ -14,11 +14,28 @@ struct RatingsCoverage: Equatable {
         missingCountries = allCountries.subtracting(loadedCountries)
     }
 
+    init(_ download: RatingsDownload?, ratings: AppRatings) {
+        self.init(
+            download,
+            ratingCounts: ratings.countries.mapValues { $0.last?.rating.count ?? 0 },
+            allCountries: Set(StorefrontCatalog.definitions.map(\.code))
+        )
+    }
+
     /// Nil when all countries are loaded, or none of them.
     var text: String? {
         guard !missingCountries.isEmpty, !loadedCountries.isEmpty else { return nil }
         let total = loadedCountries.count + missingCountries.count
         return "Loaded: " + countryNames(of: loadedCountries, orCount: "\(loadedCountries.count) of \(total) countries")
+    }
+
+    /// Says for an app without any ratings where they were looked up.
+    var titleWithoutRatings: String {
+        if loadedCountries.isEmpty { return "Not checked yet" }
+        if missingCountries.isEmpty { return "No ratings yet in any country" }
+        if loadedCountries.count > 3 { return "No ratings yet in the \(loadedCountries.count) checked countries" }
+        let countries = loadedCountries.sorted { StorefrontCatalog.country($0).name < StorefrontCatalog.country($1).name }
+        return "No ratings yet in \(CountryNames.inSentence(countries))"
     }
 }
 
@@ -63,14 +80,11 @@ private func countryNames(of codes: Set<String>, orCount count: String) -> Strin
 /// Says above the table which countries the ratings are from, and loads the others.
 struct RatingsCoverageRow: View {
     let appStoreID: Int64
-    /// The stored number of ratings of each country.
-    let ratingCounts: [String: Int]
+    let ratings: AppRatings
 
     var body: some View {
         RatingsDownloadReader(appStoreID: appStoreID) { download in
-            let coverage = RatingsCoverage(
-                download, ratingCounts: ratingCounts, allCountries: Set(StorefrontCatalog.definitions.map(\.code))
-            )
+            let coverage = RatingsCoverage(download, ratings: ratings)
             if let text = coverage.text {
                 VStack(spacing: 0) {
                     LoadCountriesRow(
@@ -128,7 +142,7 @@ private struct LoadCountriesRow: View {
 }
 
 /// Reads how far an app is loaded, again after every change, but not more often than every two seconds.
-private struct RatingsDownloadReader<Content: View>: View {
+struct RatingsDownloadReader<Content: View>: View {
     private struct Reading {
         let appStoreID: Int64
         let download: RatingsDownload?

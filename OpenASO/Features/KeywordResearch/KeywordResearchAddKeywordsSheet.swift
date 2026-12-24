@@ -3,6 +3,7 @@ import SwiftUI
 /// Adds many keywords at once, for one device and any number of countries.
 struct KeywordResearchAddKeywordsSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppServices.self) private var services
 
     let model: KeywordResearchProjectDetailModel
 
@@ -12,12 +13,16 @@ struct KeywordResearchAddKeywordsSheet: View {
     @State private var countries: Set<String>
     @State private var isSaving = false
     @State private var error: ErrorText?
+    /// The app of the project when it is in the sidebar. Suggestions are for it.
+    @State private var app: AppDetailRefreshAppSnapshot?
+    @State private var hasLookedForApp: Bool
     @FocusState private var isTypingKeywords: Bool
 
     init(model: KeywordResearchProjectDetailModel) {
         self.model = model
         _platform = State(initialValue: model.project.defaultPlatform)
         _countries = State(initialValue: [model.project.defaultStorefront])
+        _hasLookedForApp = State(initialValue: model.project.bundleID == nil)
     }
 
     var body: some View {
@@ -37,6 +42,9 @@ struct KeywordResearchAddKeywordsSheet: View {
                         .frame(height: 28)
                     KeywordListEditor(text: $text)
                         .focused($isTypingKeywords)
+                    if let app {
+                        suggestions(for: app, typedKeywords: plan.typedKeywords)
+                    }
                     FormField("Note", help: "Optional. Saved with each new keyword.") {
                         TextField("Note", text: $notes, prompt: Text("Why these keywords could work"))
                     }
@@ -73,10 +81,29 @@ struct KeywordResearchAddKeywordsSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 680, height: 540)
+        .frame(width: 720, height: app == nil && hasLookedForApp ? 540 : 640)
         .disabled(isSaving)
         .interactiveDismissDisabled(isSaving)
         .onAppear { isTypingKeywords = true }
+        .task {
+            app = await services.trackedApp(withBundleID: model.project.bundleID)
+            hasLookedForApp = true
+        }
+    }
+
+    private func suggestions(for app: AppDetailRefreshAppSnapshot, typedKeywords: Set<String>) -> some View {
+        let projectKeywords = Set(model.keywords.map(\.queryKey))
+        return KeywordSuggestionsView(
+            app: app, countries: CountrySections.sorted(countries, counts: model.countryCounts.values), platform: platform,
+            isListed: { suggestion, market in
+                typedKeywords.contains(suggestion.id) || projectKeywords.contains(
+                    KeywordQuery.makeQueryKey(term: suggestion.keyword, storefront: market.country, platform: market.platform)
+                )
+            }
+        ) {
+            text = KeywordList.adding($0, to: text)
+        }
+        .padding(.top, 4)
     }
 
     private func existingText(for keyword: KeywordResearchKeywordSnapshot) -> String {

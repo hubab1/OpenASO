@@ -94,8 +94,13 @@ enum KeywordWorkspaceLoader {
             appStoreIDs: Set(histories.values.lazy.flatMap(\.topApps).map(\.appStoreID)), in: modelContext
         )
 
+        // Until its first check, a keyword from a file has the rank of that file.
+        let isWaiting = tracks.contains { histories[$0.queryKey]?.searches.isEmpty ?? true }
+        let importedRanks = isWaiting ? try ImportedRanks.fetch(appStoreID: appStoreID, in: modelContext) : [:]
+
         let rows = tracks.map { track in
             let history = histories[track.queryKey]
+            let searches = history?.searches ?? []
             return KeywordWorkspaceRow(
                 track: track,
                 storefront: StorefrontCatalog.definitionsByCode[track.storefront],
@@ -106,7 +111,7 @@ enum KeywordWorkspaceLoader {
                     legacyUpdatedAt: track.lastRefreshAt ?? track.createdAt,
                     persisted: statuses[track.identityKey]
                 ),
-                history: history?.searches ?? [],
+                history: searches.isEmpty ? importedRanks[track.identityKey] ?? [] : searches,
                 rankingApps: (history?.topApps ?? []).map {
                     KeywordRankingAppSummary($0, iconURLString: iconURLs[$0.appStoreID])
                 }

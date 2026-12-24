@@ -96,6 +96,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     fileprivate var takesFocus = false
     fileprivate var columnSpacing: CGFloat = 17
     fileprivate var shrinksColumns = false
+    fileprivate var selectsOneRow = false
 
     /// - Parameters:
     ///   - selection: Nil when rows cannot be selected.
@@ -183,6 +184,14 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         return table
     }
 
+    /// For a list where a row is a choice, such as a country that limits the
+    /// page: at most one is selected. Another click on it or Escape ends that.
+    func selectingOneRow() -> Self {
+        var table = self
+        table.selectsOneRow = true
+        return table
+    }
+
     /// Makes the columns narrower, down to their smallest width, before the
     /// table has to scroll sideways.
     func shrinkingColumns(spacing: CGFloat) -> Self {
@@ -258,11 +267,12 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             tableView.intercellSpacing = NSSize(width: content.columnSpacing, height: 0)
             tableView.usesAlternatingRowBackgroundColors = true
             tableView.allowsColumnReordering = false
-            tableView.allowsMultipleSelection = true
+            tableView.allowsMultipleSelection = !content.selectsOneRow
             tableView.selectionHighlightStyle = content.selection == nil ? .none : .regular
             if content.menu != nil { tableView.menu = makeMenu() }
             if content.headerMenu != nil { tableView.headerView?.menu = makeMenu() }
             tableView.target = self
+            if content.selectsOneRow { tableView.action = #selector(chooseClickedRow) }
             tableView.doubleAction = #selector(openClickedRow)
             tableView.commands = { [weak self] command in self?.action(for: command) }
             isUpdating = true
@@ -518,8 +528,29 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             }
         }
 
-        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-            content.selection != nil
+        /// `chooseClickedRow` decides about a click on a choice.
+        func tableView(
+            _ tableView: NSTableView, selectionIndexesForProposedSelection proposedIndexes: IndexSet
+        ) -> IndexSet {
+            let isClickOnChoice = content.selectsOneRow && tableView.clickedRow >= 0
+            return content.selection == nil || isClickOnChoice ? tableView.selectedRowIndexes : proposedIndexes
+        }
+
+        /// The table itself would keep a row selected that is clicked again.
+        @objc private func chooseClickedRow() {
+            let row = tableView.clickedRow
+            guard row >= 0, !isSecondClick else { return }
+            if tableView.selectedRow == row {
+                tableView.deselectAll(nil)
+            } else {
+                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            }
+        }
+
+        /// A double-click on a choice counts as one click.
+        private var isSecondClick: Bool {
+            guard let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type) else { return false }
+            return event.clickCount > 1
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
@@ -577,6 +608,8 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                         NSPasteboard.general.setString(text(rows), forType: .string)
                     }
                 }
+            case .deselect:
+                return content.selectsOneRow ? { [tableView] in tableView.deselectAll(nil) } : nil
             }
         }
 
@@ -800,10 +833,10 @@ extension Binding<HiddenColumns> {
     }
 }
 
-/// Adds Return, Delete, Space and the commands of the Edit menu.
+/// Adds Return, Delete, Space, Escape and the commands of the Edit menu.
 private final class RowTableView: NSTableView {
     enum Command {
-        case open, delete, space, copy
+        case open, delete, space, copy, deselect
     }
 
     /// Gives what a command does right now.
@@ -845,6 +878,7 @@ private final class RowTableView: NSTableView {
         case "\r", "\u{3}": .open
         case "\u{7f}", "\u{F728}": .delete
         case " ": .space
+        case "\u{1b}": .deselect
         default: nil
         }
         if isPlain, let command, let run = commands?(command) {

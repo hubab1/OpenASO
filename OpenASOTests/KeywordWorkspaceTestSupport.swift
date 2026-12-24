@@ -71,14 +71,15 @@ func insertKeyword(
 /// Stores a search and the apps it found, best rank first.
 @discardableResult
 func insertSearch(
-    for track: TrackedAppKeyword, at date: Date, apps appStoreIDs: [Int64], in modelContext: ModelContext
+    for track: TrackedAppKeyword, at date: Date, apps appStoreIDs: [Int64], source: RankingSource = .appStoreWeb,
+    in modelContext: ModelContext
 ) throws -> RankingCrawlRecord {
     let crawl = RankingCrawlRecord(
         keyword: track.term,
         storefront: track.storefront,
         platform: track.platform,
         observedAt: date,
-        source: .appStoreWeb,
+        source: source,
         resultCount: appStoreIDs.count
     )
     modelContext.insert(crawl)

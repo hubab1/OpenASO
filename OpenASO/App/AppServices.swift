@@ -56,6 +56,7 @@ final class AppServices {
     let refreshMetricsRecorder: RefreshMetricsRecorder
     let appStoreConnectCredentialStore: AppStoreConnectCredentialStore
     let appStoreConnectReviewService: AppStoreConnectReviewService
+    let ownReviewDownload: OwnReviewDownload
     private(set) var dailyRefreshScheduler: DailyRefreshScheduler?
     let headlessRefreshService: HeadlessRefreshService?
     let headlessRefreshObservationRecorder: HeadlessRefreshObservationRecorder
@@ -203,7 +204,8 @@ final class AppServices {
         let reviewLanguageDetectionService = ReviewLanguageDetectionService()
         let appStoreConnectReviewService = AppStoreConnectReviewService(
             httpClient: httpClient,
-            credentialStore: appStoreConnectCredentialStore
+            credentialStore: appStoreConnectCredentialStore,
+            defaults: defaults
         )
         let keywordMetricsService = KeywordMetricsService(
             httpClient: httpClient,
@@ -451,6 +453,12 @@ final class AppServices {
         self.refreshMetricsRecorder = refreshMetricsRecorder
         self.appStoreConnectCredentialStore = appStoreConnectCredentialStore
         self.appStoreConnectReviewService = appStoreConnectReviewService
+        self.ownReviewDownload = OwnReviewDownload(
+            reviewService: appStoreConnectReviewService,
+            credentialStore: appStoreConnectCredentialStore,
+            refreshService: appDetailRefreshService,
+            modelStore: backgroundModelStore
+        )
         self.dailyRefreshScheduler = nil
         self.headlessRefreshService = headlessRefreshService
         self.headlessRefreshObservationRecorder = headlessRefreshObservationRecorder

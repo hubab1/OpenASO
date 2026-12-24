@@ -137,25 +137,18 @@ struct RatingsReviewsRefresher: Sendable {
             bundleID: bundleID, using: request.appStoreConnectCredentials
         )
         try Task.checkCancellation()
-        var storedCount = 0
-        let fetchedCount = try await appStoreConnectReviewService.fetchReviewPages(
+        let app = app
+        let counts = try await appStoreConnectReviewService.refreshReviews(
             appStoreConnectAppID: connectApp.id,
             appStoreID: app.appStoreID,
-            credentials: request.appStoreConnectCredentials
-        ) { reviews in
-            let newCount = try await modelStore.write { modelContext in
-                try Task.checkCancellation()
-                return try appStoreConnectReviewService.upsert(
-                    reviews, storeApp: try StoreApp.updated(from: app, in: modelContext), in: modelContext
-                )
-            }
-            storedCount += newCount
-            try await makeWay()
-            return newCount == reviews.count
-        }
+            credentials: request.appStoreConnectCredentials,
+            in: modelStore,
+            storeApp: { try StoreApp.updated(from: app, in: $0) },
+            didStorePage: makeWay
+        )
         try Task.checkCancellation()
         return AppStorefrontReviewRefreshOutcome(
-            storefront: "app-store-connect", fetchedReviews: fetchedCount, storedReviews: storedCount, error: nil
+            storefront: "app-store-connect", fetchedReviews: counts.fetched, storedReviews: counts.stored, error: nil
         )
     }
 

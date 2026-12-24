@@ -153,9 +153,12 @@ final class AppDetailRefreshModel {
         Task(priority: .utility) { await run(request, with: refreshService) }
     }
 
-    /// Fetches the ranks of keywords from a CSV file, `appStoreID` first.
-    func refreshImportedKeywords(_ added: [KeywordCSVImport.AddedKeywords], first appStoreID: Int64, services: AppServices) {
-        guard !added.isEmpty, let refreshService = services.appDetailRefreshService else { return }
+    /// Fetches the ranks of keywords from a file, `appStoreID` first. Cancel
+    /// the task when the keywords are taken back.
+    func refreshImportedKeywords(
+        _ added: [KeywordImportRecord.AddedKeywords], first appStoreID: Int64, services: AppServices
+    ) -> Task<Void, Never>? {
+        guard !added.isEmpty, let refreshService = services.appDetailRefreshService else { return nil }
         let requests = added
             .sorted { ($0.app.appStoreID == appStoreID ? 0 : 1, $0.app.appStoreID) < ($1.app.appStoreID == appStoreID ? 0 : 1, $1.app.appStoreID) }
             .map { keywords in
@@ -168,7 +171,7 @@ final class AppDetailRefreshModel {
                     includesRatingsAndReviews: false
                 )
             }
-        Task(priority: .utility) {
+        return Task(priority: .utility) {
             // The service runs them one after another and shows how many wait.
             await withTaskGroup(of: Void.self) { group in
                 for request in requests {

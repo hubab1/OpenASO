@@ -4,11 +4,17 @@ import SwiftUI
 struct SheetHeader<Accessory: View>: View {
     private let title: String
     private let subtitle: String?
+    private let titleLineLimit: Int?
     private let accessory: Accessory
 
-    init(_ title: String, subtitle: String? = nil, @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
+    /// - Parameter titleLineLimit: A longer title loses its middle.
+    init(
+        _ title: String, subtitle: String? = nil, titleLineLimit: Int? = nil,
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() }
+    ) {
         self.title = title
         self.subtitle = subtitle
+        self.titleLineLimit = titleLineLimit
         self.accessory = accessory()
     }
 
@@ -17,6 +23,8 @@ struct SheetHeader<Accessory: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .font(.title2.bold())
+                    .lineLimit(titleLineLimit)
+                    .truncationMode(.middle)
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(subtitle)
@@ -117,8 +125,11 @@ struct CloseButton: View {
 struct CancelButton: View {
     @Environment(\.dismiss) private var dismiss
 
+    /// Takes the place of closing the sheet, for example to ask first.
+    var action: (() -> Void)?
+
     var body: some View {
-        Button("Cancel", role: .cancel) { dismiss() }
+        Button("Cancel", role: .cancel) { action?() ?? dismiss() }
             .keyboardShortcut(.cancelAction)
     }
 }
