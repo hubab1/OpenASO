@@ -1,52 +1,85 @@
+import CoreData
 import Dispatch
 import Foundation
 import SwiftData
 
-@ModelActor
+/// Runs database work off the main thread.
+///
+/// Writes run one after another. Reads have workers of their own, so a screen
+/// never waits for a refresh that is saving or for another long read.
 actor BackgroundModelStore {
-    private var worker: BackgroundModelContextWorker?
+    private static let readerCount = 4
 
-    func prepare() async {
-        await contextWorker().prepare()
+    nonisolated let modelContainer: ModelContainer
+    private let writer: BackgroundModelContextWorker
+    private let readers: [BackgroundModelContextWorker]
+    private var readsInProgress: [Int]
+
+    init(modelContainer: ModelContainer) {
+        self.modelContainer = modelContainer
+        writer = BackgroundModelContextWorker(modelContainer: modelContainer)
+        readers = (0..<Self.readerCount).map { _ in BackgroundModelContextWorker(modelContainer: modelContainer) }
+        readsInProgress = Array(repeating: 0, count: Self.readerCount)
     }
 
     func read<Value: Sendable>(
         _ operation: @Sendable (ModelContext) throws -> Value
     ) async throws -> Value {
-        try await contextWorker().read(operation)
+        let reader = leastBusyReader()
+        readsInProgress[reader] += 1
+        defer { readsInProgress[reader] -= 1 }
+        return try await readers[reader].read(operation)
+    }
+
+    /// Reads rows that one save replaces together, such as a search and its
+    /// results. Waits for a save in progress, so it never sees half of it.
+    func readTransaction<Value: Sendable>(
+        _ operation: @Sendable (ModelContext) throws -> Value
+    ) async throws -> Value {
+        try await read { try ModelContainerFactory.withReadTransaction(in: $0, operation) }
     }
 
     func write<Value: Sendable>(
         _ operation: @Sendable (ModelContext) throws -> Value
     ) async throws -> Value {
-        try await contextWorker().write(operation)
+        try await writer.write(operation)
     }
 
     func fetch<Model: PersistentModel, Value: Sendable>(
         _ descriptor: FetchDescriptor<Model>,
         map transform: @Sendable ([Model]) throws -> Value
     ) async throws -> Value {
-        try await contextWorker().fetch(descriptor, map: transform)
+        try await read { try transform($0.fetch(descriptor)) }
     }
 
     func fetchCount<Model: PersistentModel>(
         _ descriptor: FetchDescriptor<Model>
     ) async throws -> Int {
-        try await contextWorker().fetchCount(descriptor)
+        try await read { try $0.fetchCount(descriptor) }
     }
 
-    private func contextWorker() -> BackgroundModelContextWorker {
-        if let worker {
-            return worker
+    private func leastBusyReader() -> Int {
+        readsInProgress.indices.min { readsInProgress[$0] < readsInProgress[$1] } ?? 0
+    }
+
+    /// Emits when this or another OpenASO process saves. Changes that come
+    /// while the last one is still being handled count as one.
+    nonisolated func changes() -> AsyncStream<Void> {
+        let storeURL = modelContainer.configurations.first?.url
+        let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        nonisolated(unsafe) let observer = NotificationCenter.default.addObserver(
+            forName: .NSPersistentStoreRemoteChange, object: nil, queue: nil
+        ) { notification in
+            guard notification.userInfo?[NSPersistentStoreURLKey] as? URL == storeURL else { return }
+            continuation.yield()
         }
-
-        let worker = BackgroundModelContextWorker(modelContainer: modelContainer)
-
-        self.worker = worker
-        return worker
+        continuation.onTermination = { _ in NotificationCenter.default.removeObserver(observer) }
+        return changes
     }
 }
 
+/// Every operation gets a new context. A context keeps the values it read
+/// first, while other workers and processes go on saving.
 private actor BackgroundModelContextWorker {
     // SwiftData's default executor can run synchronous jobs on the caller's
     // thread. Own a serial queue so database I/O cannot borrow the UI thread.
@@ -56,7 +89,6 @@ private actor BackgroundModelContextWorker {
         target: .global(qos: .userInitiated)
     )
     private let modelContainer: ModelContainer
-    private var context: ModelContext?
     private var lastHistoryPruneAt: Date?
 
     nonisolated var unownedExecutor: UnownedSerialExecutor {
@@ -67,32 +99,18 @@ private actor BackgroundModelContextWorker {
         self.modelContainer = modelContainer
     }
 
-    func prepare() {
-        _ = prepareModelContext()
-    }
-
-    private func prepareModelContext() -> ModelContext {
-        if let context { return context }
-        let context = ModelContext(modelContainer)
-        context.autosaveEnabled = false
-        self.context = context
-        return context
-    }
-
     func read<Value: Sendable>(
         _ operation: @Sendable (ModelContext) throws -> Value
     ) throws -> Value {
-        let modelContext = prepareModelContext()
+        let modelContext = ModelContext(modelContainer)
+        modelContext.autosaveEnabled = false
         return try operation(modelContext)
     }
 
     func write<Value: Sendable>(
         _ operation: @Sendable (ModelContext) throws -> Value
     ) throws -> Value {
-        // The dedicated queue may wait for another process's bounded save;
-        // never keep a cached context across independent write transactions.
-        defer { context = nil }
-        return try ModelContainerFactory.withWriteTransaction(in: modelContainer) { modelContext in
+        try ModelContainerFactory.withWriteTransaction(in: modelContainer) { modelContext in
             let value = try operation(modelContext)
             try modelContext.save()
             let now = Date.now
@@ -105,21 +123,5 @@ private actor BackgroundModelContextWorker {
             }
             return value
         }
-    }
-
-    func fetch<Model: PersistentModel, Value: Sendable>(
-        _ descriptor: FetchDescriptor<Model>,
-        map transform: @Sendable ([Model]) throws -> Value
-    ) throws -> Value {
-        let modelContext = prepareModelContext()
-        let models = try modelContext.fetch(descriptor)
-        return try transform(models)
-    }
-
-    func fetchCount<Model: PersistentModel>(
-        _ descriptor: FetchDescriptor<Model>
-    ) throws -> Int {
-        let modelContext = prepareModelContext()
-        return try modelContext.fetchCount(descriptor)
     }
 }

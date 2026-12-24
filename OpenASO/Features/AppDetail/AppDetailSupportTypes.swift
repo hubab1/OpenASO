@@ -1,5 +1,34 @@
 import Foundation
+import Observation
 import SwiftData
+
+/// What the person chose on the detail page of one window. Each view reads
+/// only what it shows, so that typing in the search field leaves the rest alone.
+@Observable
+@MainActor
+final class AppDetailOptions {
+    var workspaceView = AppDetailWorkspaceView.keywords
+    var storefront = StorefrontFilter.all
+    var searchText = ""
+    var keywordState = KeywordWorkspaceState()
+    @ObservationIgnored private var keywordTables: [Int64: KeywordTableState] = [:]
+
+    /// The table of an app stays as it is while other apps are open.
+    func keywordTable(for appStoreID: Int64) -> KeywordTableState {
+        if let table = keywordTables[appStoreID] { return table }
+        let table = KeywordTableState()
+        keywordTables[appStoreID] = table
+        return table
+    }
+}
+
+@Observable
+@MainActor
+final class KeywordTableState {
+    var sortOrder = KeywordWorkspaceOptions().sortOrder
+    /// The IDs of the selected keywords.
+    var selection: Set<String> = []
+}
 
 enum TrendDateRange: CaseIterable, Identifiable, Sendable {
     case last7Days
@@ -78,7 +107,7 @@ enum AppDetailWorkspaceView: String, CaseIterable, Identifiable {
     }
 }
 
-struct KeywordWorkspaceState {
+struct KeywordWorkspaceState: Equatable {
     var selectedDateRange = TrendDateRange.last7Days
     var selectedPlatformFilter = PlatformFilter.all
     var popularityFilterRange = MetricFilterRange.popularity.defaultRange
@@ -86,6 +115,15 @@ struct KeywordWorkspaceState {
     var positionFilterRange = MetricFilterRange.position.defaultRange
     var changeFilterRange = MetricFilterRange.change.defaultRange
     var showsOnlyChangedKeywords = false
+
+    var hasActiveFilters: Bool {
+        selectedPlatformFilter != .all
+            || !MetricFilterRange.popularity.isDefault(popularityFilterRange)
+            || !MetricFilterRange.difficulty.isDefault(difficultyFilterRange)
+            || !MetricFilterRange.position.isDefault(positionFilterRange)
+            || !MetricFilterRange.change.isDefault(changeFilterRange)
+            || showsOnlyChangedKeywords
+    }
 
     mutating func resetFilters() {
         selectedPlatformFilter = .all
@@ -146,59 +184,6 @@ enum PlatformFilter: Identifiable, Equatable, Hashable, CaseIterable {
     }
 }
 
-enum RatingsMetric: String, CaseIterable, Identifiable {
-    case ratingCount
-    case averageRating
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .ratingCount:
-            return "Ratings Count"
-        case .averageRating:
-            return "Average Rating"
-        }
-    }
-
-    func value(from snapshot: AppDailyRating) -> Double? {
-        switch self {
-        case .ratingCount:
-            return snapshot.ratingCount.map(Double.init)
-        case .averageRating:
-            return snapshot.averageRating
-        }
-    }
-
-    func aggregateValue(from snapshots: [AppDailyRating]) -> Double? {
-        switch self {
-        case .ratingCount:
-            let values = snapshots.compactMap(\.ratingCount)
-            guard !values.isEmpty else { return nil }
-            return Double(values.reduce(0, +))
-        case .averageRating:
-            let weightedValues = snapshots.reduce((sum: 0.0, count: 0)) { partial, snapshot in
-                guard let ratingCount = snapshot.ratingCount, let averageRating = snapshot.averageRating else {
-                    return partial
-                }
-                return (partial.sum + Double(ratingCount) * averageRating, partial.count + ratingCount)
-            }
-            guard weightedValues.count > 0 else { return nil }
-            return weightedValues.sum / Double(weightedValues.count)
-        }
-    }
-
-    func formatted(_ value: Double?) -> String {
-        guard let value else { return "-" }
-        switch self {
-        case .ratingCount:
-            return Int(value.rounded()).formatted()
-        case .averageRating:
-            return value.formatted(.number.precision(.fractionLength(2)))
-        }
-    }
-}
-
 struct StorefrontPickerOption: Identifiable {
     let filter: StorefrontFilter
     let code: String
@@ -207,41 +192,6 @@ struct StorefrontPickerOption: Identifiable {
     let keywordCount: Int
 
     var id: String { filter.id }
-}
-
-struct StorefrontDefinition: Identifiable, Hashable, Sendable {
-    let code: String
-    let name: String
-    let flagEmoji: String
-    let title: String
-
-    var id: String { code }
-}
-
-struct RatingsStorefrontRow: Identifiable {
-    let storefront: String
-    let title: String
-    let flagEmoji: String?
-    let ratingCount: Int?
-    let ratingCountTrend: Int?
-    let averageRating: Double?
-    let averageRatingTrend: Double?
-    let observedAt: Date?
-
-    var id: String { storefront }
-    var titleSortValue: String { title }
-    var ratingCountSortValue: Int { ratingCount ?? -1 }
-    var averageRatingSortValue: Double { averageRating ?? -1 }
-}
-
-struct RatingHistoryPoint: Identifiable {
-    let date: Date
-    let value: Double
-    let storefront: String
-
-    var id: String {
-        "\(storefront)-\(date.timeIntervalSince1970)-\(value)"
-    }
 }
 
 enum MetricFilterRange {
@@ -284,6 +234,11 @@ enum MetricFilterRange {
 
     func isDefault(_ range: ClosedRange<Double>) -> Bool {
         range.lowerBound <= defaultRange.lowerBound && range.upperBound >= defaultRange.upperBound
+    }
+
+    /// A missing value only passes a filter that was left alone.
+    func matches(_ value: Int?, in range: ClosedRange<Double>) -> Bool {
+        isDefault(range) || value.map { range.contains(Double($0)) } == true
     }
 }
 
@@ -330,15 +285,17 @@ enum StorefrontFilter: Identifiable, Equatable {
         }
     }
 
+    func matches(_ storefront: String) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .storefront(let code, _):
+            return code == storefront
+        }
+    }
+
     static func options(from storefronts: [Storefront]) -> [StorefrontFilter] {
         [.all] + storefronts.map { .storefront(code: $0.code, title: $0.title) }
-    }
-}
-
-extension Optional where Wrapped == Double {
-    var formattedRating: String {
-        guard let self else { return "-" }
-        return self.formatted(.number.precision(.fractionLength(2)))
     }
 }
 

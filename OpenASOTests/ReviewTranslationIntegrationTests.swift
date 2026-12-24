@@ -191,7 +191,6 @@ struct ReviewTranslationIntegrationTests {
         try modelContext.save()
 
         let backgroundModelStore = BackgroundModelStore(modelContainer: container)
-        await backgroundModelStore.prepare()
 
         let updatedCount = try await ReviewLanguageDetectionService().processMissingLanguages(
             appStoreID: storeApp.appStoreID,

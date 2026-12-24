@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct AppServicesDependencyTests {
     @Test
-    func modelContainerFactoryUsesAppendOnlyV7MigrationPlan() throws {
+    func modelContainerFactoryUsesAppendOnlyV8MigrationPlan() throws {
         let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
 
         #expect(OpenASOSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
@@ -16,16 +16,16 @@ struct AppServicesDependencyTests {
         #expect(OpenASOSchemaV4.versionIdentifier == Schema.Version(4, 0, 0))
         #expect(OpenASOSchemaV5.versionIdentifier == Schema.Version(5, 0, 0))
         #expect(OpenASOSchemaV6.versionIdentifier == Schema.Version(6, 0, 0))
-        #expect(OpenASOMigrationPlan.schemas.count == 7)
+        #expect(OpenASOMigrationPlan.schemas.count == 8)
         #expect(OpenASOMigrationPlan.schemas.first?.versionIdentifier == OpenASOSchemaV1.versionIdentifier)
-        #expect(OpenASOMigrationPlan.schemas.last?.versionIdentifier == OpenASOSchemaV7.versionIdentifier)
+        #expect(OpenASOMigrationPlan.schemas.last?.versionIdentifier == OpenASOSchemaV8.versionIdentifier)
         #expect(OpenASOSchemaV1.models.count == 17)
         #expect(OpenASOSchemaV2.models.count == 18)
         #expect(OpenASOSchemaV3.models.count == 19)
         #expect(OpenASOSchemaV4.models.count == 21)
         #expect(OpenASOSchemaV5.models.count == 23)
         #expect(OpenASOSchemaV6.models.count == 28)
-        #expect(OpenASOMigrationPlan.stages.count == 6)
+        #expect(OpenASOMigrationPlan.stages.count == 7)
         #expect(container.migrationPlan != nil)
     }
 

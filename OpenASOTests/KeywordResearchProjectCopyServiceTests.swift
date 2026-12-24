@@ -98,6 +98,44 @@ struct KeywordResearchProjectCopyServiceTests {
         #expect(unavailable.bundleCompatibility == .unavailable)
     }
 
+    /// The keyword of a project can have other bytes for the same accents.
+    @Test
+    func aKeywordTheAppHasWithOtherBytesIsPresentUnderItsStoredKey() async throws {
+        let fixture = try makeFixture()
+        let seeded = try await seedProject(in: fixture, keywords: [KeywordSeed(term: "Caf\u{E9}")])
+        try await seedTarget(appStoreID: 102, createdAt: targetDate, in: fixture.backgroundStore)
+        let stored = try await fixture.backgroundStore.write { modelContext in
+            let app = try #require(try modelContext.fetch(FetchDescriptor<TrackedApp>()).first)
+            return try insertKeyword("Cafe\u{301}", of: app, in: modelContext).identityKey
+        }
+
+        let preview = try await fixture.service.preview(projectRevision: seeded.project.revision, targetAppStoreID: 102)
+        #expect(preview.items.map(\.disposition) == [.alreadyPresent])
+        let result = try await fixture.service.copy(preview: preview)
+        let plan = try #require(KeywordResearchPostCopyRefreshPlan(preview: preview, result: result))
+        #expect(plan.trackIdentityKeys.map(ExactText.init) == [ExactText(stored)])
+    }
+
+    @Test
+    func keywordsThatOnlyDifferInTheBytesOfTheirAccentsAreCopiedOnce() async throws {
+        let fixture = try makeFixture()
+        let seeded = try await seedProject(
+            in: fixture, keywords: ["Caf\u{E9}", "Cafe\u{301}"].map { KeywordSeed(term: $0) }
+        )
+        try await seedTarget(appStoreID: 102, createdAt: targetDate, in: fixture.backgroundStore)
+
+        let preview = try await fixture.service.preview(projectRevision: seeded.project.revision, targetAppStoreID: 102)
+        #expect(preview.items.map(\.disposition) == [.add, .alreadyPresent])
+        let result = try await fixture.service.copy(preview: preview)
+        #expect(result.insertedCount == 1)
+        #expect(result.trackIdentityKeys.count == 1)
+        #expect(try await trackCount(in: fixture.backgroundStore) == 1)
+
+        let repeated = try await fixture.service.copy(preview: preview)
+        #expect(repeated.convergedCompletedCopy)
+        #expect(repeated.trackIdentityKeys.map(ExactText.init) == result.trackIdentityKeys.map(ExactText.init))
+    }
+
     @Test
     func maximumSizedProjectCopiesAllFiveHundredMemberships() async throws {
         let fixture = try makeFixture()
@@ -997,5 +1035,38 @@ private func targetTrackIdentities(
             }
         )).first else { throw CopyServiceTestError.injected }
         return target.keywordTracks.map(\.identityKey).sorted()
+    }
+}
+
+// Two keywords that only differ in the bytes of their accents.
+extension KeywordResearchProjectCopyServiceTests {
+    @Test func respelledKeywordCountsOnceAsInserted() async throws {
+        let fixture = try makeFixture()
+        let seeded = try await seedProject(
+            in: fixture, keywords: ["Caf\u{E9}", "Cafe\u{301}"].map { KeywordSeed(term: $0) }
+        )
+        try await seedTarget(appStoreID: 102, createdAt: targetDate, in: fixture.backgroundStore)
+        let preview = try await fixture.service.preview(projectRevision: seeded.project.revision, targetAppStoreID: 102)
+        let result = try await fixture.service.copy(preview: preview)
+        #expect(result.totalKeywordCount == 1)
+        #expect(result.insertedCount == 1)
+        #expect(result.alreadyPresentCount == 0)
+        #expect(Set(result.insertedTrackIdentityKeys).isDisjoint(with: result.alreadyPresentTrackIdentityKeys))
+    }
+}
+
+extension KeywordResearchProjectCopyServiceTests {
+    @Test func copiesRespelledKeywordsWithDifferentCase() async throws {
+        let fixture = try makeFixture()
+        let seeded = try await seedProject(
+            in: fixture, keywords: ["Caf\u{E9}", "cafe\u{301}"].map { KeywordSeed(term: $0) }
+        )
+        #expect(seeded.keywords.count == 2)
+        let queryCount = try await fixture.backgroundStore.read { try $0.fetchCount(FetchDescriptor<KeywordQuery>()) }
+        #expect(queryCount == 2)
+        try await seedTarget(appStoreID: 102, createdAt: targetDate, in: fixture.backgroundStore)
+        let preview = try await fixture.service.preview(projectRevision: seeded.project.revision, targetAppStoreID: 102)
+        let result = try await fixture.service.copy(preview: preview)
+        #expect(result.insertedCount == 1)
     }
 }

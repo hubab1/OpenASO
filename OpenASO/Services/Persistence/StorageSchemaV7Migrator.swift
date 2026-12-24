@@ -5,6 +5,7 @@ import SwiftData
 /// Copy and validate persisted archives before removing source rows. The
 /// cursor advances with removal, so interrupted batches can safely repeat.
 enum StorageSchemaV7Migrator {
+    static let stateKey = "storage-v7"
     static let batchSize = 5_000
 
     private struct PendingDeletion: Codable {
@@ -131,28 +132,28 @@ enum StorageSchemaV7Migrator {
                 originals.append(record)
             }
         }
-        let groups = Dictionary(grouping: originals, by: \.chunkKey)
-        let keys = Array(groups.keys)
+        let groups = Dictionary(grouping: originals) { ExactText($0.chunkKey) }
+        let keys = groups.keys.map(\.value)
         let chunkRequest = NSFetchRequest<NSManagedObject>(entityName: "RatingHistoryChunk")
         chunkRequest.predicate = NSPredicate(format: "identityKey IN %@", keys)
         let existing = try context.fetch(chunkRequest)
-        var chunks = Dictionary(uniqueKeysWithValues: existing.compactMap { row -> (String, NSManagedObject)? in
-            (row.value(forKey: "identityKey") as? String).map { ($0, row) }
+        var chunks = Dictionary(uniqueKeysWithValues: existing.compactMap { row -> (ExactText, NSManagedObject)? in
+            (row.value(forKey: "identityKey") as? String).map { (ExactText($0), row) }
         })
         for (key, values) in groups {
             let first = values[0]
             let archived: RatingHistoryChunk
-            var merged: [String: RatingHistoryRecord]
+            var merged: [ExactText: RatingHistoryRecord]
             if let existing = chunks[key] {
                 archived = try archiveValue(existing)
                 // Only a new, unsaved archive may be empty. A stored zero count
                 // must fail validation rather than discard earlier batches.
-                merged = Dictionary(uniqueKeysWithValues: try RatingHistoryStore.records(in: archived).map { ($0.identityKey, $0) })
+                merged = Dictionary(uniqueKeysWithValues: try RatingHistoryStore.records(in: archived).map { ($0.exactKey, $0) })
             } else {
                 archived = RatingHistoryChunk(appStoreID: first.appStoreID, storefront: first.storefront, year: String(first.ratingDate.prefix(4)))
                 merged = [:]
             }
-            for record in values { merged[record.identityKey] = record }
+            for record in values { merged[record.exactKey] = record }
             try RatingHistoryStore.replace(Array(merged.values), in: archived)
             let row = chunks[key] ?? NSEntityDescription.insertNewObject(forEntityName: "RatingHistoryChunk", into: context)
             row.setValue(archived.identityKey, forKey: "identityKey")
@@ -177,8 +178,8 @@ enum StorageSchemaV7Migrator {
             request.predicate = NSPredicate(format: "identityKey IN %@", keys)
             let persisted = try verification.fetch(request)
             let decoded = try persisted.flatMap { try RatingHistoryStore.records(in: archiveValue($0)) }
-            let byKey = Dictionary(uniqueKeysWithValues: decoded.map { ($0.identityKey, $0) })
-            for original in expectedRecords where byKey[original.identityKey] != original {
+            let byKey = Dictionary(uniqueKeysWithValues: decoded.map { ($0.exactKey, $0) })
+            for original in expectedRecords where byKey[original.exactKey]?.isIdentical(to: original) != true {
                 throw RatingHistoryError.invalidArchive(original.identityKey)
             }
         }
@@ -201,8 +202,8 @@ enum StorageSchemaV7Migrator {
         let request = NSFetchRequest<NSManagedObject>(entityName: "RatingHistoryChunk")
         request.predicate = NSPredicate(format: "identityKey IN %@", pending.chunkKeys)
         let archived = try context.fetch(request).flatMap { try RatingHistoryStore.records(in: archiveValue($0)) }
-        let archivedKeys = Set(archived.map(\.identityKey))
-        guard pending.keys.allSatisfy({ archivedKeys.contains($0) }) else {
+        let archivedKeys = Set(archived.map(\.exactKey))
+        guard pending.keys.allSatisfy({ archivedKeys.contains(ExactText($0)) }) else {
             throw RatingHistoryError.invalidArchive("Pending source deletion")
         }
         if !pending.keys.isEmpty {

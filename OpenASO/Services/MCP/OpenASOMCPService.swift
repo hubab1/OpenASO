@@ -54,9 +54,18 @@ private struct OpenASOMCPHistoryCursor: Codable, Sendable {
   }
 }
 
-private struct OpenASOMCPRankingRefreshCommit: Sendable {
-  let result: OpenASOMCPKeywordRefreshResult
-  let enrichmentPageResults: [RankingRefreshPageResult]
+/// A stored screenshot and the page it belongs to.
+private struct StoredScreenshot {
+  let appStoreID: Int64
+  let storefront: String
+  let value: ListingScreenshot
+
+  var id: String { value.identityKey(appStoreID: appStoreID, storefront: storefront) }
+}
+
+private struct LocalizedPage {
+  let metadata: AppStorefrontMetadata
+  let listing: StorefrontListing
 }
 
 private enum OpenASOMCPHistoryCursorCodec {
@@ -174,10 +183,10 @@ actor OpenASOMCPRankingRefreshScheduler {
   }
 
   private let globalSweepInterval: UInt64
-  private var attemptsByIdentityKey: [String: Attempt] = [:]
-  private var attemptedIdentityKeysByAppStoreID: [Int64: Set<String>] = [:]
-  private var reservedIdentityKeys: Set<String> = []
-  private var identityKeysByReservationID: [UUID: Set<String>] = [:]
+  private var attemptsByIdentityKey: [ExactText: Attempt] = [:]
+  private var attemptedIdentityKeysByAppStoreID: [Int64: Set<ExactText>] = [:]
+  private var reservedIdentityKeys: Set<ExactText> = []
+  private var identityKeysByReservationID: [UUID: Set<ExactText>] = [:]
   private var nextAttemptSequence: UInt64 = 0
   private var reconciliationRequestCount: UInt64 = 0
   private var nextGlobalSweepToken: UInt64 = 0
@@ -195,11 +204,11 @@ actor OpenASOMCPRankingRefreshScheduler {
     limit: Int
   ) -> Reservation {
     let ordered = candidates
-      .filter { !reservedIdentityKeys.contains($0.request.identityKey) }
+      .filter { !reservedIdentityKeys.contains(ExactText($0.request.identityKey)) }
       .sorted { isHigherPriority($0, $1) }
     let selected = Array(ordered.prefix(max(0, limit)))
     let reservationID = UUID()
-    let identityKeys = Set(selected.map(\.request.identityKey))
+    let identityKeys = Set(selected.map { ExactText($0.request.identityKey) })
 
     if !identityKeys.isEmpty {
       reservedIdentityKeys.formUnion(identityKeys)
@@ -219,7 +228,7 @@ actor OpenASOMCPRankingRefreshScheduler {
     attemptedAt: Date
   ) throws {
     try Task.checkCancellation()
-    guard identityKeysByReservationID[reservation.id]?.contains(request.identityKey) == true else {
+    guard identityKeysByReservationID[reservation.id]?.contains(ExactText(request.identityKey)) == true else {
       return
     }
     attemptsByIdentityKey[request.identityKey] = Attempt(
@@ -228,7 +237,7 @@ actor OpenASOMCPRankingRefreshScheduler {
       sequence: takeNextAttemptSequence()
     )
     attemptedIdentityKeysByAppStoreID[reservation.appStoreID, default: []].insert(
-      request.identityKey
+      ExactText(request.identityKey)
     )
   }
 
@@ -261,8 +270,8 @@ actor OpenASOMCPRankingRefreshScheduler {
 
   func reconcile(
     appStoreID: Int64,
-    activeAppIdentityKeys: Set<String>,
-    activeGlobalIdentityKeys: Set<String>?,
+    activeAppIdentityKeys: Set<ExactText>,
+    activeGlobalIdentityKeys: Set<ExactText>?,
     globalSweepToken: UInt64?,
     attemptsBefore boundary: UInt64
   ) {
@@ -307,7 +316,7 @@ actor OpenASOMCPRankingRefreshScheduler {
     attemptsByIdentityKey.count
   }
 
-  private func removeAttempts<S: Sequence>(_ identityKeys: S) where S.Element == String {
+  private func removeAttempts<S: Sequence>(_ identityKeys: S) where S.Element == ExactText {
     for identityKey in identityKeys {
       guard let attempt = attemptsByIdentityKey.removeValue(forKey: identityKey) else { continue }
       attemptedIdentityKeysByAppStoreID[attempt.appStoreID]?.remove(identityKey)
@@ -323,7 +332,7 @@ actor OpenASOMCPRankingRefreshScheduler {
 
     switch (lhsRecency, rhsRecency) {
     case (nil, nil):
-      return lhs.request.identityKey < rhs.request.identityKey
+      return ExactText(lhs.request.identityKey) < ExactText(rhs.request.identityKey)
     case (nil, _):
       return true
     case (_, nil):
@@ -342,7 +351,7 @@ actor OpenASOMCPRankingRefreshScheduler {
           return lhsSequence < rhsSequence
         }
       }
-      return lhs.identityKey < rhs.identityKey
+      return ExactText(lhs.identityKey) < ExactText(rhs.identityKey)
     }
   }
 
@@ -432,9 +441,9 @@ final class OpenASOMCPService: Sendable {
     static let maximumHistoryResultLimit = 100
     static let maximumHistoryParentRows = 50
     static let maximumHistoryRankedAppRows = 500
-    static let maximumHistoryStoredRankedAppScanRows = 10_000
     static let defaultKeywordRefreshTrackLimit = 20
     static let maximumKeywordRefreshTrackLimit = 25
+    static let rankingPersistenceBatchSize = 4
     static let keywordVerificationSearchBudget = 16
     static let rankingSearchTimeoutSeconds: UInt64 = 20
     static let rankingSearchTimeoutNanoseconds = rankingSearchTimeoutSeconds * 1_000_000_000
@@ -690,65 +699,35 @@ final class OpenASOMCPService: Sendable {
 
   private static func trackedRankedApps(
     snapshots: [TrackedKeywordDailyRanking],
-    tracksByIdentityKey: [String: TrackedAppKeyword],
     limit: Int,
     in modelContext: ModelContext
-  ) throws -> [String: BoundedHistoryRankedApps] {
+  ) throws -> [ExactText: BoundedHistoryRankedApps] {
     guard !snapshots.isEmpty else { return [:] }
-    _ = tracksByIdentityKey
     let snapshotKeys = snapshots.map(\.snapshotKey)
-    let links = try modelContext.fetch(
-      FetchDescriptor<TrackedRankingCrawlLink>(
-        predicate: #Predicate { link in
-          snapshotKeys.contains(link.snapshotKey)
-        }
-      )
+    var descriptor = FetchDescriptor<TrackedRankingCrawlLink>(
+      predicate: #Predicate { link in
+        snapshotKeys.contains(link.snapshotKey)
+      }
     )
-    let matchingCrawlKeyBySnapshotKey = Dictionary(
-      uniqueKeysWithValues: links.map { ($0.snapshotKey, $0.crawl.observationKey) }
-    )
-    let crawlAppsByKey = try crawlRankedApps(
-      crawlKeys: Array(Set(matchingCrawlKeyBySnapshotKey.values)),
-      limit: limit,
-      in: modelContext
-    )
-    return matchingCrawlKeyBySnapshotKey.reduce(
-      into: [String: BoundedHistoryRankedApps]()
-    ) { result, entry in
-      result[entry.key] = crawlAppsByKey[entry.value]
+    descriptor.relationshipKeyPathsForPrefetching = [\.crawl]
+    let links = try modelContext.fetch(descriptor)
+    let crawlAppsByKey = try crawlRankedApps(crawls: links.map(\.crawl), limit: limit, in: modelContext)
+    return links.reduce(into: [:]) { result, link in
+      result[link.snapshotKey] = crawlAppsByKey[link.crawl.observationKey]
     }
   }
 
   private static func crawlRankedApps(
-    crawlKeys: [String],
+    crawls: [RankingCrawlRecord],
     limit: Int,
     in modelContext: ModelContext
-  ) throws -> [String: BoundedHistoryRankedApps] {
-    guard !crawlKeys.isEmpty else { return [:] }
-    var descriptor = FetchDescriptor<RankingFact>(
-      predicate: #Predicate { result in
-        crawlKeys.contains(result.observation.observationKey)
-      },
-      sortBy: [
-        SortDescriptor(\RankingFact.observation.observationKey, comparator: .lexical, order: .forward),
-        SortDescriptor(\.position, order: .forward),
-        SortDescriptor(\.appStoreID, order: .forward),
-      ]
-    )
-    descriptor.fetchLimit = ResponseLimits.maximumHistoryStoredRankedAppScanRows + 1
-    let results = try modelContext.fetch(descriptor)
-    guard results.count <= ResponseLimits.maximumHistoryStoredRankedAppScanRows else {
-      throw OpenASOError.providerUnavailable(
-        "Stored ranking results are too large for one response. Narrow the filters or page size."
+  ) throws -> [ExactText: BoundedHistoryRankedApps] {
+    let lists = try RankingResultStore.lists(of: crawls, limit: limit, in: modelContext)
+    return lists.reduce(into: [:]) { result, entry in
+      result[entry.key] = BoundedHistoryRankedApps(
+        items: entry.value.apps.map { Self.storedRankedApp($0, observationKey: entry.key.value) },
+        total: entry.value.appCount
       )
-    }
-    return results.reduce(into: [:]) { grouped, result in
-      var rankedApps = grouped[result.crawlKey] ?? BoundedHistoryRankedApps()
-      rankedApps.total += 1
-      if rankedApps.items.count < limit {
-        rankedApps.items.append(Self.storedRankedApp(result))
-      }
-      grouped[result.crawlKey] = rankedApps
     }
   }
 
@@ -765,28 +744,32 @@ final class OpenASOMCPService: Sendable {
             SortDescriptor(\.createdAt, order: .forward),
           ]
         ))
-      var summaries =
-        trackedApps
-        .filter { trackedApp in
-          guard let folder else { return true }
-          return trackedApp.folder?.name.localizedCaseInsensitiveCompare(folder) == .orderedSame
-        }
-        .map { Self.appSummary(trackedApp: $0) }
-
-      if includeUntrackedCatalogApps {
-        let trackedIDs = Set(trackedApps.map(\.appStoreID))
-        let storeApps = try modelContext.fetch(
-          FetchDescriptor<StoreApp>(
-            sortBy: [SortDescriptor(\.name, order: .forward)]
-          ))
-        summaries +=
-          storeApps
-          .filter { !trackedIDs.contains($0.appStoreID) }
-          .map { Self.appSummary(storeApp: $0, trackedApp: nil) }
+      let listedApps = trackedApps.filter { trackedApp in
+        guard let folder else { return true }
+        return trackedApp.folder?.name.localizedCaseInsensitiveCompare(folder) == .orderedSame
+      }
+      var total = listedApps.count
+      var items = try listedApps.dropFirst(page.offset).prefix(page.limit).map {
+        try Self.appSummary(trackedApp: $0, in: modelContext)
       }
 
-      let total = summaries.count
-      let items = Array(summaries.dropFirst(page.offset).prefix(page.limit))
+      if includeUntrackedCatalogApps {
+        let trackedIDs = trackedApps.map(\.appStoreID)
+        let isUntracked = #Predicate<StoreApp> { !trackedIDs.contains($0.appStoreID) }
+        total += try modelContext.fetchCount(FetchDescriptor(predicate: isUntracked))
+        if items.count < page.limit {
+          var descriptor = FetchDescriptor(
+            predicate: isUntracked,
+            sortBy: [SortDescriptor(\.name, order: .forward), SortDescriptor(\.appStoreID)]
+          )
+          descriptor.fetchOffset = max(0, page.offset - listedApps.count)
+          descriptor.fetchLimit = page.limit - items.count
+          items += try modelContext.fetch(descriptor).map {
+            try Self.appSummary(storeApp: $0, trackedApp: nil, in: modelContext)
+          }
+        }
+      }
+
       return OpenASOMCPPage(
         items: items,
         nextCursor: OpenASOMCPValidation.nextCursor(
@@ -904,7 +887,7 @@ final class OpenASOMCPService: Sendable {
       }
 
       return OpenASOMCPAddTrackedAppResult(
-        app: Self.appSummary(trackedApp: trackedApp),
+        app: try Self.appSummary(trackedApp: trackedApp, in: modelContext),
         summary: summary
       )
     }
@@ -918,27 +901,31 @@ final class OpenASOMCPService: Sendable {
         throw OpenASOError.appNotFound
       }
       let trackedApp = try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext)
-      let app = Self.appSummary(storeApp: storeApp, trackedApp: trackedApp)
-      let metadata = storeApp.storefrontMetadata
-        .sorted { $0.storefront < $1.storefront }
-        .prefix(ResponseLimits.overviewStorefrontMetadata)
-        .map {
-          Self.storefrontMetadata(
-            $0,
-            descriptionLimit: ResponseLimits.overviewDescriptionCharacters,
-            releaseNotesLimit: ResponseLimits.overviewReleaseNotesCharacters
-          )
-        }
-      let ratings = storeApp.storefrontLatest
-        .sorted { $0.storefront < $1.storefront }
-        .prefix(ResponseLimits.overviewRatings)
-        .map(Self.ratingSummary)
-      let reviews = Self.reviewSummary(reviews: storeApp.reviews)
+      let app = try Self.appSummary(storeApp: storeApp, trackedApp: trackedApp, in: modelContext)
+      let listings = try StorefrontListingStore.listings(appStoreID: appStoreID, in: modelContext)
+      var metadataDescriptor = FetchDescriptor<AppStorefrontMetadata>(
+        predicate: #Predicate { $0.appStoreID == appStoreID },
+        sortBy: [SortDescriptor(\.storefront, comparator: .lexical)]
+      )
+      metadataDescriptor.fetchLimit = ResponseLimits.overviewStorefrontMetadata
+      let metadata = try modelContext.fetch(metadataDescriptor).map {
+        Self.storefrontMetadata(
+          $0,
+          listing: listings[$0.storefront],
+          descriptionLimit: ResponseLimits.overviewDescriptionCharacters,
+          releaseNotesLimit: ResponseLimits.overviewReleaseNotesCharacters
+        )
+      }
+      var ratingDescriptor = FetchDescriptor<LatestAppRating>(
+        predicate: #Predicate { $0.appStoreID == appStoreID },
+        sortBy: [SortDescriptor(\.storefront, comparator: .lexical)]
+      )
+      ratingDescriptor.fetchLimit = ResponseLimits.overviewRatings
+      let ratings = try modelContext.fetch(ratingDescriptor).map(Self.ratingSummary)
+      let reviews = try Self.reviewSummary(appStoreID: appStoreID, in: modelContext)
       let keywords =
-        trackedApp.map { Self.keywordOverviewSummary(tracks: $0.keywordTracks) }
-        ?? OpenASOMCPKeywordOverviewSummary(totalCount: 0, storefronts: [], latestRefreshAt: nil)
-      let screenshots = Self.screenshotSummary(
-        screenshots: storeApp.storefrontMetadata.flatMap(\.screenshots))
+        Self.keywordOverviewSummary(tracks: try Self.trackedKeywords(ofApp: appStoreID, in: modelContext))
+      let screenshots = Self.screenshotSummary(listings: listings)
       let competitors = try Self.deriveCompetitors(
         appStoreID: appStoreID,
         storefronts: [],
@@ -980,25 +967,36 @@ final class OpenASOMCPService: Sendable {
     page: OpenASOMCPPageRequest = OpenASOMCPPageRequest(limit: nil, cursor: nil)
   ) async throws -> OpenASOMCPPage<OpenASOMCPReview> {
     let appStoreID = try OpenASOMCPValidation.appStoreID(appStoreID)
-    let storefronts = Set(try OpenASOMCPValidation.storefronts(storefronts))
+    let storefronts = try OpenASOMCPValidation.storefronts(storefronts)
+    let keys = StoredKeyRange(childrenOf: String(appStoreID))
+    let (firstKey, endKey) = (keys.first, keys.end)
+    let includesEveryStorefront = storefronts.isEmpty
+    let includesEveryVersion = version == nil
+    let (lowestRating, highestRating) = (ratingMin ?? .min, ratingMax ?? .max)
+    let (earliestDate, latestDate) = (dateFrom ?? .distantPast, dateTo ?? .distantFuture)
     return try await backgroundModelStore.read { modelContext in
-      let descriptor = FetchDescriptor<AppStorefrontReview>(
-        predicate: #Predicate { review in
-          review.appStoreID == appStoreID
-        },
-        sortBy: [SortDescriptor(\.reviewedAt, order: .reverse)]
-      )
-      let filtered = try modelContext.fetch(descriptor).filter { review in
-        if !storefronts.isEmpty && !storefronts.contains(review.storefront) { return false }
-        if let ratingMin, review.rating < ratingMin { return false }
-        if let ratingMax, review.rating > ratingMax { return false }
-        if let version, review.version != version { return false }
-        if let dateFrom, review.reviewedAt < dateFrom { return false }
-        if let dateTo, review.reviewedAt > dateTo { return false }
-        return true
+      // One predicate for all of this takes the compiler too long.
+      let isInRange = #Predicate<AppStorefrontReview> { review in
+        review.reviewKey >= firstKey && review.reviewKey < endKey
+          && review.rating >= lowestRating && review.rating <= highestRating
+          && review.reviewedAt >= earliestDate && review.reviewedAt <= latestDate
       }
-      let total = filtered.count
-      let items = Array(filtered.dropFirst(page.offset).prefix(page.limit)).map(Self.review)
+      let isListed = #Predicate<AppStorefrontReview> { review in
+        isInRange.evaluate(review)
+          && (includesEveryStorefront || storefronts.contains(review.storefront))
+          && (includesEveryVersion || review.version == version)
+      }
+      var descriptor = FetchDescriptor(
+        predicate: isListed,
+        sortBy: [
+          SortDescriptor(\.reviewedAt, order: .reverse),
+          SortDescriptor(\.reviewKey, comparator: .lexical),
+        ]
+      )
+      descriptor.fetchOffset = page.offset
+      descriptor.fetchLimit = page.limit
+      let total = try modelContext.fetchCount(FetchDescriptor(predicate: isListed))
+      let items = try modelContext.fetch(descriptor).map(Self.review)
       return OpenASOMCPPage(
         items: items,
         nextCursor: OpenASOMCPValidation.nextCursor(
@@ -1036,22 +1034,10 @@ final class OpenASOMCPService: Sendable {
         if let platform, track.platform != platform { return false }
         return true
       }
-      let metricsByQueryKey = try Self.metricsByQueryKey(
-        queryKeys: Array(Set(tracks.map(\.queryKey))),
-        in: modelContext
-      )
-      let refreshStatuses = try TrackedKeywordRefreshStatusStore.snapshots(
-        for: tracks.map(\.identityKey),
-        in: modelContext
-      )
       let total = tracks.count
-      let items = Array(tracks.dropFirst(page.offset).prefix(page.limit)).map {
-        Self.keywordSummary(
-          track: $0,
-          metrics: metricsByQueryKey[$0.queryKey],
-          refreshStatus: refreshStatuses[$0.identityKey]
-        )
-      }
+      let items = try Self.keywordSummaries(
+        for: Array(tracks.dropFirst(page.offset).prefix(page.limit)), in: modelContext
+      )
       return OpenASOMCPPage(
         items: items,
         nextCursor: OpenASOMCPValidation.nextCursor(
@@ -1117,7 +1103,7 @@ final class OpenASOMCPService: Sendable {
       expectedScope: scope
     )
 
-    return try await backgroundModelStore.read { modelContext in
+    return try await backgroundModelStore.readTransaction { modelContext in
       let trackDescriptor = FetchDescriptor<TrackedAppKeyword>(
         predicate: #Predicate { track in
           track.appStoreID == appStoreID
@@ -1133,30 +1119,32 @@ final class OpenASOMCPService: Sendable {
         if let queryKey, track.queryKey.lowercased() != queryKey { return false }
         return true
       }
-      let tracksByIdentityKey = Dictionary(uniqueKeysWithValues: tracks.map { ($0.identityKey, $0) })
-      let trackIdentityKeys = Array(tracksByIdentityKey.keys)
+      let tracksByIdentityKey = Dictionary(uniqueKeysWithValues: tracks.map { (ExactText($0.identityKey), $0) })
+      let trackIdentityKeys = tracks.map(\.identityKey)
       guard !trackIdentityKeys.isEmpty else {
         return OpenASOMCPPage(items: [], nextCursor: nil, total: 0)
       }
 
       let minimumDate = dateFrom ?? .distantPast
       let maximumDate = dateTo ?? .distantFuture
-      let countPredicate = #Predicate<TrackedKeywordDailyRanking> { snapshot in
-        trackIdentityKeys.contains(snapshot.trackIdentityKey)
+      let keys = StoredKeyRange(
+        childrenOf: trackIdentityKeys.count == 1 ? trackIdentityKeys[0] : "\(appStoreID)")
+      let (firstKey, endKey) = (keys.first, keys.end)
+      let isInScope = #Predicate<TrackedKeywordDailyRanking> { snapshot in
+        snapshot.snapshotKey >= firstKey && snapshot.snapshotKey < endKey
+          && trackIdentityKeys.contains(snapshot.trackIdentityKey)
           && snapshot.searchedAt >= minimumDate
           && snapshot.searchedAt <= maximumDate
       }
       let total = try modelContext.fetchCount(
-        FetchDescriptor<TrackedKeywordDailyRanking>(predicate: countPredicate)
+        FetchDescriptor<TrackedKeywordDailyRanking>(predicate: isInScope)
       )
       let hasCursor = historyCursor != nil
       let cursorTimestamp = historyCursor?.timestamp ?? .distantFuture
       let cursorTieKey = historyCursor?.tieKey ?? ""
       var snapshotDescriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
         predicate: #Predicate { snapshot in
-          trackIdentityKeys.contains(snapshot.trackIdentityKey)
-            && snapshot.searchedAt >= minimumDate
-            && snapshot.searchedAt <= maximumDate
+          isInScope.evaluate(snapshot)
             && (!hasCursor
               || snapshot.searchedAt < cursorTimestamp
               || (snapshot.searchedAt == cursorTimestamp && snapshot.snapshotKey > cursorTieKey))
@@ -1178,7 +1166,6 @@ final class OpenASOMCPService: Sendable {
       )
       let rankedAppsBySnapshotKey = try Self.trackedRankedApps(
         snapshots: pageSlice.rows,
-        tracksByIdentityKey: tracksByIdentityKey,
         limit: resultLimit,
         in: modelContext
       )
@@ -1252,7 +1239,7 @@ final class OpenASOMCPService: Sendable {
       expectedScope: scope
     )
 
-    return try await backgroundModelStore.read { modelContext in
+    return try await backgroundModelStore.readTransaction { modelContext in
       let trackDescriptor = FetchDescriptor<TrackedAppKeyword>(
         predicate: #Predicate { track in
           track.appStoreID == appStoreID
@@ -1268,7 +1255,7 @@ final class OpenASOMCPService: Sendable {
         if let queryKey, track.queryKey.lowercased() != queryKey { return false }
         return true
       }
-      let queryKeys = Array(Set(tracks.map(\.queryKey)))
+      let queryKeys = Set(tracks.map { ExactText($0.queryKey) }).map(\.value)
       guard !queryKeys.isEmpty else {
         return OpenASOMCPPage(items: [], nextCursor: nil, total: 0)
       }
@@ -1276,24 +1263,21 @@ final class OpenASOMCPService: Sendable {
       let minimumDate = dateFrom ?? .distantPast
       let maximumDate = dateTo ?? .distantFuture
       let recoveryPrefix = RankingCrawlRecord.trackedRecoveryObservationKeyPrefix
-      let countPredicate = #Predicate<RankingCrawlRecord> { crawl in
+      let isInScope = #Predicate<RankingCrawlRecord> { crawl in
         queryKeys.contains(crawl.queryKey)
           && crawl.observedAt >= minimumDate
           && crawl.observedAt <= maximumDate
           && !crawl.observationKey.starts(with: recoveryPrefix)
       }
       let total = try modelContext.fetchCount(
-        FetchDescriptor<RankingCrawlRecord>(predicate: countPredicate)
+        FetchDescriptor<RankingCrawlRecord>(predicate: isInScope)
       )
       let hasCursor = historyCursor != nil
       let cursorTimestamp = historyCursor?.timestamp ?? .distantFuture
       let cursorTieKey = historyCursor?.tieKey ?? ""
       var crawlDescriptor = FetchDescriptor<RankingCrawlRecord>(
         predicate: #Predicate { crawl in
-          queryKeys.contains(crawl.queryKey)
-            && crawl.observedAt >= minimumDate
-            && crawl.observedAt <= maximumDate
-            && !crawl.observationKey.starts(with: recoveryPrefix)
+          isInScope.evaluate(crawl)
             && (!hasCursor
               || crawl.observedAt < cursorTimestamp
               || (crawl.observedAt == cursorTimestamp && crawl.observationKey > cursorTieKey))
@@ -1314,7 +1298,7 @@ final class OpenASOMCPService: Sendable {
         tieKey: \.observationKey
       )
       let rankedAppsByCrawlKey = try Self.crawlRankedApps(
-        crawlKeys: pageSlice.rows.map(\.observationKey),
+        crawls: pageSlice.rows,
         limit: resultLimit,
         in: modelContext
       )
@@ -1642,11 +1626,17 @@ final class OpenASOMCPService: Sendable {
     )
     let contexts: [String: KeywordAppContext] = try await backgroundModelStore.read { modelContext in
       guard let app = try Self.fetchStoreApp(appStoreID: appStoreID, in: modelContext) else { return [:] }
-      return Dictionary(uniqueKeysWithValues: Set(page.items.map(\.storefront)).map { storefront in
-        let localized = app.storefrontMetadata.first { $0.storefront == storefront }
+      let storefronts = Set(page.items.map(\.storefront))
+      let metadata = try Self.storefrontMetadata(
+        appStoreID: appStoreID, storefronts: Array(storefronts), in: modelContext
+      )
+      let listings = try StorefrontListingStore.listings(of: Array(metadata.values), in: modelContext)
+      return Dictionary(uniqueKeysWithValues: storefronts.map { storefront in
+        let localized = metadata[storefront]
+        let description = localized.flatMap { listings[$0.identityKey]?.descriptionText }
         return (storefront, KeywordAppContext(
           name: localized?.name ?? app.name,
-          featureText: [localized?.subtitle ?? app.subtitle, localized?.descriptionText].compactMap { $0 }.joined(separator: " "),
+          featureText: [localized?.subtitle ?? app.subtitle, description].compactMap { $0 }.joined(separator: " "),
           locale: localized?.servedLanguageCode ?? localized?.storefrontLanguageCode ?? "und"
         ))
       })
@@ -1693,54 +1683,21 @@ final class OpenASOMCPService: Sendable {
     }
 
     return try await backgroundModelStore.write { modelContext in
-      guard let trackedApp = try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext)
-      else {
+      guard try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext) != nil else {
         throw OpenASOError.appNotFound
       }
-
-      let existingKeys = Set(trackedApp.keywordTracks.map(\.identityKey))
-      var mutableExistingKeys = existingKeys
-      var insertedTracks: [TrackedAppKeyword] = []
-      var skipped: [OpenASOMCPSkippedKeyword] = []
-
-      for storefront in storefronts {
-        for keyword in keywords {
-          let identityKey = TrackedAppKeyword.makeIdentityKey(
-            appStoreID: appStoreID,
-            term: keyword,
-            storefront: storefront,
-            platform: platform
-          )
-          guard !mutableExistingKeys.contains(identityKey) else {
-            skipped.append(
-              OpenASOMCPSkippedKeyword(
-                keyword: keyword,
-                storefront: storefront,
-                platform: platform.rawValue,
-                reason: "already_tracked"
-              ))
-            continue
-          }
-
-          let query = try KeywordQuery.fetchOrInsert(
-            term: keyword,
-            storefront: storefront,
-            platform: platform,
-            in: modelContext
-          )
-          let track = TrackedAppKeyword(
-            term: keyword,
-            storefront: storefront,
-            platform: platform,
-            trackedApp: trackedApp,
-            query: query
-          )
-          trackedApp.keywordTracks.append(track)
-          modelContext.insert(track)
-          insertedTracks.append(track)
-          mutableExistingKeys.insert(identityKey)
-        }
+      let candidates = storefronts.flatMap { storefront in
+        keywords.map { AddKeywordsQueryResolver.Candidate(term: $0, storefront: storefront, platform: platform) }
       }
+      let insertedTracks = try TrackedKeywordWriter.add(candidates, toApp: appStoreID, in: modelContext)
+      var insertedKeys = Set(insertedTracks.map(\.identityKey))
+      let skipped = candidates
+        .filter { insertedKeys.remove($0.trackIdentityKey(appStoreID: appStoreID)) == nil }
+        .map {
+          OpenASOMCPSkippedKeyword(
+            keyword: $0.term, storefront: $0.storefront, platform: $0.platform.rawValue, reason: "already_tracked"
+          )
+        }
 
       let metrics = try Self.metricsByQueryKey(
         queryKeys: insertedTracks.map(\.queryKey),
@@ -1755,7 +1712,7 @@ final class OpenASOMCPService: Sendable {
           failed: 0
         ),
         inserted: insertedTracks.map {
-          Self.keywordSummary(track: $0, metrics: metrics[$0.queryKey])
+          Self.keywordSummary(track: $0, recentRankings: [], metrics: metrics[$0.queryKey])
         },
         skipped: skipped
       )
@@ -1773,40 +1730,37 @@ final class OpenASOMCPService: Sendable {
       throw OpenASOError.providerUnavailable("Provide 1...50 keywords and 1...3 explicit storefronts to untrack.")
     }
     return try await backgroundModelStore.write { modelContext in
-      guard let app = try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext) else {
+      guard try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext) != nil else {
         throw OpenASOError.appNotFound
       }
-      var removed: [OpenASOMCPRemovedKeyword] = []
+      let tracks = Dictionary(grouping: try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+        predicate: #Predicate { $0.appStoreID == appStoreID }
+      )), by: \.identityKey)
+      var removed: [TrackedAppKeyword] = []
       var skipped: [OpenASOMCPSkippedKeyword] = []
-      let tracks = Dictionary(uniqueKeysWithValues: app.keywordTracks.map { ($0.identityKey, $0) })
       for storefront in storefronts {
         for keyword in keywords {
           try Task.checkCancellation()
           let identity = TrackedAppKeyword.makeIdentityKey(appStoreID: appStoreID, term: keyword,
                                                          storefront: storefront, platform: platform)
-          guard let track = tracks[identity] else {
+          guard let matches = tracks[identity] else {
             skipped.append(.init(keyword: keyword, storefront: storefront, platform: platform.rawValue,
                                  reason: "not_tracked"))
             continue
           }
-          removed.append(.init(keyword: track.term, storefront: track.storefront, platform: track.platformRaw))
-          // Sweep deterministic keys rather than relationships, which can omit
-          // orphaned legacy rows. Shared crawls/facts/query metrics are retained.
-          let prefix = identity + "::"
-          try modelContext.delete(model: TrackedKeywordRankedResult.self, where: #Predicate { $0.snapshotKey.starts(with: prefix) })
-          try modelContext.delete(model: TrackedRankingCrawlLink.self, where: #Predicate { $0.snapshotKey.starts(with: prefix) })
-          try modelContext.delete(model: TrackedKeywordDailyRanking.self, where: #Predicate { $0.trackIdentityKey == identity })
-          try modelContext.delete(model: TrackedKeywordRefreshStatus.self, where: #Predicate { $0.trackIdentityKey == identity })
-          try modelContext.delete(model: TrackedAppKeywordRefreshAttempt.self, where: #Predicate { $0.trackIdentityKey == identity })
-          app.keywordTracks.removeAll { $0.identityKey == identity }
-          modelContext.delete(track)
+          removed += matches
         }
       }
-      try Task.checkCancellation()
       var summary = OpenASOMCPMutationSummary.empty
       summary.removed = removed.count
       summary.skipped = skipped.count
-      return .init(summary: summary, removed: removed, skipped: skipped)
+      let result = OpenASOMCPRemoveKeywordsResult(
+        summary: summary,
+        removed: removed.map { .init(keyword: $0.term, storefront: $0.storefront, platform: $0.platformRaw) },
+        skipped: skipped
+      )
+      try TrackedKeywordWriter.delete(removed, in: modelContext)
+      return result
     }
   }
 
@@ -1829,27 +1783,12 @@ final class OpenASOMCPService: Sendable {
     )
 
     return try await backgroundModelStore.write { modelContext in
-      var descriptor = FetchDescriptor<TrackedAppKeyword>(
-        predicate: #Predicate { track in
-          track.identityKey == identityKey
-        }
-      )
-      descriptor.fetchLimit = 1
-      guard let track = try modelContext.fetch(descriptor).first else {
+      guard let track = try Self.fetchTrackedKeyword(identityKey: identityKey, in: modelContext) else {
         throw OpenASOError.appNotFound
       }
       track.notes = notes
-      let metrics = try Self.metricsByQueryKey(queryKeys: [track.queryKey], in: modelContext)
-      let refreshStatus = try TrackedKeywordRefreshStatusStore.snapshot(
-        for: track,
-        in: modelContext
-      )
       return OpenASOMCPKeywordNotesResult(
-        track: Self.keywordSummary(
-          track: track,
-          metrics: metrics[track.queryKey],
-          refreshStatus: refreshStatus
-        ),
+        track: try Self.keywordSummaries(for: [track], in: modelContext)[0],
         summary: OpenASOMCPMutationSummary(
           inserted: 0,
           updated: 1,
@@ -1871,21 +1810,9 @@ final class OpenASOMCPService: Sendable {
     let storefronts = Set(try OpenASOMCPValidation.storefronts(storefronts))
     let platform = try platform.map(OpenASOMCPValidation.platform)
     return try await backgroundModelStore.read { modelContext in
-      let descriptor = FetchDescriptor<AppStoreScreenshot>(
-        predicate: #Predicate { screenshot in
-          screenshot.appStoreID == appStoreID
-        },
-        sortBy: [
-          SortDescriptor(\.storefront, order: .forward),
-          SortDescriptor(\.platformRaw, order: .forward),
-          SortDescriptor(\.sortOrder, order: .forward),
-        ]
+      let screenshots = try Self.storedScreenshots(
+        appStoreID: appStoreID, storefronts: storefronts, platform: platform, in: modelContext
       )
-      let screenshots = try modelContext.fetch(descriptor).filter { screenshot in
-        if !storefronts.isEmpty && !storefronts.contains(screenshot.storefront) { return false }
-        if let platform, screenshot.platformRaw != platform.rawValue { return false }
-        return true
-      }
       let total = screenshots.count
       let items = Array(screenshots.dropFirst(page.offset).prefix(page.limit)).map(Self.screenshot)
       return OpenASOMCPPage(
@@ -1920,21 +1847,9 @@ final class OpenASOMCPService: Sendable {
         throw OpenASOError.appNotFound
       }
 
-      let descriptor = FetchDescriptor<AppStoreScreenshot>(
-        predicate: #Predicate { screenshot in
-          screenshot.appStoreID == appStoreID
-        },
-        sortBy: [
-          SortDescriptor(\.storefront, order: .forward),
-          SortDescriptor(\.platformRaw, order: .forward),
-          SortDescriptor(\.sortOrder, order: .forward),
-        ]
-      )
-      return try modelContext.fetch(descriptor).compactMap { screenshot -> ScreenshotDownloadJob? in
-        if !storefronts.isEmpty && !storefronts.contains(screenshot.storefront) { return nil }
-        if let platform, screenshot.platformRaw != platform.rawValue { return nil }
-        return Self.screenshotDownloadJob(screenshot: screenshot, appName: storeApp.name)
-      }
+      return try Self.storedScreenshots(
+        appStoreID: appStoreID, storefronts: storefronts, platform: platform, in: modelContext
+      ).map { Self.screenshotDownloadJob($0, appName: storeApp.name) }
     }
 
     let result = await screenshotDownloadService.download(
@@ -2389,8 +2304,8 @@ final class OpenASOMCPService: Sendable {
     let candidateBatch: (
       candidates: [OpenASOMCPRankingRefreshScheduler.Candidate],
       totalCount: Int,
-      activeAppIdentityKeys: Set<String>,
-      activeGlobalIdentityKeys: Set<String>?
+      activeAppIdentityKeys: Set<ExactText>,
+      activeGlobalIdentityKeys: Set<ExactText>?
     )
     do {
       candidateBatch = try await backgroundModelStore.write { modelContext in
@@ -2400,32 +2315,32 @@ final class OpenASOMCPService: Sendable {
           }
         )
         let appTracks = try modelContext.fetch(descriptor)
-        let activeAppIdentityKeys = Set(appTracks.map(\.identityKey))
+        let activeAppIdentityKeys = Set(appTracks.map { ExactText($0.identityKey) })
         let matches = appTracks.filter { track in
           if !storefronts.isEmpty && !storefronts.contains(track.storefront) { return false }
           if let platform, track.platform != platform { return false }
           return true
         }
 
-        let activeGlobalIdentityKeys: Set<String>?
+        let activeGlobalIdentityKeys: Set<ExactText>?
         let attemptsForApp: [TrackedAppKeywordRefreshAttempt]
         if reconciliationPlan.includesGlobalSweep {
           var activeIdentityDescriptor = FetchDescriptor<TrackedAppKeyword>()
           activeIdentityDescriptor.propertiesToFetch = [\.identityKey]
           let globalIdentityKeys = Set(
-            try modelContext.fetch(activeIdentityDescriptor).map(\.identityKey)
+            try modelContext.fetch(activeIdentityDescriptor).map { ExactText($0.identityKey) }
           )
           activeGlobalIdentityKeys = globalIdentityKeys
 
           let allAttempts = try modelContext.fetch(
             FetchDescriptor<TrackedAppKeywordRefreshAttempt>()
           )
-          for attempt in allAttempts where !globalIdentityKeys.contains(attempt.trackIdentityKey) {
+          for attempt in allAttempts where !globalIdentityKeys.contains(ExactText(attempt.trackIdentityKey)) {
             modelContext.delete(attempt)
           }
           attemptsForApp = allAttempts.filter {
             $0.appStoreID == appStoreID
-              && activeAppIdentityKeys.contains($0.trackIdentityKey)
+              && activeAppIdentityKeys.contains(ExactText($0.trackIdentityKey))
           }
         } else {
           activeGlobalIdentityKeys = nil
@@ -2435,17 +2350,17 @@ final class OpenASOMCPService: Sendable {
             }
           )
           let appAttempts = try modelContext.fetch(attemptDescriptor)
-          for attempt in appAttempts where !activeAppIdentityKeys.contains(attempt.trackIdentityKey) {
+          for attempt in appAttempts where !activeAppIdentityKeys.contains(ExactText(attempt.trackIdentityKey)) {
             modelContext.delete(attempt)
           }
           attemptsForApp = appAttempts.filter {
-            activeAppIdentityKeys.contains($0.trackIdentityKey)
+            activeAppIdentityKeys.contains(ExactText($0.trackIdentityKey))
           }
         }
 
         let durableAttemptDateByIdentityKey = Dictionary(
           uniqueKeysWithValues: attemptsForApp.map {
-            ($0.trackIdentityKey, $0.lastRankingRefreshAttemptAt)
+            (ExactText($0.trackIdentityKey), $0.lastRankingRefreshAttemptAt)
           }
         )
         return (
@@ -2533,34 +2448,29 @@ final class OpenASOMCPService: Sendable {
       }
       try Task.checkCancellation()
 
+      // Every page is complete in itself. Short transactions let the app and
+      // other processes write in between.
       let fetchedResults = fetched
-      let commit = try await backgroundModelStore.write { modelContext in
-        var outcomes: [OpenASOMCPKeywordRefreshOutcome] = []
-        var enrichmentPageResults: [RankingRefreshPageResult] = []
-        for item in fetchedResults {
-          if let page = item.page, let observedAt = item.fetchedAt {
-            let track: TrackedAppKeyword
-            if let rankingRefreshCoordinator {
-              let pageResult = RankingRefreshPageResult(
-                request: item.request,
-                page: page,
-                searchedAt: observedAt,
-                observedHour: nil,
-                submissionCount: 0,
-                winningCount: 0,
-                confidence: nil
-              )
-              let persistence = try rankingRefreshCoordinator.persistRankingPageTransaction(
-                pageResult,
-                in: modelContext,
-                rebuildDerivedStats: true
-              )
-              track = persistence.snapshot.keywordTrack
-              if persistence.appliedSharedObservation {
-                enrichmentPageResults.append(persistence.canonicalPageResult)
+      for batch in fetchedResults.batches(of: ResponseLimits.rankingPersistenceBatchSize) {
+        let enrichmentPageResults = try await backgroundModelStore.write { modelContext in
+          try batch.compactMap { item -> RankingRefreshPageResult? in
+            guard let page = item.page, let observedAt = item.fetchedAt else {
+              if let error = item.error,
+                let track = try Self.fetchTrackedKeyword(
+                  identityKey: item.request.identityKey, in: modelContext)
+              {
+                try TrackedKeywordRefreshStatusStore.set(
+                  "Ranking failed to refresh. \(error.localizedDescription)",
+                  domain: .ranking,
+                  for: track,
+                  updatedAt: now(),
+                  in: modelContext
+                )
               }
-            } else {
-              track = try Self.persistRankingPage(
+              return nil
+            }
+            guard let rankingRefreshCoordinator else {
+              try Self.persistRankingPage(
                 page,
                 request: item.request,
                 appStoreID: appStoreID,
@@ -2568,80 +2478,67 @@ final class OpenASOMCPService: Sendable {
                 appCatalogService: appCatalogService,
                 in: modelContext
               )
+              return nil
             }
-            let metrics = try Self.metricsByQueryKey(queryKeys: [track.queryKey], in: modelContext)
-            let refreshStatus = try TrackedKeywordRefreshStatusStore.snapshot(
-              for: track,
-              in: modelContext
+            let persistence = try rankingRefreshCoordinator.persistRankingPageTransaction(
+              RankingRefreshPageResult(
+                request: item.request,
+                page: page,
+                searchedAt: observedAt,
+                observedHour: nil,
+                submissionCount: 0,
+                winningCount: 0,
+                confidence: nil
+              ),
+              in: modelContext,
+              rebuildDerivedStats: true
             )
-            outcomes.append(
-              OpenASOMCPKeywordRefreshOutcome(
-                track: Self.keywordSummary(
-                  track: track,
-                  metrics: metrics[track.queryKey],
-                  refreshStatus: refreshStatus
-                ),
-                rankingProvenance: Self.rankingProvenance(
-                  request: item.request,
-                  page: page,
-                  fetchedAt: observedAt
-                ),
-                error: nil
-              ))
-          } else if let error = item.error,
-            let track = try Self.fetchTrackedKeyword(
-              identityKey: item.request.identityKey, in: modelContext)
-          {
-            try TrackedKeywordRefreshStatusStore.set(
-              "Ranking failed to refresh. \(error.localizedDescription)",
-              domain: .ranking,
-              for: track,
-              updatedAt: now(),
-              in: modelContext
-            )
-            let metrics = try Self.metricsByQueryKey(queryKeys: [track.queryKey], in: modelContext)
-            let refreshStatus = try TrackedKeywordRefreshStatusStore.snapshot(
-              for: track,
-              in: modelContext
-            )
-            outcomes.append(
-              OpenASOMCPKeywordRefreshOutcome(
-                track: Self.keywordSummary(
-                  track: track,
-                  metrics: metrics[track.queryKey],
-                  refreshStatus: refreshStatus
-                ),
-                rankingProvenance: nil,
-                error: OpenASOMCPErrorDTO(error)
-              ))
+            return persistence.appliedSharedObservation ? persistence.canonicalPageResult : nil
           }
         }
-        let failures = outcomes.filter { $0.error != nil }.count
-        return OpenASOMCPRankingRefreshCommit(
-          result: OpenASOMCPKeywordRefreshResult(
-            summary: OpenASOMCPMutationSummary(
-              inserted: 0,
-              updated: 0,
-              skipped: max(0, candidateBatch.totalCount - reservation.requests.count),
-              refreshed: outcomes.count - failures,
-              failed: failures
-            ),
-            outcomes: outcomes,
-            notes: Self.keywordRankingRefreshNotes(
-              requestedLimit: requestedLimit,
-              appliedLimit: trackLimit
-            )
-          ),
-          enrichmentPageResults: enrichmentPageResults
-        )
-      }
-      if let rankingRefreshCoordinator {
-        for pageResult in commit.enrichmentPageResults {
-          rankingRefreshCoordinator.scheduleTopRankingMetadataEnrichment(for: pageResult)
+        for pageResult in enrichmentPageResults {
+          rankingRefreshCoordinator?.scheduleTopRankingMetadataEnrichment(for: pageResult)
         }
       }
+
+      let outcomes = try await backgroundModelStore.read { modelContext in
+        let tracks = try Self.trackedKeywords(
+          identityKeys: fetchedResults.map(\.request.identityKey), in: modelContext
+        )
+        let summaries = Dictionary(
+          try Self.keywordSummaries(for: tracks, in: modelContext).map { (ExactText($0.trackIdentityKey), $0) },
+          uniquingKeysWith: { first, _ in first }
+        )
+        return fetchedResults.compactMap { item -> OpenASOMCPKeywordRefreshOutcome? in
+          guard let track = summaries[item.request.identityKey] else { return nil }
+          var provenance: OpenASOMCPRankingProvenance?
+          if let page = item.page, let fetchedAt = item.fetchedAt {
+            provenance = Self.rankingProvenance(request: item.request, page: page, fetchedAt: fetchedAt)
+          }
+          return OpenASOMCPKeywordRefreshOutcome(
+            track: track,
+            rankingProvenance: provenance,
+            error: item.error.map(OpenASOMCPErrorDTO.init)
+          )
+        }
+      }
+      let failures = outcomes.filter { $0.error != nil }.count
+      let result = OpenASOMCPKeywordRefreshResult(
+        summary: OpenASOMCPMutationSummary(
+          inserted: 0,
+          updated: 0,
+          skipped: max(0, candidateBatch.totalCount - reservation.requests.count),
+          refreshed: outcomes.count - failures,
+          failed: failures
+        ),
+        outcomes: outcomes,
+        notes: Self.keywordRankingRefreshNotes(
+          requestedLimit: requestedLimit,
+          appliedLimit: trackLimit
+        )
+      )
       await rankingRefreshScheduler.release(reservation)
-      return commit.result
+      return result
     } catch {
       await rankingRefreshScheduler.release(reservation)
       throw error
@@ -2696,15 +2593,18 @@ final class OpenASOMCPService: Sendable {
       let refreshState = try await backgroundModelStore.read { modelContext in
         var errors: [String: String] = [:]
         var skipped: Set<String> = []
+        let identityKeys = Dictionary(
+          try Self.trackedKeywords(identityKeys: trackIdentityKeys, in: modelContext)
+            .map { ($0.persistentModelID, $0.identityKey) },
+          uniquingKeysWith: { first, _ in first }
+        )
         for outcome in refreshResult.outcomes {
-          guard let track = modelContext.model(for: outcome.trackID) as? TrackedAppKeyword else {
-            continue
-          }
+          guard let identityKey = identityKeys[outcome.trackID] else { continue }
           if let errorMessage = outcome.errorMessage {
-            errors[track.identityKey] = errorMessage
+            errors[identityKey] = errorMessage
           }
           if outcome.isSkipped {
-            skipped.insert(track.identityKey)
+            skipped.insert(identityKey)
           }
         }
         return (errors: errors, skipped: skipped)
@@ -2722,9 +2622,7 @@ final class OpenASOMCPService: Sendable {
     } else {
       let message = "Popularity failed to fetch. Connect Apple Ads using either the Platform API or Web Access in Settings."
       try await backgroundModelStore.write { modelContext in
-        for identityKey in trackIdentityKeys {
-          guard let track = try Self.fetchTrackedKeyword(identityKey: identityKey, in: modelContext)
-          else { continue }
+        for track in try Self.trackedKeywords(identityKeys: trackIdentityKeys, in: modelContext) {
           try TrackedKeywordRefreshStatusStore.set(
             message,
             domain: .popularity,
@@ -2734,38 +2632,21 @@ final class OpenASOMCPService: Sendable {
           )
         }
       }
-      refreshErrorsByIdentityKey = Dictionary(
-        uniqueKeysWithValues: trackIdentityKeys.map { ($0, message) })
+      refreshErrorsByIdentityKey = Dictionary(trackIdentityKeys.map { ($0, message) }) { first, _ in first }
     }
 
     let refreshErrors = refreshErrorsByIdentityKey
     let skippedTracks = skippedIdentityKeys
     let refreshBatchSummary = batchSummary
     return try await backgroundModelStore.read { modelContext in
-      let tracks = try trackIdentityKeys.compactMap {
-        try Self.fetchTrackedKeyword(identityKey: $0, in: modelContext)
-      }
-      let metrics = try Self.metricsByQueryKey(queryKeys: tracks.map(\.queryKey), in: modelContext)
-      let refreshStatuses = try TrackedKeywordRefreshStatusStore.snapshots(
-        for: tracks.map(\.identityKey),
-        in: modelContext
-      )
-      let outcomes = tracks.map { track in
-        let metric = metrics[track.queryKey]
-        let refreshStatus = TrackedKeywordRefreshStatusStore.snapshot(
-          for: track,
-          persisted: refreshStatuses[track.identityKey]
-        )
-        let error = skippedTracks.contains(track.identityKey)
+      let tracks = try Self.trackedKeywords(identityKeys: trackIdentityKeys, in: modelContext)
+      let outcomes = try Self.keywordSummaries(for: tracks, in: modelContext).map { track in
+        let error = skippedTracks.contains(track.trackIdentityKey)
           ? nil
-          : refreshErrors[track.identityKey]
-            ?? refreshStatus.popularityMessage
+          : refreshErrors[track.trackIdentityKey]
+            ?? track.popularityStatusMessage
         return OpenASOMCPKeywordRefreshOutcome(
-          track: Self.keywordSummary(
-            track: track,
-            metrics: metric,
-            refreshStatus: refreshStatus
-          ),
+          track: track,
           rankingProvenance: nil,
           error: error.map {
             OpenASOMCPErrorDTO(
@@ -3594,7 +3475,7 @@ final class OpenASOMCPService: Sendable {
         else {
           return nil
         }
-        return Self.localizationAppContext(
+        return try Self.localizationAppContext(
           role: subject.role,
           app: app,
           storeApp: storeApp,
@@ -3602,7 +3483,8 @@ final class OpenASOMCPService: Sendable {
           baselineStorefront: Self.localizationBaselineStorefront,
           platform: platform,
           languageCodesByStorefront: languageCodesByStorefront,
-          screenshotExport: finalScreenshotExportsByAppID[subject.appStoreID]
+          screenshotExport: finalScreenshotExportsByAppID[subject.appStoreID],
+          in: modelContext
         )
       }
     }
@@ -3637,14 +3519,15 @@ final class OpenASOMCPService: Sendable {
     in modelContext: ModelContext
   ) throws {
     let trackIdentityKey = request.identityKey
-    var descriptor = FetchDescriptor<TrackedAppKeywordRefreshAttempt>(
+    let descriptor = FetchDescriptor<TrackedAppKeywordRefreshAttempt>(
       predicate: #Predicate { attempt in
         attempt.trackIdentityKey == trackIdentityKey
       }
     )
-    descriptor.fetchLimit = 1
 
-    if let existing = try modelContext.fetch(descriptor).first {
+    if let existing = try modelContext.fetch(descriptor)
+      .first(where: \.trackIdentityKey, isExactly: trackIdentityKey)
+    {
       existing.appStoreID = appStoreID
       existing.lastRankingRefreshAttemptAt = max(
         existing.lastRankingRefreshAttemptAt,
@@ -3764,7 +3647,7 @@ extension OpenASOMCPService {
     if let summary = try await backgroundModelStore.read({ modelContext in
       try Self.fetchStoreApp(appStoreID: appStoreID, in: modelContext).map { storeApp in
         let trackedApp = try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext)
-        return Self.appSummary(storeApp: storeApp, trackedApp: trackedApp)
+        return try Self.appSummary(storeApp: storeApp, trackedApp: trackedApp, in: modelContext)
       }
     }) {
       return summary
@@ -3775,7 +3658,7 @@ extension OpenASOMCPService {
       let storeApp = try appCatalogService.upsertStoreApp(
         from: resolved, storefrontCode: storefront, in: modelContext)
       let trackedApp = try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext)
-      return Self.appSummary(storeApp: storeApp, trackedApp: trackedApp)
+      return try Self.appSummary(storeApp: storeApp, trackedApp: trackedApp, in: modelContext)
     }
   }
 
@@ -3829,21 +3712,18 @@ extension OpenASOMCPService {
     limit: Int,
     websiteMarkdown: String? = nil
   ) async throws -> [KeywordSeed] {
-    let text = try await backgroundModelStore.read { modelContext in
+    let (text, appNameSeeds) = try await backgroundModelStore.read { modelContext in
       guard let storeApp = try Self.fetchStoreApp(appStoreID: appStoreID, in: modelContext) else {
         throw OpenASOError.appNotFound
       }
-      return Self.keywordSeedText(storeApp: storeApp, storefronts: Set(storefronts))
+      return (
+        try Self.keywordSeedText(storeApp: storeApp, storefronts: storefronts, in: modelContext),
+        Self.nameBasedKeywordSeeds(name: storeApp.name, subtitle: storeApp.subtitle)
+      )
     }
 
     let extracted = Self.extractKeywordSeeds(from: text)
     let websiteExtracted = websiteMarkdown.map(Self.extractKeywordSeeds(from:)) ?? []
-    let appNameSeeds: [KeywordSeed] = try await backgroundModelStore.read { modelContext in
-      guard let storeApp = try Self.fetchStoreApp(appStoreID: appStoreID, in: modelContext) else {
-        return []
-      }
-      return Self.nameBasedKeywordSeeds(name: storeApp.name, subtitle: storeApp.subtitle)
-    }
     var seedsByKeyword: [String: KeywordSeed] = [:]
     for seed in appNameSeeds {
       seedsByKeyword[seed.keyword, default: KeywordSeed(keyword: seed.keyword, sources: [])].sources
@@ -3968,13 +3848,13 @@ extension OpenASOMCPService {
           let enrichmentPageResults = try await backgroundModelStore.write { modelContext in
             let observedAt = now()
             if let rankingRefreshCoordinator {
-              _ = try Self.ensureTrackedKeyword(
+              let track = try Self.ensureTrackedKeyword(
                 request: request,
                 appStoreID: appStoreID,
                 in: modelContext
               )
               let pageResult = RankingRefreshPageResult(
-                request: request,
+                request: RankingRefreshRequest(track: track),
                 page: page,
                 searchedAt: observedAt,
                 observedHour: nil,
@@ -4052,11 +3932,7 @@ extension OpenASOMCPService {
 
   fileprivate func trackedQueryKeys(appStoreID: Int64) async throws -> Set<String> {
     try await backgroundModelStore.read { modelContext in
-      guard let trackedApp = try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext)
-      else {
-        return []
-      }
-      return Set(trackedApp.keywordTracks.map(\.queryKey))
+      Set(try Self.trackedKeywords(ofApp: appStoreID, in: modelContext).map(\.queryKey))
     }
   }
 
@@ -4124,15 +4000,12 @@ extension OpenASOMCPService {
 
   fileprivate func screenshotSamples(appStoreID: Int64) async throws -> [OpenASOMCPScreenshot] {
     try await backgroundModelStore.read { modelContext in
-      let descriptor = FetchDescriptor<AppStoreScreenshot>(
-        predicate: #Predicate { screenshot in
-          screenshot.appStoreID == appStoreID
-        },
-        sortBy: [SortDescriptor(\.sortOrder, order: .forward)]
-      )
-      return try modelContext.fetch(descriptor)
+      // The first screenshot of every page before the second of any.
+      try Self.storedScreenshots(appStoreID: appStoreID, in: modelContext)
+        .enumerated()
+        .sorted { ($0.element.value.sortOrder, $0.offset) < ($1.element.value.sortOrder, $1.offset) }
         .prefix(ResponseLimits.maximumScreenshotsPerLandscapeApp)
-        .map(Self.screenshot)
+        .map { Self.screenshot($0.element) }
     }
   }
 
@@ -4266,16 +4139,21 @@ extension OpenASOMCPService {
     )
   }
 
-  fileprivate static func keywordSeedText(storeApp: StoreApp, storefronts: Set<String>) -> String {
-    let metadataText = storeApp.storefrontMetadata
-      .filter { storefronts.isEmpty || storefronts.contains($0.storefront) }
+  fileprivate static func keywordSeedText(
+    storeApp: StoreApp, storefronts: [String], in modelContext: ModelContext
+  ) throws -> String {
+    let metadata = try storefrontMetadata(
+      appStoreID: storeApp.appStoreID, storefronts: storefronts, in: modelContext
+    ).values.sorted { $0.storefront < $1.storefront }
+    let listings = try StorefrontListingStore.listings(of: metadata, in: modelContext)
+    let metadataText = metadata
       .flatMap { metadata in
         [
           metadata.name,
           metadata.subtitle,
           metadata.primaryGenreName,
-          metadata.descriptionText,
-          metadata.releaseNotes,
+          listings[metadata.identityKey]?.descriptionText,
+          listings[metadata.identityKey]?.releaseNotes,
         ].compactMap { $0 }
       }
       .joined(separator: " ")
@@ -4320,16 +4198,17 @@ extension OpenASOMCPService {
       .map(\.key)
   }
 
+  private static let keywordIntentTerms: Set<String> = [
+    "block", "blocker", "blocking", "detox", "focus", "limit", "limits", "lock", "restrict",
+    "restriction", "schedule", "screen", "screentime", "time", "tracker", "web", "website",
+    "websites", "zeitlimit", "bildschirmzeit", "sperre", "sperren", "bloqueo", "bloquear",
+    "pantalla", "tiempo",
+  ]
+
   fileprivate static func isUsefulKeywordSeed(_ phrase: String, count: Int) -> Bool {
     let terms = phrase.split(separator: " ").map(String.init)
     guard (2...4).contains(terms.count) else { return false }
-    let intentTerms: Set<String> = [
-      "block", "blocker", "blocking", "detox", "focus", "limit", "limits", "lock", "restrict",
-      "restriction", "schedule", "screen", "screentime", "time", "tracker", "web", "website",
-      "websites", "zeitlimit", "bildschirmzeit", "sperre", "sperren", "bloqueo", "bloquear",
-      "pantalla", "tiempo",
-    ]
-    if terms.contains(where: { intentTerms.contains($0) }) { return true }
+    if terms.contains(where: { keywordIntentTerms.contains($0) }) { return true }
     if phrase.contains("ai") || phrase.contains("tracker") || phrase.contains("counter") {
       return true
     }
@@ -4450,14 +4329,23 @@ extension OpenASOMCPService {
     )
   }
 
-  fileprivate static func appSummary(trackedApp: TrackedApp) -> OpenASOMCPAppSummary {
-    appSummary(storeApp: trackedApp.storeApp, trackedApp: trackedApp)
-  }
-
-  fileprivate static func appSummary(storeApp: StoreApp, trackedApp: TrackedApp?)
+  fileprivate static func appSummary(trackedApp: TrackedApp, in modelContext: ModelContext) throws
     -> OpenASOMCPAppSummary
   {
-    let screenshots = storeApp.storefrontMetadata.flatMap(\.screenshots)
+    try appSummary(storeApp: trackedApp.storeApp, trackedApp: trackedApp, in: modelContext)
+  }
+
+  fileprivate static func appSummary(
+    storeApp: StoreApp, trackedApp: TrackedApp?, in modelContext: ModelContext
+  ) throws -> OpenASOMCPAppSummary {
+    let appStoreID = storeApp.appStoreID
+    let keywordCount = trackedApp == nil ? 0 : try modelContext.fetchCount(
+      FetchDescriptor<TrackedAppKeyword>(predicate: #Predicate { $0.appStoreID == appStoreID }))
+    var latestRating = FetchDescriptor<LatestAppRating>(
+      predicate: #Predicate { $0.appStoreID == appStoreID },
+      sortBy: [SortDescriptor(\.observedAt, order: .reverse)]
+    )
+    latestRating.fetchLimit = 1
     return OpenASOMCPAppSummary(
       id: String(storeApp.appStoreID),
       appStoreID: String(storeApp.appStoreID),
@@ -4472,19 +4360,26 @@ extension OpenASOMCPService {
       isTracked: trackedApp != nil,
       isPinned: trackedApp?.isPinned ?? false,
       createdAt: trackedApp?.createdAt,
-      keywordCount: trackedApp?.keywordTracks.count ?? 0,
-      reviewCount: storeApp.reviews.count,
-      screenshotCount: screenshots.count,
-      latestRating: storeApp.storefrontLatest
-        .sorted { $0.observedAt > $1.observedAt }
-        .first
-        .map(ratingSummary),
+      keywordCount: keywordCount,
+      reviewCount: try modelContext.fetchCount(
+        FetchDescriptor(predicate: isReview(ofApp: appStoreID))),
+      screenshotCount: try StorefrontListingStore.screenshotCounts(
+        appStoreIDs: [appStoreID], in: modelContext)[appStoreID] ?? 0,
+      latestRating: try modelContext.fetch(latestRating).first.map(ratingSummary),
       lastMetadataRefreshAt: storeApp.lastMetadataRefreshAt
     )
   }
 
+  /// Every review key starts with its app's identifier.
+  fileprivate static func isReview(ofApp appStoreID: Int64) -> Predicate<AppStorefrontReview> {
+    let keys = StoredKeyRange(childrenOf: String(appStoreID))
+    let (firstKey, endKey) = (keys.first, keys.end)
+    return #Predicate { $0.reviewKey >= firstKey && $0.reviewKey < endKey }
+  }
+
   fileprivate static func storefrontMetadata(
     _ metadata: AppStorefrontMetadata,
+    listing: StorefrontListing?,
     descriptionLimit: Int? = nil,
     releaseNotesLimit: Int? = nil
   ) -> OpenASOMCPStorefrontMetadata {
@@ -4493,15 +4388,15 @@ extension OpenASOMCPService {
       name: metadata.name,
       subtitle: metadata.subtitle,
       sellerName: metadata.sellerName,
-      descriptionText: metadata.descriptionText.map { truncated($0, to: descriptionLimit) },
-      releaseNotes: metadata.releaseNotes.map { truncated($0, to: releaseNotesLimit) },
+      descriptionText: listing?.descriptionText.map { truncated($0, to: descriptionLimit) },
+      releaseNotes: listing?.releaseNotes.map { truncated($0, to: releaseNotesLimit) },
       iconURLString: metadata.iconURLString,
       version: metadata.version,
       primaryGenreName: metadata.primaryGenreName,
       source: metadata.source.rawValue,
       isAvailable: metadata.isAvailable,
       lastFetchedAt: metadata.lastFetchedAt,
-      screenshotCount: metadata.screenshots.count
+      screenshotCount: listing?.screenshots.count ?? 0
     )
   }
 
@@ -4525,7 +4420,12 @@ extension OpenASOMCPService {
     )
   }
 
-  fileprivate static func reviewSummary(reviews: [AppStorefrontReview]) -> OpenASOMCPReviewSummary {
+  fileprivate static func reviewSummary(appStoreID: Int64, in modelContext: ModelContext) throws
+    -> OpenASOMCPReviewSummary
+  {
+    var descriptor = FetchDescriptor(predicate: isReview(ofApp: appStoreID))
+    descriptor.propertiesToFetch = [\.storefront, \.rating, \.reviewedAt]
+    let reviews = try modelContext.fetch(descriptor)
     let totalRating = reviews.reduce(0) { $0 + $1.rating }
     return OpenASOMCPReviewSummary(
       totalCount: reviews.count,
@@ -4545,12 +4445,13 @@ extension OpenASOMCPService {
     )
   }
 
-  fileprivate static func screenshotSummary(screenshots: [AppStoreScreenshot])
+  fileprivate static func screenshotSummary(listings: [String: StorefrontListing])
     -> OpenASOMCPScreenshotSummary
   {
-    OpenASOMCPScreenshotSummary(
+    let screenshots = listings.values.flatMap(\.screenshots)
+    return OpenASOMCPScreenshotSummary(
       totalCount: screenshots.count,
-      storefronts: Array(Set(screenshots.map(\.storefront))).sorted(),
+      storefronts: listings.filter { !$0.value.screenshots.isEmpty }.keys.sorted(),
       platforms: Array(Set(screenshots.map(\.platformRaw))).sorted(),
       latestFetchedAt: screenshots.map(\.lastFetchedAt).max()
     )
@@ -4564,21 +4465,27 @@ extension OpenASOMCPService {
     baselineStorefront: String,
     platform: AppPlatform,
     languageCodesByStorefront: [String: String],
-    screenshotExport: OpenASOMCPScreenshotExportResult?
-  ) -> OpenASOMCPLocalizationAppContext {
-    let metadataByStorefront = Dictionary(
-      uniqueKeysWithValues: storeApp.storefrontMetadata.map { ($0.storefront, $0) })
-    let baselineMetadata = metadataByStorefront[baselineStorefront]
-    let baselineSnapshot = baselineMetadata.map(localizationMetadataSnapshot)
-    let baselineScreenshots = localizationScreenshots(
-      metadata: baselineMetadata,
-      platform: platform
+    screenshotExport: OpenASOMCPScreenshotExportResult?,
+    in modelContext: ModelContext
+  ) throws -> OpenASOMCPLocalizationAppContext {
+    let appStoreID = storeApp.appStoreID
+    let metadataByStorefront = try storefrontMetadata(
+      appStoreID: appStoreID, storefronts: storefronts + [baselineStorefront], in: modelContext
     )
+    let listings = try StorefrontListingStore.listings(of: Array(metadataByStorefront.values), in: modelContext)
+    let pages = metadataByStorefront.mapValues { metadata in
+      LocalizedPage(metadata: metadata, listing: listings[metadata.identityKey] ?? StorefrontListing())
+    }
+    let baselinePage = pages[baselineStorefront]
+    let baselineMetadata = baselinePage?.metadata
+    let baselineSnapshot = baselinePage.map(localizationMetadataSnapshot)
+    let baselineScreenshots = localizationScreenshots(page: baselinePage, platform: platform)
     let exportedFiles = screenshotExport?.completed ?? []
 
     let contexts = storefronts.map { storefront in
-      let metadata = metadataByStorefront[storefront]
-      let screenshots = localizationScreenshots(metadata: metadata, platform: platform)
+      let page = pages[storefront]
+      let metadata = page?.metadata
+      let screenshots = localizationScreenshots(page: page, platform: platform)
       let storefrontExports = exportedFiles.filter {
         $0.metadata["storefront"] == storefront && $0.metadata["platform"] == platform.rawValue
       }
@@ -4599,9 +4506,9 @@ extension OpenASOMCPService {
       return OpenASOMCPLocalizationStorefrontContext(
         storefront: storefront,
         languageCode: languageCodesByStorefront[storefront],
-        metadata: metadata.map(localizationMetadataSnapshot),
+        metadata: page.map(localizationMetadataSnapshot),
         baselineMetadata: baselineSnapshot,
-        comparison: localizationMetadataComparison(metadata: metadata, baseline: baselineMetadata),
+        comparison: localizationMetadataComparison(page: page, baseline: baselinePage),
         screenshots: screenshots,
         baselineScreenshots: baselineScreenshots,
         screenshotComparisons: localizationScreenshotComparisons(
@@ -4637,17 +4544,18 @@ extension OpenASOMCPService {
     )
   }
 
-  fileprivate static func localizationMetadataSnapshot(_ metadata: AppStorefrontMetadata)
+  fileprivate static func localizationMetadataSnapshot(_ page: LocalizedPage)
     -> OpenASOMCPLocalizationMetadataSnapshot
   {
-    OpenASOMCPLocalizationMetadataSnapshot(
+    let metadata = page.metadata
+    return OpenASOMCPLocalizationMetadataSnapshot(
       storefront: metadata.storefront,
       name: metadata.name,
       subtitle: metadata.subtitle,
-      descriptionText: metadata.descriptionText.map {
+      descriptionText: page.listing.descriptionText.map {
         truncated($0, to: ResponseLimits.localizationDescriptionCharacters)
       },
-      releaseNotes: metadata.releaseNotes.map {
+      releaseNotes: page.listing.releaseNotes.map {
         truncated($0, to: ResponseLimits.localizationReleaseNotesCharacters)
       },
       primaryGenreName: metadata.primaryGenreName,
@@ -4655,15 +4563,15 @@ extension OpenASOMCPService {
       source: metadata.source.rawValue,
       isAvailable: metadata.isAvailable,
       lastFetchedAt: metadata.lastFetchedAt,
-      screenshotCount: metadata.screenshots.count
+      screenshotCount: page.listing.screenshots.count
     )
   }
 
   fileprivate static func localizationMetadataComparison(
-    metadata: AppStorefrontMetadata?,
-    baseline: AppStorefrontMetadata?
+    page: LocalizedPage?,
+    baseline: LocalizedPage?
   ) -> OpenASOMCPLocalizationMetadataComparison {
-    guard let metadata, let baseline else {
+    guard let page, let baseline else {
       return OpenASOMCPLocalizationMetadataComparison(
         nameDiffersFromUS: false,
         subtitleDiffersFromUS: false,
@@ -4671,27 +4579,27 @@ extension OpenASOMCPService {
       )
     }
     return OpenASOMCPLocalizationMetadataComparison(
-      nameDiffersFromUS: normalizedComparisonText(metadata.name)
-        != normalizedComparisonText(baseline.name),
-      subtitleDiffersFromUS: optionalComparisonTextDiffers(metadata.subtitle, baseline.subtitle),
+      nameDiffersFromUS: normalizedComparisonText(page.metadata.name)
+        != normalizedComparisonText(baseline.metadata.name),
+      subtitleDiffersFromUS: optionalComparisonTextDiffers(
+        page.metadata.subtitle, baseline.metadata.subtitle),
       descriptionDiffersFromUS: optionalComparisonTextDiffers(
-        metadata.descriptionText, baseline.descriptionText)
+        page.listing.descriptionText, baseline.listing.descriptionText)
     )
   }
 
+  /// A page keeps its screenshots sorted by platform, display type and position.
   fileprivate static func localizationScreenshots(
-    metadata: AppStorefrontMetadata?,
+    page: LocalizedPage?,
     platform: AppPlatform
   ) -> [OpenASOMCPScreenshot] {
-    (metadata?.screenshots ?? [])
+    guard let page else { return [] }
+    return page.listing.screenshots
       .filter { $0.platformRaw == platform.rawValue }
-      .sorted {
-        if $0.displayTypeRaw == $1.displayTypeRaw {
-          return $0.sortOrder < $1.sortOrder
-        }
-        return $0.displayTypeRaw < $1.displayTypeRaw
+      .map {
+        screenshot(StoredScreenshot(
+          appStoreID: page.metadata.appStoreID, storefront: page.metadata.storefront, value: $0))
       }
-      .map(screenshot)
   }
 
   fileprivate static func localizationScreenshotComparisons(
@@ -4834,16 +4742,17 @@ extension OpenASOMCPService {
   }
 
   fileprivate static func storedRankedApp(
-    _ result: RankingFact
+    _ app: RankedApp,
+    observationKey: String
   ) -> OpenASOMCPStoredRankedApp {
     OpenASOMCPStoredRankedApp(
-      id: result.itemKey,
-      position: result.position,
-      appStoreID: String(result.appStoreID),
-      bundleID: result.bundleID,
-      name: result.name,
-      subtitle: result.subtitle,
-      sellerName: result.sellerName
+      id: RankingFact.makeItemKey(observationKey: observationKey, appStoreID: app.appStoreID),
+      position: app.position,
+      appStoreID: String(app.appStoreID),
+      bundleID: app.bundleID,
+      name: app.name,
+      subtitle: app.subtitle,
+      sellerName: app.sellerName
     )
   }
 
@@ -4862,7 +4771,7 @@ extension OpenASOMCPService {
       queryKey: track.queryKey,
       storefront: track.storefront,
       platform: track.platformRaw,
-      rank: snapshot.rank,
+      rank: snapshot.validRank,
       searchedAt: snapshot.searchedAt,
       source: snapshot.sourceRaw,
       resultCount: snapshot.resultCount,
@@ -4920,17 +4829,54 @@ extension OpenASOMCPService {
     )
   }
 
+  fileprivate static func keywordSummaries(
+    for tracks: [TrackedAppKeyword], in modelContext: ModelContext
+  ) throws -> [OpenASOMCPKeywordSummary] {
+    let metrics = try metricsByQueryKey(
+      queryKeys: tracks.map(\.queryKey), in: modelContext
+    )
+    let refreshStatuses = try TrackedKeywordRefreshStatusStore.snapshots(
+      for: tracks.map(\.identityKey), in: modelContext
+    )
+    return try tracks.map { track in
+      keywordSummary(
+        track: track,
+        recentRankings: try recentRankings(trackIdentityKey: track.identityKey, in: modelContext),
+        metrics: metrics[track.queryKey],
+        refreshStatus: refreshStatuses[track.identityKey]
+      )
+    }
+  }
+
+  /// The two newest saved daily rankings, without reading the whole history.
+  fileprivate static func recentRankings(
+    trackIdentityKey: String, in modelContext: ModelContext
+  ) throws -> [TrackedKeywordDailyRanking] {
+    let keys = StoredKeyRange(childrenOf: trackIdentityKey)
+    let (firstKey, endKey) = (keys.first, keys.end)
+    var descriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
+      predicate: #Predicate {
+        $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && $0.trackIdentityKey == trackIdentityKey
+      },
+      sortBy: [SortDescriptor(\.searchedAt, order: .reverse)]
+    )
+    descriptor.fetchLimit = 2
+    return try modelContext.fetch(descriptor)
+  }
+
+  /// `recentRankings` are newest first.
   fileprivate static func keywordSummary(
     track: TrackedAppKeyword,
+    recentRankings: [TrackedKeywordDailyRanking],
     metrics: KeywordDailyMetric?,
     refreshStatus: KeywordRefreshStatusSnapshot? = nil
   )
     -> OpenASOMCPKeywordSummary
   {
-    let latest = track.latestSnapshot
-    let previous = track.previousSnapshot
+    let latest = recentRankings.first
+    let previous = recentRankings.dropFirst().first
     let rankDelta: Int?
-    if let latestRank = latest?.rank, let previousRank = previous?.rank {
+    if let latestRank = latest?.validRank, let previousRank = previous?.validRank {
       rankDelta = previousRank - latestRank
     } else {
       rankDelta = nil
@@ -4948,8 +4894,8 @@ extension OpenASOMCPService {
       queryKey: track.queryKey,
       storefront: track.storefront,
       platform: track.platform.rawValue,
-      latestRank: latest?.rank,
-      previousRank: previous?.rank,
+      latestRank: latest?.validRank,
+      previousRank: previous?.validRank,
       rankDelta: rankDelta,
       resultCount: latest?.resultCount ?? track.rankingAppCount,
       popularityScore: resolvedStatus.popularityMessage?.hasPrefix("Popularity unavailable.") == true
@@ -5000,41 +4946,63 @@ extension OpenASOMCPService {
     )
   }
 
-  fileprivate static func screenshot(_ screenshot: AppStoreScreenshot) -> OpenASOMCPScreenshot {
+  /// Ordered by storefront, platform and position on the page.
+  fileprivate static func storedScreenshots(
+    appStoreID: Int64,
+    storefronts: Set<String> = [],
+    platform: AppPlatform? = nil,
+    in modelContext: ModelContext
+  ) throws -> [StoredScreenshot] {
+    try StorefrontListingStore.listings(appStoreID: appStoreID, in: modelContext)
+      .filter { storefronts.isEmpty || storefronts.contains($0.key) }
+      .sorted { $0.key < $1.key }
+      .flatMap { storefront, listing in
+        listing.screenshots
+          .filter { platform == nil || $0.platformRaw == platform?.rawValue }
+          .sorted {
+            ($0.platformRaw, $0.sortOrder, $0.displayTypeRaw, $0.urlString)
+              < ($1.platformRaw, $1.sortOrder, $1.displayTypeRaw, $1.urlString)
+          }
+          .map { StoredScreenshot(appStoreID: appStoreID, storefront: storefront, value: $0) }
+      }
+  }
+
+  fileprivate static func screenshot(_ screenshot: StoredScreenshot) -> OpenASOMCPScreenshot {
     OpenASOMCPScreenshot(
-      id: screenshot.identityKey,
+      id: screenshot.id,
       appStoreID: String(screenshot.appStoreID),
       storefront: screenshot.storefront,
-      platform: screenshot.platformRaw,
-      displayType: screenshot.displayTypeRaw,
-      sortOrder: screenshot.sortOrder,
-      urlString: screenshot.urlString,
-      width: screenshot.width,
-      height: screenshot.height,
-      source: screenshot.source.rawValue,
-      lastFetchedAt: screenshot.lastFetchedAt
+      platform: screenshot.value.platformRaw,
+      displayType: screenshot.value.displayTypeRaw,
+      sortOrder: screenshot.value.sortOrder,
+      urlString: screenshot.value.urlString,
+      width: screenshot.value.width,
+      height: screenshot.value.height,
+      source: screenshot.value.source.rawValue,
+      lastFetchedAt: screenshot.value.lastFetchedAt
     )
   }
 
-  fileprivate static func screenshotDownloadJob(screenshot: AppStoreScreenshot, appName: String)
+  fileprivate static func screenshotDownloadJob(_ screenshot: StoredScreenshot, appName: String)
     -> ScreenshotDownloadJob
   {
-    ScreenshotDownloadJob(
-      id: screenshot.identityKey,
-      urlString: screenshot.urlString,
+    let (value, sortOrder) = (screenshot.value, String(screenshot.value.sortOrder))
+    return ScreenshotDownloadJob(
+      id: screenshot.id,
+      urlString: value.urlString,
       relativeDirectoryComponents: [
         "OpenASO Screenshots",
         "\(appName) (\(screenshot.appStoreID))",
         screenshot.storefront,
-        screenshot.platformRaw,
+        value.platformRaw,
       ],
-      filenameStem: "\(screenshot.displayTypeRaw)-\(screenshot.sortOrder)",
+      filenameStem: "\(value.displayTypeRaw)-\(sortOrder)",
       metadata: [
         "appStoreID": String(screenshot.appStoreID),
         "storefront": screenshot.storefront,
-        "platform": screenshot.platformRaw,
-        "displayType": screenshot.displayTypeRaw,
-        "sortOrder": String(screenshot.sortOrder),
+        "platform": value.platformRaw,
+        "displayType": value.displayTypeRaw,
+        "sortOrder": sortOrder,
       ],
       fallbackExtension: "jpg"
     )
@@ -5224,6 +5192,20 @@ extension OpenASOMCPService {
     return try modelContext.fetch(descriptor).first
   }
 
+  /// By storefront. No storefronts means all of them.
+  fileprivate static func storefrontMetadata(
+    appStoreID: Int64, storefronts: [String], in modelContext: ModelContext
+  ) throws -> [String: AppStorefrontMetadata] {
+    let includesEveryStorefront = storefronts.isEmpty
+    let metadata = try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>(
+      predicate: #Predicate {
+        $0.appStoreID == appStoreID
+          && (includesEveryStorefront || storefronts.contains($0.storefront))
+      }
+    ))
+    return Dictionary(uniqueKeysWithValues: metadata.map { ($0.storefront, $0) })
+  }
+
   fileprivate static func fetchTrackedApp(appStoreID: Int64, in modelContext: ModelContext) throws
     -> TrackedApp?
   {
@@ -5236,16 +5218,35 @@ extension OpenASOMCPService {
     return try modelContext.fetch(descriptor).first
   }
 
+  /// Also finds a keyword that is stored with other bytes for the same accents.
   fileprivate static func fetchTrackedKeyword(identityKey: String, in modelContext: ModelContext)
     throws -> TrackedAppKeyword?
   {
-    var descriptor = FetchDescriptor<TrackedAppKeyword>(
-      predicate: #Predicate { track in
-        track.identityKey == identityKey
-      }
-    )
-    descriptor.fetchLimit = 1
-    return try modelContext.fetch(descriptor).first
+    let identityKeys = ExactText.spellings(of: [identityKey])
+    let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+      predicate: #Predicate { identityKeys.contains($0.identityKey) }
+    ))
+    return tracks.first { ExactText($0.identityKey) == ExactText(identityKey) } ?? tracks.first
+  }
+
+  /// `TrackedApp.keywordTracks` can miss rows from older versions.
+  fileprivate static func trackedKeywords(
+    ofApp appStoreID: Int64, in modelContext: ModelContext
+  ) throws -> [TrackedAppKeyword] {
+    try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+      predicate: #Predicate { $0.appStoreID == appStoreID }
+    ))
+  }
+
+  /// In the order of the given keys. Keys without a keyword are left out.
+  fileprivate static func trackedKeywords(
+    identityKeys: [String], in modelContext: ModelContext
+  ) throws -> [TrackedAppKeyword] {
+    let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+      predicate: #Predicate { identityKeys.contains($0.identityKey) }
+    ))
+    let tracksByKey = Dictionary(uniqueKeysWithValues: tracks.map { (ExactText($0.identityKey), $0) })
+    return identityKeys.compactMap { tracksByKey[$0] }
   }
 
   @discardableResult
@@ -5296,16 +5297,16 @@ extension OpenASOMCPService {
 
     var catalogCache = try appCatalogService.makeSearchRankingPageCache(
       items: page.items,
-      storefrontCode: request.storefront,
+      storefrontCode: track.storefront,
       in: modelContext
     )
     for item in page.items {
       _ = try appCatalogService.upsertStoreApp(
         from: item,
-        storefrontCode: request.storefront,
+        storefrontCode: track.storefront,
         rankingSource: page.source,
         fetchedAt: observedAt,
-        requestedPlatform: request.platform,
+        requestedPlatform: track.platform,
         in: modelContext,
         cache: &catalogCache
       )
@@ -5317,14 +5318,13 @@ extension OpenASOMCPService {
       searchedAt: observedAt,
       source: source
     )
-    var snapshotDescriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
+    let snapshotDescriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
       predicate: #Predicate { snapshot in
         snapshot.snapshotKey == snapshotKey
       }
     )
-    snapshotDescriptor.fetchLimit = 1
     let snapshot =
-      try modelContext.fetch(snapshotDescriptor).first
+      try modelContext.fetch(snapshotDescriptor).first(where: \.snapshotKey, isExactly: snapshotKey)
       ?? TrackedKeywordDailyRanking(
         rank: RankingMatcher.rank(for: trackedApp, in: page.items),
         searchedAt: observedAt,
@@ -5342,22 +5342,21 @@ extension OpenASOMCPService {
     snapshot.errorMessage = nil
 
     let observationKey = RankingCrawlRecord.makeObservationKey(
-      queryKey: request.queryKey,
+      queryKey: track.queryKey,
       observedAt: observedAt,
       source: source
     )
-    var observationDescriptor = FetchDescriptor<RankingCrawlRecord>(
+    let observationDescriptor = FetchDescriptor<RankingCrawlRecord>(
       predicate: #Predicate { crawl in
         crawl.observationKey == observationKey
       }
     )
-    observationDescriptor.fetchLimit = 1
     let observation =
-      try modelContext.fetch(observationDescriptor).first
+      try modelContext.fetch(observationDescriptor).first(where: \.observationKey, isExactly: observationKey)
       ?? RankingCrawlRecord(
-        keyword: request.term,
-        storefront: request.storefront,
-        platform: request.platform,
+        keyword: track.term,
+        storefront: track.storefront,
+        platform: track.platform,
         observedAt: observedAt,
         source: source,
         resultCount: page.resultCount,
@@ -5368,67 +5367,18 @@ extension OpenASOMCPService {
     }
     observation.resultCount = page.resultCount
 
-    let revisionPayloads = page.items.map {
-      RankingAppRevisionPayload(
-        appStoreID: $0.appStoreID,
-        bundleID: $0.bundleID,
-        name: $0.name,
-        subtitle: $0.subtitle,
-        sellerName: $0.sellerName
-      )
-    }
-    let revisionsByKey = try RankingAppRevisionStore.revisions(
-      for: revisionPayloads,
+    try RankingResultStore.replaceList(
+      of: observation,
+      with: page.items.map(RankedApp.init),
       in: modelContext
     )
-    let currentObservationKey = observation.observationKey
-    let existingRankings = try modelContext.fetch(
-      FetchDescriptor<RankingFact>(
-        predicate: #Predicate { ranking in
-          ranking.observation.observationKey == currentObservationKey
-        }
-      )
-    )
-    var rankingsByAppStoreID = Dictionary(
-      uniqueKeysWithValues: existingRankings.map { ($0.appStoreID, $0) }
-    )
 
-    var retainedAppStoreIDs: [Int64] = []
-    for (item, payload) in zip(page.items, revisionPayloads) {
-      retainedAppStoreIDs.append(item.appStoreID)
-      guard let revision = revisionsByKey[payload.revisionKey] else {
-        throw OpenASOError.providerUnavailable("Could not persist ranking app metadata.")
-      }
-      let ranking =
-        rankingsByAppStoreID[item.appStoreID]
-        ?? RankingFact(
-          position: item.position,
-          appStoreID: item.appStoreID,
-          revision: revision,
-          observation: observation
-        )
-      if ranking.modelContext == nil {
-        modelContext.insert(ranking)
-        rankingsByAppStoreID[item.appStoreID] = ranking
-      }
-      ranking.position = item.position
-      ranking.revision = revision
-    }
-
-    let retainedAppStoreIDSet = Set(retainedAppStoreIDs)
-    for item in rankingsByAppStoreID.values
-      where !retainedAppStoreIDSet.contains(item.appStoreID)
-    {
-      modelContext.delete(item)
-    }
-
-    var linkDescriptor = FetchDescriptor<TrackedRankingCrawlLink>(
+    let linkDescriptor = FetchDescriptor<TrackedRankingCrawlLink>(
       predicate: #Predicate { link in
         link.snapshotKey == snapshotKey
       }
     )
-    linkDescriptor.fetchLimit = 1
-    if let link = try modelContext.fetch(linkDescriptor).first {
+    if let link = try modelContext.fetch(linkDescriptor).first(where: \.snapshotKey, isExactly: snapshotKey) {
       link.crawl = observation
     } else {
       modelContext.insert(TrackedRankingCrawlLink(snapshotKey: snapshotKey, crawl: observation))
@@ -5450,14 +5400,7 @@ extension OpenASOMCPService {
     queryKeys: [String],
     in modelContext: ModelContext
   ) throws -> [String: KeywordDailyMetric] {
-    guard !queryKeys.isEmpty else { return [:] }
-    let descriptor = FetchDescriptor<KeywordDailyMetric>(
-      predicate: #Predicate { metrics in
-        queryKeys.contains(metrics.queryKey)
-      }
-    )
-    return Dictionary(
-      uniqueKeysWithValues: try modelContext.fetch(descriptor).map { ($0.queryKey, $0) })
+    try KeywordDailyMetric.byQueryKey(queryKeys, in: modelContext)
   }
 
   fileprivate static func metricValuesByQueryKey(
@@ -5482,66 +5425,53 @@ extension OpenASOMCPService {
     evidenceLimit: Int,
     in modelContext: ModelContext
   ) throws -> [OpenASOMCPCompetitorSummary] {
-    let trackedApp = try fetchTrackedApp(appStoreID: appStoreID, in: modelContext)
-    let queryKeys = trackedApp.map { Set($0.keywordTracks.map(\.queryKey)) } ?? []
-    guard !queryKeys.isEmpty else { return [] }
+    let storefrontSet = Set(storefronts)
+    let searches = Set(try trackedKeywords(ofApp: appStoreID, in: modelContext).map(CompetitorSearch.init)).filter { search in
+      if !storefrontSet.isEmpty && !storefrontSet.contains(search.storefront) { return false }
+      if let platform, search.platform != platform { return false }
+      return true
+    }
+    guard !searches.isEmpty else { return [] }
 
     let cutoff = asOf.addingTimeInterval(-Double(max(1, lookbackDays)) * 86_400)
-    let storefrontSet = Set(storefronts)
-    let descriptor = FetchDescriptor<RankingFact>(
-      predicate: #Predicate { ranking in
-        queryKeys.contains(ranking.observation.queryKey)
-          && ranking.appStoreID != appStoreID
-          && ranking.position <= 10
-          && ranking.observation.observedAt >= cutoff
-      },
-      sortBy: [
-        SortDescriptor(\RankingFact.observation.observedAt, order: .reverse),
-        SortDescriptor(\.position, order: .forward),
-      ]
+    let chunks = try RankingResultStore.chunks(
+      queryKeys: searches.map(\.queryKey.value),
+      since: cutoff,
+      in: modelContext
     )
-
-    let rows = try modelContext.fetch(descriptor).filter { ranking in
-      if !storefrontSet.isEmpty && !storefrontSet.contains(ranking.storefront) { return false }
-      if let platform, ranking.platform != platform { return false }
-      return true
+    let chunksByQueryKey = Dictionary(grouping: chunks) { ExactText($0.queryKey) }
+    let evidence = try Array(searches).concurrentMap(batchSize: 4) { search in
+      try CompetitorRanks.inTopTen(
+        of: chunksByQueryKey[search.queryKey] ?? [],
+        since: cutoff,
+        excluding: appStoreID
+      ).map { (search, $0) }
     }
 
     var evidenceByApp: [Int64: CompetitorAccumulator] = [:]
-    for row in rows {
-      let components = KeywordQuery.components(from: row.queryKey)
-      evidenceByApp[
-        row.appStoreID,
-        default: CompetitorAccumulator(
-          appStoreID: row.appStoreID,
-          name: row.name,
-          sellerName: row.sellerName,
-          bundleID: row.bundleID
-        )
-      ].add(row: row, keyword: components?.term ?? row.queryKey)
+    for (search, ranks) in evidence.joined() {
+      evidenceByApp[ranks.app.appStoreID, default: CompetitorAccumulator(app: ranks.app)]
+        .add(ranks, search: search)
     }
 
-    let appIDs = Array(evidenceByApp.keys)
-    let storeApps = try storeAppsByID(appStoreIDs: appIDs, in: modelContext)
-
-    return evidenceByApp.values
-      .map { accumulator in
-        accumulator.summary(
-          storeApp: storeApps[accumulator.appStoreID],
-          evidenceLimit: evidenceLimit
-        )
-      }
+    let competitors = evidenceByApp.values
       .sorted {
-        if $0.sharedKeywordCount == $1.sharedKeywordCount {
+        if $0.evidence.count == $1.evidence.count {
           if $0.occurrenceCount == $1.occurrenceCount {
             return $0.averageRank < $1.averageRank
           }
           return $0.occurrenceCount > $1.occurrenceCount
         }
-        return $0.sharedKeywordCount > $1.sharedKeywordCount
+        return $0.evidence.count > $1.evidence.count
       }
       .prefix(limit)
-      .map { $0 }
+    let storeApps = try storeAppsByID(appStoreIDs: competitors.map(\.app.appStoreID), in: modelContext)
+    return competitors.map { accumulator in
+      accumulator.summary(
+        storeApp: storeApps[accumulator.app.appStoreID],
+        evidenceLimit: evidenceLimit
+      )
+    }
   }
 
   fileprivate static func storeAppsByID(appStoreIDs: [Int64], in modelContext: ModelContext) throws
@@ -5588,62 +5518,126 @@ extension OpenASOMCPService {
   }
 }
 
-private struct CompetitorAccumulator {
-  let appStoreID: Int64
-  var name: String
-  var sellerName: String?
-  var bundleID: String?
-  var rankSum = 0
-  var occurrenceCount = 0
-  var bestRank = Int.max
-  var latestObservedAt = Date.distantPast
-  var evidenceByQueryKey: [String: OpenASOMCPCompetitorKeywordEvidence] = [:]
+/// One tracked search whose result lists show who competes for it.
+private struct CompetitorSearch: Hashable, Sendable {
+  let queryKey: ExactText
+  let keyword: String
+  let storefront: String
+  let platform: AppPlatform
 
-  mutating func add(row: RankingFact, keyword: String) {
-    rankSum += row.position
+  init(_ track: TrackedAppKeyword) {
+    let components = KeywordQuery.components(from: track.queryKey)
+    queryKey = ExactText(track.queryKey)
+    keyword = components?.term ?? track.queryKey
+    storefront = components?.storefront
+      ?? track.storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    platform = components?.platform ?? track.platform
+  }
+}
+
+/// How often and how high one app ranked in the lists of one search.
+private struct CompetitorRanks: Sendable {
+  /// As the newest of these lists showed it.
+  let app: RankedApp
+  let latestObservedAt: Date
+  let latestSource: RankingSource
+  private(set) var rankSum: Int
+  private(set) var occurrenceCount = 1
+  private(set) var bestRank: Int
+
+  private init(app: RankedApp, crawl: RankingResultLists.Crawl) {
+    self.app = app
+    latestObservedAt = crawl.observedAt
+    latestSource = crawl.source
+    rankSum = app.position
+    bestRank = app.position
+  }
+
+  private mutating func add(position: Int) {
+    rankSum += position
     occurrenceCount += 1
-    bestRank = min(bestRank, row.position)
-    if row.observedAt > latestObservedAt {
-      latestObservedAt = row.observedAt
-      name = row.name
-      sellerName = row.sellerName ?? sellerName
-      bundleID = row.bundleID ?? bundleID
-    }
+    bestRank = min(bestRank, position)
+  }
 
-    let existing = evidenceByQueryKey[row.queryKey]
-    let keepsExistingLatest = (existing?.latestObservedAt ?? .distantPast) > row.observedAt
-    let evidence = OpenASOMCPCompetitorKeywordEvidence(
-      queryKey: row.queryKey,
-      keyword: keyword,
-      storefront: row.storefront,
-      platform: row.platformRaw,
-      bestRank: min(existing?.bestRank ?? row.position, row.position),
-      latestRank: keepsExistingLatest
-        ? existing?.latestRank ?? row.position
-        : row.position,
-      latestObservedAt: max(existing?.latestObservedAt ?? row.observedAt, row.observedAt),
-      source: keepsExistingLatest
-        ? existing?.source ?? row.observation.source.rawValue
-        : row.observation.source.rawValue
+  /// Counts the first ten places of every list. Expects the oldest chunk first.
+  static func inTopTen(
+    of chunks: [PackedRankingChunk],
+    since cutoff: Date,
+    excluding appStoreID: Int64
+  ) throws -> [CompetitorRanks] {
+    var ranksByApp: [Int64: CompetitorRanks] = [:]
+    for chunk in chunks.reversed() {
+      let lists = try chunk.expandedLists()
+      let texts = try chunk.expandedTexts()
+      for (index, crawl) in lists.crawls.enumerated().reversed() where crawl.observedAt >= cutoff {
+        for entry in try lists.entries(inCrawl: index, maximumPosition: 10) {
+          let competitorID = lists.appStoreIDs[entry.record]
+          guard competitorID != appStoreID else { continue }
+          if ranksByApp[competitorID]?.add(position: entry.position) == nil {
+            ranksByApp[competitorID] = CompetitorRanks(
+              app: try texts.app(record: entry.record, position: entry.position, appStoreID: competitorID),
+              crawl: crawl
+            )
+          }
+        }
+      }
+    }
+    return Array(ranksByApp.values)
+  }
+}
+
+private struct CompetitorAccumulator {
+  private(set) var app: RankedApp
+  private(set) var occurrenceCount = 0
+  private(set) var evidence: [OpenASOMCPCompetitorKeywordEvidence] = []
+  private var rankSum = 0
+  private var bestRank = Int.max
+  private var latestObservedAt = Date.distantPast
+
+  var averageRank: Double {
+    occurrenceCount == 0 ? 0 : Double(rankSum) / Double(occurrenceCount)
+  }
+
+  init(app: RankedApp) {
+    self.app = app
+  }
+
+  mutating func add(_ ranks: CompetitorRanks, search: CompetitorSearch) {
+    rankSum += ranks.rankSum
+    occurrenceCount += ranks.occurrenceCount
+    bestRank = min(bestRank, ranks.bestRank)
+    if ranks.latestObservedAt > latestObservedAt {
+      latestObservedAt = ranks.latestObservedAt
+      app = ranks.app
+    }
+    evidence.append(
+      OpenASOMCPCompetitorKeywordEvidence(
+        queryKey: search.queryKey.value,
+        keyword: search.keyword,
+        storefront: search.storefront,
+        platform: search.platform.rawValue,
+        bestRank: ranks.bestRank,
+        latestRank: ranks.app.position,
+        latestObservedAt: ranks.latestObservedAt,
+        source: ranks.latestSource.rawValue
+      )
     )
-    evidenceByQueryKey[row.queryKey] = evidence
   }
 
   func summary(storeApp: StoreApp?, evidenceLimit: Int) -> OpenASOMCPCompetitorSummary {
-    let averageRank = occurrenceCount == 0 ? 0 : Double(rankSum) / Double(occurrenceCount)
-    return OpenASOMCPCompetitorSummary(
-      id: String(appStoreID),
-      appStoreID: String(appStoreID),
-      name: storeApp?.name ?? name,
-      sellerName: storeApp?.sellerName ?? sellerName,
-      bundleID: storeApp?.bundleID ?? bundleID,
+    OpenASOMCPCompetitorSummary(
+      id: String(app.appStoreID),
+      appStoreID: String(app.appStoreID),
+      name: storeApp?.name ?? app.name,
+      sellerName: storeApp?.sellerName ?? app.sellerName,
+      bundleID: storeApp?.bundleID ?? app.bundleID,
       iconURLString: storeApp?.iconURLString,
-      sharedKeywordCount: evidenceByQueryKey.count,
+      sharedKeywordCount: evidence.count,
       occurrenceCount: occurrenceCount,
       bestRank: bestRank,
       averageRank: averageRank,
       latestObservedAt: latestObservedAt,
-      evidence: evidenceByQueryKey.values.sorted {
+      evidence: evidence.sorted {
         if $0.bestRank == $1.bestRank {
           return $0.latestObservedAt > $1.latestObservedAt
         }

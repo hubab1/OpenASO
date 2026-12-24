@@ -43,7 +43,8 @@ enum OpenASOMigrationPlan: SchemaMigrationPlan {
             OpenASOSchemaV4.self,
             OpenASOSchemaV5.self,
             OpenASOSchemaV6.self,
-            OpenASOSchemaV7.self
+            OpenASOSchemaV7.self,
+            OpenASOSchemaV8.self
         ]
     }
 
@@ -78,6 +79,10 @@ enum OpenASOMigrationPlan: SchemaMigrationPlan {
             .lightweight(
                 fromVersion: OpenASOSchemaV6.self,
                 toVersion: OpenASOSchemaV7.self
+            ),
+            .lightweight(
+                fromVersion: OpenASOSchemaV7.self,
+                toVersion: OpenASOSchemaV8.self
             )
         ]
     }

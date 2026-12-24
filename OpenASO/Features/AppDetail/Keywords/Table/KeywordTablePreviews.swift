@@ -96,11 +96,8 @@ struct KeywordTableNotesPreview: View {
     private let preview = KeywordTablePreview()
 
     var body: some View {
-        if let track = (try? preview.previewContainer.modelContainer.mainContext.fetch(
-            FetchDescriptor<TrackedAppKeyword>()
-        ))?.first {
-            KeywordNotesSheet(track: track)
-                .openASOPreviewEnvironment(preview.previewContainer)
+        if let row = preview.rows.first {
+            KeywordNotesSheet(row: row) { _ in }
         }
     }
 }
@@ -318,39 +315,37 @@ enum KeywordRankingListPreviewFixtures {
             startingDayOffset = -1
         }
 
-        if startingDayOffset >= 0 {
-            for dayOffset in stride(from: startingDayOffset, through: 0, by: -1) {
-                let date = calendar.date(byAdding: .day, value: -dayOffset, to: .now) ?? .now
-                let dayIndex = startingDayOffset - dayOffset
-                let dailyGrowth = previewRatingGrowth(position: position, dayIndex: dayIndex)
-                ratingCount += dailyGrowth
+        guard startingDayOffset >= 0 else {
+            let latest = LatestAppRating(
+                appStoreID: storeApp.appStoreID,
+                storefront: storefront,
+                ratingCount: ratingCount,
+                averageRating: averageRating,
+                observedAt: .now,
+                source: .iTunesSearch,
+                storeApp: storeApp
+            )
+            modelContext.insert(latest)
+            return
+        }
 
-                let snapshot = AppDailyRating(
+        let observations = stride(from: startingDayOffset, through: 0, by: -1).map { dayOffset in
+            let date = calendar.date(byAdding: .day, value: -dayOffset, to: .now) ?? .now
+            ratingCount += previewRatingGrowth(position: position, dayIndex: startingDayOffset - dayOffset)
+            return RatingHistoryStore.Observation(
+                AppStorefrontRatingResult(
                     appStoreID: storeApp.appStoreID,
                     storefront: storefront,
                     ratingCount: ratingCount,
                     averageRating: averageRating,
-                    ratingDate: LatestAppRating.utcDayString(for: date),
+                    ratingCounts: nil,
                     observedAt: date,
-                    source: .iTunesSearch,
-                    storeApp: storeApp
-                )
-                modelContext.insert(snapshot)
-                storeApp.ratingSnapshots.append(snapshot)
-            }
+                    source: .iTunesSearch
+                ),
+                ratingDate: LatestAppRating.utcDayString(for: date)
+            )
         }
-
-        let latest = LatestAppRating(
-            appStoreID: storeApp.appStoreID,
-            storefront: storefront,
-            ratingCount: ratingCount,
-            averageRating: averageRating,
-            observedAt: .now,
-            source: .iTunesSearch,
-            storeApp: storeApp
-        )
-        modelContext.insert(latest)
-        storeApp.storefrontLatest.append(latest)
+        try? RatingHistoryStore.ingest(observations, storeApps: [storeApp.appStoreID: storeApp], in: modelContext)
     }
 
     private static func previewRatingGrowth(position: Int, dayIndex: Int) -> Int {
@@ -379,20 +374,22 @@ enum KeywordRankingListPreviewFixtures {
 }
 
 struct KeywordTablePreview: View {
-    let previewContainer: OpenASOPreviewContainer<(
-        rows: [KeywordWorkspaceRow],
-        trackedAppStoreID: Int64,
-        storefronts: [StorefrontDefinition]
-    )>
+    let previewContainer: OpenASOPreviewContainer<(rows: [KeywordWorkspaceRow], trackedAppStoreID: Int64)>
     let services: AppServices
+    private let workspace: KeywordWorkspaceModel
+    @State private var table = KeywordTableState()
 
     init() {
         let previewContainer = OpenASOPreviewContainer(seed: Self.seed)
+        let rows = KeywordWorkspaceProjection.orderedRows(previewContainer.seedData.rows)
         self.previewContainer = previewContainer
         self.services = AppServices.mocked(
             httpClient: PreviewHTTPClient(),
             modelContainer: previewContainer.modelContainer
         )
+        self.workspace = KeywordWorkspaceModel(appStoreID: previewContainer.seedData.trackedAppStoreID) { _ in
+            KeywordWorkspaceContent(rows: rows)
+        }
     }
 
     var rows: [KeywordWorkspaceRow] {
@@ -403,34 +400,19 @@ struct KeywordTablePreview: View {
         previewContainer.seedData.trackedAppStoreID
     }
 
-    var storefronts: [StorefrontDefinition] {
-        previewContainer.seedData.storefronts
-    }
-
     var body: some View {
-        KeywordTableView(
-            rows: rows,
-            isLoadingRows: false,
-            contentRevision: 0,
-            sortRevision: 0,
-            trackedAppStoreID: trackedAppStoreID,
-            chartSelectionScope: StorefrontFilter.all.id,
-            insightsSummary: .months,
-            storefronts: storefronts,
-            modelContext: previewContainer.modelContainer.mainContext,
-            appCatalogService: services.appCatalogService,
-            appIconStore: services.appIconStore
+        AppKeywordsView(
+            workspace: workspace, table: table, storefront: .all, searchText: "", state: KeywordWorkspaceState()
         )
-            .frame(width: 1280, height: 520)
-            .padding(24)
-            .openASOPreviewEnvironment(previewContainer)
+        .task { await workspace.reload() }
+        .frame(width: 1280, height: 760)
+        .padding(24)
+        .openASOPreviewEnvironment(previewContainer)
     }
 
-    private static func seed(in modelContext: ModelContext) -> (
-        rows: [KeywordWorkspaceRow],
-        trackedAppStoreID: Int64,
-        storefronts: [StorefrontDefinition]
-    ) {
+    private static func seed(
+        in modelContext: ModelContext
+    ) -> (rows: [KeywordWorkspaceRow], trackedAppStoreID: Int64) {
         let trackedApp = TrackedApp(
             appStoreID: 6448311069,
             bundleID: "com.openai.chat",
@@ -670,16 +652,7 @@ struct KeywordTablePreview: View {
             )
         }
         try? modelContext.save()
-
-        let storefrontDefinitions = storefronts.map {
-            StorefrontDefinition(
-                code: $0.code,
-                name: $0.name,
-                flagEmoji: $0.flagEmoji,
-                title: $0.title
-            )
-        }
-        return (rows, trackedApp.appStoreID, storefrontDefinitions)
+        return (rows, trackedApp.appStoreID)
     }
 
     private struct PreviewKeywordFixture {

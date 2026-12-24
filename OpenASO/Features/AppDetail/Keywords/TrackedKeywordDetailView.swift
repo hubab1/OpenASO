@@ -504,7 +504,6 @@ struct TrackedKeywordDetailView: View {
                 insertMetrics(from: row, for: importedTrack, metricsByQueryKey: &metricsByQueryKey)
 
                 existingKeys.insert(duplicateKey)
-                summary.importedTracks.append(importedTrack)
                 summary.importedAppIDs.insert(rowAppStoreID)
                 summary.insertedCount += 1
             } catch {
@@ -517,7 +516,6 @@ struct TrackedKeywordDetailView: View {
                 try modelContext.save()
             } catch {
                 summary.failedRowCount += summary.insertedCount
-                summary.importedTracks.removeAll()
                 summary.importedAppIDs.removeAll()
                 summary.insertedCount = 0
                 summary.createdAppCount = 0
@@ -722,7 +720,7 @@ struct TrackedKeywordTransferAlert: Identifiable {
     let message: String
 }
 
-struct TrackedKeywordCSVImportSummary {
+struct TrackedKeywordCSVImportSummary: Equatable {
     var insertedCount = 0
     var skippedDuplicateCount = 0
     var skippedExistingCount = 0
@@ -730,7 +728,6 @@ struct TrackedKeywordCSVImportSummary {
     var failedRowCount = 0
     var createdAppCount = 0
     var importedAppIDs: Set<Int64> = []
-    var importedTracks: [TrackedAppKeyword] = []
 
     var skippedRowsMessage: String {
         "Skipped \(skippedExistingCount) already tracked, \(skippedDuplicateCount) duplicate CSV, \(skippedInvalidCount) invalid row\(skippedInvalidCount == 1 ? "" : "s"), and \(failedRowCount) failed row\(failedRowCount == 1 ? "" : "s")."

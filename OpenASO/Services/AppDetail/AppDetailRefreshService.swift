@@ -10,6 +10,19 @@ struct AppDetailRefreshAppSnapshot: Sendable {
     let defaultPlatform: AppPlatform
 }
 
+extension AppDetailRefreshAppSnapshot {
+    init(_ trackedApp: TrackedApp) {
+        self.init(
+            appStoreID: trackedApp.appStoreID,
+            bundleID: trackedApp.bundleID,
+            name: trackedApp.name,
+            subtitle: trackedApp.subtitle,
+            sellerName: trackedApp.sellerName,
+            defaultPlatform: trackedApp.defaultPlatform
+        )
+    }
+}
+
 enum AppDetailRefreshWorkspace: Sendable, Equatable {
     case keywords
     case ratings
@@ -402,9 +415,9 @@ final class AppDetailRefreshService: Sendable {
                     }
                 )
                 let tracks = try modelContext.fetch(descriptor)
-                let foundIdentityKeys = Set(tracks.map(\.identityKey))
+                let foundIdentityKeys = Set(tracks.map { ExactText($0.identityKey) })
                 let missingOutcomes = request.trackIdentityKeys
-                    .filter { !foundIdentityKeys.contains($0) }
+                    .filter { !foundIdentityKeys.contains(ExactText($0)) }
                     .map { KeywordBackgroundRefreshOutcome(trackIdentityKey: $0, error: .appNotFound) }
                 return (tracks.map(RankingRefreshRequest.init), missingOutcomes)
             }
@@ -459,11 +472,6 @@ final class AppDetailRefreshService: Sendable {
                                 completed: completed,
                                 total: total,
                                 failureCount: failureCount
-                            )
-                        },
-                        didPersist: { update in
-                            await self.progressStore?.recordKeywordDataUpdated(
-                                identityKeys: update.trackIdentityKeys
                             )
                         }
                     )
@@ -592,9 +600,6 @@ final class AppDetailRefreshService: Sendable {
                 batchOutcome.catalogEvidenceFingerprints
             )
             failureCount += batchOutcome.failureCount
-            await progressStore?.recordKeywordDataUpdated(
-                identityKeys: batchOutcome.outcomes.map(\.trackIdentityKey)
-            )
             for pageResult in batchOutcome.metadataEnrichmentPageResults {
                 try Task.checkCancellation()
                 refreshCoordinator.scheduleTopRankingMetadataEnrichment(for: pageResult)
@@ -729,27 +734,23 @@ final class AppDetailRefreshService: Sendable {
         excludingCatalogEvidence persistedCatalogEvidenceFingerprints: Set<RankingCatalogEvidenceFingerprint>
     ) async throws -> RankingPersistenceBatchOutcome {
         try Task.checkCancellation()
+        // Compared before the write, which keeps every other writer waiting.
+        var newCatalogEvidence = Set<RankingCatalogEvidenceFingerprint>()
+        let catalogEvidenceByPage = pageResults.map { pageResult in
+            Set(RankingCatalogEvidenceFingerprint.fingerprints(of: pageResult).compactMap { fingerprint in
+                !persistedCatalogEvidenceFingerprints.contains(fingerprint)
+                    && newCatalogEvidence.insert(fingerprint).inserted ? fingerprint.appStoreID : nil
+            })
+        }
+        let newCatalogEvidenceFingerprints = newCatalogEvidence
         do {
             let outcome = try await backgroundModelStore.write { modelContext in
                 try Task.checkCancellation()
                 var outcomes: [KeywordBackgroundRefreshOutcome] = []
                 var statsRebuildRequests = Set<RankingStatsRebuildRequest>()
                 var metadataEnrichmentPageResults: [RankingRefreshPageResult] = []
-                var catalogEvidenceFingerprints = persistedCatalogEvidenceFingerprints
-                var newCatalogEvidenceFingerprints = Set<RankingCatalogEvidenceFingerprint>()
 
-                for pageResult in pageResults {
-                    var catalogEvidenceAppStoreIDs = Set<Int64>()
-                    for item in pageResult.page.items {
-                        let fingerprint = RankingCatalogEvidenceFingerprint(
-                            item: item,
-                            pageResult: pageResult
-                        )
-                        if catalogEvidenceFingerprints.insert(fingerprint).inserted {
-                            newCatalogEvidenceFingerprints.insert(fingerprint)
-                            catalogEvidenceAppStoreIDs.insert(item.appStoreID)
-                        }
-                    }
+                for (pageResult, catalogEvidenceAppStoreIDs) in zip(pageResults, catalogEvidenceByPage) {
                     let persistence = try refreshCoordinator.persistRankingPageTransaction(
                         pageResult,
                         in: modelContext,
@@ -1031,9 +1032,7 @@ final class AppDetailRefreshService: Sendable {
         try await backgroundModelStore.write { modelContext in
             try Task.checkCancellation()
             let storeApp = try storeApp(for: app, in: modelContext)
-            for outcome in outcomes {
-                try appStorefrontRatingService.persist(outcome, for: storeApp, in: modelContext)
-            }
+            try appStorefrontRatingService.persist(outcomes, for: storeApp, in: modelContext)
         }
         try Task.checkCancellation()
     }

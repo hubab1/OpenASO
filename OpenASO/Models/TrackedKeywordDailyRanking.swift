@@ -59,3 +59,9 @@ final class TrackedKeywordDailyRanking {
 }
 
 typealias TrackedKeywordDailyRanking = OpenASOSchemaV1.TrackedKeywordDailyRanking
+
+extension TrackedKeywordDailyRanking {
+    /// The rank to show and to calculate with. Versions up to 0.4.6 imported
+    /// any number from a file, also ones that cannot be a rank.
+    var validRank: Int? { rank.flatMap { $0 > 0 ? $0 : nil } }
+}

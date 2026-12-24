@@ -129,27 +129,35 @@ struct ExactV4StoreFixtureTests {
 @MainActor
 func assertExactV4FixtureSentinels(
     in modelContext: ModelContext,
-    normalizedRankings: Bool = false
+    isUpgraded: Bool = false
 ) throws {
     let folders = try modelContext.fetch(FetchDescriptor<AppFolder>())
     let appKeywordStats = try modelContext.fetch(FetchDescriptor<AppKeywordStats>())
     let latestRatings = try modelContext.fetch(FetchDescriptor<LatestAppRating>())
-    let dailyRatings = try modelContext.fetch(FetchDescriptor<AppDailyRating>())
+    let dayRows = try modelContext.fetch(FetchDescriptor<AppDailyRating>())
+    let dailyRatings = isUpgraded
+        ? try RatingHistoryStore.fetch(appStoreIDs: [ReleasedV1FixtureSentinel.appStoreID], in: modelContext)
+        : dayRows.map(RatingHistoryRecord.init)
     let reviews = try modelContext.fetch(FetchDescriptor<AppStorefrontReview>())
     let storeApps = try modelContext.fetch(FetchDescriptor<StoreApp>())
     let metadataRows = try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>())
     let screenshots = try modelContext.fetch(FetchDescriptor<AppStoreScreenshot>())
+    let listing = isUpgraded
+        ? try StorefrontListingStore.listings(
+            appStoreID: ReleasedV1FixtureSentinel.appStoreID, in: modelContext
+        )[ReleasedV1FixtureSentinel.storefront]
+        : nil
     let queries = try modelContext.fetch(FetchDescriptor<KeywordQuery>())
     let keywordMetrics = try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>())
     let crawls = try modelContext.fetch(FetchDescriptor<LegacyKeywordRankingCrawl>())
     let crawlItems = try modelContext.fetch(FetchDescriptor<LegacyKeywordAppRanking>())
-    let normalizedCrawls = normalizedRankings
+    let upgradedCrawls = isUpgraded
         ? try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
         : []
-    let normalizedCrawlItems = normalizedRankings
-        ? try modelContext.fetch(FetchDescriptor<RankingFact>())
-        : []
-    let rankingLinks = normalizedRankings
+    let rankedLists = isUpgraded
+        ? try RankingResultStore.lists(of: upgradedCrawls, in: modelContext)
+        : [:]
+    let rankingLinks = isUpgraded
         ? try modelContext.fetch(FetchDescriptor<TrackedRankingCrawlLink>())
         : []
     let trackedApps = try modelContext.fetch(FetchDescriptor<TrackedApp>())
@@ -168,21 +176,23 @@ func assertExactV4FixtureSentinels(
     #expect(appKeywordStats.count == 1)
     #expect(latestRatings.count == 1)
     #expect(dailyRatings.count == 1)
+    #expect(dayRows.count == (isUpgraded ? 0 : 1))
     #expect(reviews.count == 1)
     #expect(storeApps.count == 1)
     #expect(metadataRows.count == 1)
-    #expect(screenshots.count == 1)
+    #expect(screenshots.count == (isUpgraded ? 0 : 1))
+    #expect(listing?.screenshots.count == (isUpgraded ? 1 : nil))
     #expect(queries.count == 2)
     #expect(keywordMetrics.count == 1)
-    #expect(crawls.count == (normalizedRankings ? 0 : 1))
-    #expect(crawlItems.count == (normalizedRankings ? 0 : 1))
-    #expect(normalizedCrawls.count == (normalizedRankings ? 2 : 0))
-    #expect(normalizedCrawlItems.count == (normalizedRankings ? 2 : 0))
-    #expect(rankingLinks.count == (normalizedRankings ? 1 : 0))
+    #expect(crawls.count == (isUpgraded ? 0 : 1))
+    #expect(crawlItems.count == (isUpgraded ? 0 : 1))
+    #expect(upgradedCrawls.count == (isUpgraded ? 2 : 0))
+    #expect(rankedLists.values.map(\.appCount) == (isUpgraded ? [1, 1] : []))
+    #expect(rankingLinks.count == (isUpgraded ? 1 : 0))
     #expect(trackedApps.count == 1)
     #expect(tracks.count == 1)
     #expect(snapshots.count == 1)
-    #expect(rankedResults.count == (normalizedRankings ? 0 : 1))
+    #expect(rankedResults.count == (isUpgraded ? 0 : 1))
     #expect(storefronts.count == 1)
     #expect(attempts.count == 1)
     #expect(statuses.count == 2)
@@ -196,7 +206,6 @@ func assertExactV4FixtureSentinels(
     let review = try #require(reviews.first)
     let storeApp = try #require(storeApps.first)
     let metadata = try #require(metadataRows.first)
-    let screenshot = try #require(screenshots.first)
     let queryByKey = Dictionary(uniqueKeysWithValues: queries.map { ($0.queryKey, $0) })
     let query = try #require(queryByKey[ReleasedV1FixtureSentinel.queryKey])
     let unavailableQuery = try #require(
@@ -224,14 +233,21 @@ func assertExactV4FixtureSentinels(
     #expect(storeApp.bundleID == ReleasedV1FixtureSentinel.bundleID)
     #expect(storeApp.storefrontMetadata.map(\.identityKey) == [metadata.identityKey])
     #expect(storeApp.reviews.map(\.reviewKey) == [review.reviewKey])
-    #expect(metadata.descriptionText == ReleasedV1FixtureSentinel.metadataDescription)
-    #expect(metadata.screenshots.map(\.identityKey) == [screenshot.identityKey])
-    #expect(screenshot.urlString == ReleasedV1FixtureSentinel.screenshotURLString)
-    #expect(screenshot.metadata.identityKey == metadata.identityKey)
+    if isUpgraded {
+        #expect(metadata.descriptionText == nil)
+        #expect(listing?.descriptionText == ReleasedV1FixtureSentinel.metadataDescription)
+        #expect(listing?.screenshots.map(\.urlString) == [ReleasedV1FixtureSentinel.screenshotURLString])
+    } else {
+        let screenshot = try #require(screenshots.first)
+        #expect(metadata.descriptionText == ReleasedV1FixtureSentinel.metadataDescription)
+        #expect(metadata.screenshots.map(\.identityKey) == [screenshot.identityKey])
+        #expect(screenshot.urlString == ReleasedV1FixtureSentinel.screenshotURLString)
+        #expect(screenshot.metadata.identityKey == metadata.identityKey)
+    }
 
     #expect(query.queryKey == ReleasedV1FixtureSentinel.queryKey)
     #expect(query.tracks.map(\.identityKey) == [track.identityKey])
-    #expect(query.observations.count == (normalizedRankings ? 0 : 1))
+    #expect(query.observations.count == (isUpgraded ? 0 : 1))
     #expect(unavailableQuery.term == ExactV4FixtureSentinel.unavailableKeyword)
     #expect(unavailableQuery.storefront == ReleasedV1FixtureSentinel.storefront)
     #expect(unavailableQuery.platform == .iphone)
@@ -239,16 +255,11 @@ func assertExactV4FixtureSentinels(
     #expect(unavailableQuery.observations.isEmpty)
     #expect(metric.queryKey == ReleasedV1FixtureSentinel.queryKey)
     #expect(metric.notes == "released-metric-notes")
-    if normalizedRankings {
-        let crawl = try #require(normalizedCrawls.first { $0.source == .appStoreWeb })
-        let items = normalizedCrawlItems.filter {
-            $0.observation.observationKey == crawl.observationKey
-        }
-        let crawlItem = try #require(items.first)
+    if isUpgraded {
+        let crawl = try #require(upgradedCrawls.first { $0.source == .appStoreWeb })
         #expect(crawl.observedHour == ReleasedV1FixtureSentinel.crawlObservedHour)
-        #expect(items.map(\.itemKey) == [crawlItem.itemKey])
-        #expect(crawlItem.appStoreID == ReleasedV1FixtureSentinel.competitorAppStoreID)
-        #expect(crawlItem.observation.observationKey == crawl.observationKey)
+        #expect(rankedLists[crawl.observationKey]?.apps.map(\.appStoreID)
+            == [ReleasedV1FixtureSentinel.competitorAppStoreID])
     } else {
         let crawl = try #require(crawls.first)
         let crawlItem = try #require(crawlItems.first)
@@ -266,11 +277,9 @@ func assertExactV4FixtureSentinels(
     #expect(track.statusMessage == nil)
     #expect(track.snapshots.map(\.snapshotKey) == [snapshot.snapshotKey])
     #expect(snapshot.rank == ReleasedV1FixtureSentinel.rank)
-    if normalizedRankings {
+    if isUpgraded {
         let rankingLink = try #require(rankingLinks.first)
-        let rankedResult = try #require(normalizedCrawlItems.first {
-            $0.observation.observationKey == rankingLink.crawl.observationKey
-        })
+        let rankedResult = try #require(rankedLists[rankingLink.crawl.observationKey]?.apps.first)
         #expect(snapshot.topResults.isEmpty)
         #expect(rankingLink.snapshotKey == snapshot.snapshotKey)
         #expect(rankedResult.position == ReleasedV1FixtureSentinel.competitorPosition)

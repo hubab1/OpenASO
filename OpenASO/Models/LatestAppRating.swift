@@ -81,34 +81,15 @@ final class LatestAppRating {
     }
 
     static func utcDayString(for date: Date) -> String {
-        dateString(for: date)
+        date.formatted(utcDayFormat)
     }
 
+    /// The day a rating counts for. It begins at noon UTC.
     static func ratingDateString(for date: Date) -> String {
-        let calendar = utcCalendar
-        let hour = calendar.component(.hour, from: date)
-        let bucketDate = hour < 12
-            ? calendar.date(byAdding: .day, value: -1, to: date) ?? date
-            : date
-        return dateString(for: bucketDate)
+        utcDayString(for: date.addingTimeInterval(-12 * 3_600))
     }
 
-    private static func dateString(for date: Date) -> String {
-        let components = utcCalendar.dateComponents([.year, .month, .day], from: date)
-        return String(
-            format: "%04d-%02d-%02d",
-            locale: Locale(identifier: "en_US_POSIX"),
-            components.year ?? 0,
-            components.month ?? 0,
-            components.day ?? 0
-        )
-    }
-
-    private static let utcCalendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        return calendar
-    }()
+    private static let utcDayFormat = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
 }
 }
 

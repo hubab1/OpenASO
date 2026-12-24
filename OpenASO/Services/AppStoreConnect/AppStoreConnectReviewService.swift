@@ -219,8 +219,11 @@ final class AppStoreConnectReviewService: Sendable {
         }
     }
 
-    @MainActor
-    func reply(to review: AppStoreReviewValue, body: String, in modelContext: ModelContext) async throws -> AppStoreConnectReviewResponseValue {
+    /// Sends the answer to Apple, stores it and returns the review with it. Nil
+    /// when the review was deleted in the meantime.
+    func reply(
+        to review: AppStoreReviewValue, body: String, in modelStore: BackgroundModelStore
+    ) async throws -> AppStoreReviewValue? {
         guard let ascReviewID = review.ascReviewID else {
             throw OpenASOError.providerUnavailable("This review is not available through App Store Connect.")
         }
@@ -236,14 +239,15 @@ final class AppStoreConnectReviewService: Sendable {
             credentials: credentialStore.credentials,
             httpClient: httpClient
         )
-        try updateStoredResponse(
-            reviewKey: review.reviewKey,
-            response: response,
-            body: trimmedBody,
-            in: modelContext
-        )
-        try modelContext.save()
-        return response
+        let reviewKey = review.reviewKey
+        return try await modelStore.write { modelContext in
+            guard let review = try AppStorefrontReview.fetch(reviewKey: reviewKey, in: modelContext) else { return nil }
+            review.developerResponseID = response.id
+            review.developerResponseBody = response.body.isEmpty ? trimmedBody : response.body
+            review.developerResponseState = response.state
+            review.developerResponseModifiedAt = response.lastModifiedDate
+            return AppStoreReviewValue(review)
+        }
     }
 
     func makeReplyRequest(reviewID: String, body: String, credentials: AppStoreConnectCredentials) throws -> URLRequest {
@@ -525,10 +529,11 @@ final class AppStoreConnectReviewService: Sendable {
             reviews.append(contentsOf: try modelContext.fetch(descriptor))
         }
         if let appStoreID = results.first?.appStoreID, !ascReviewIDs.isEmpty {
-            let targetAppStoreID = appStoreID
+            let keys = StoredKeyRange(childrenOf: "\(appStoreID)")
+            let (firstKey, endKey) = (keys.first, keys.end)
             let descriptor = FetchDescriptor<AppStorefrontReview>(
                 predicate: #Predicate { review in
-                    review.appStoreID == targetAppStoreID && ascReviewIDs.contains(review.reviewID)
+                    review.reviewKey >= firstKey && review.reviewKey < endKey && ascReviewIDs.contains(review.reviewID)
                 }
             )
             reviews.append(contentsOf: try modelContext.fetch(descriptor))
@@ -538,47 +543,6 @@ final class AppStoreConnectReviewService: Sendable {
             byReviewKey: Dictionary(reviews.map { ($0.reviewKey, $0) }, uniquingKeysWith: { first, _ in first }),
             byAppStoreConnectReviewID: Dictionary(reviews.map { ($0.reviewID, $0) }, uniquingKeysWith: { first, _ in first })
         )
-    }
-
-    private func updateStoredResponse(
-        reviewKey: String,
-        response: AppStoreConnectReviewResponseValue,
-        body: String,
-        in modelContext: ModelContext
-    ) throws {
-        guard let review = try fetchReview(reviewKey: reviewKey, in: modelContext) else { return }
-        review.developerResponseID = response.id
-        review.developerResponseBody = response.body.isEmpty ? body : response.body
-        review.developerResponseState = response.state
-        review.developerResponseModifiedAt = response.lastModifiedDate
-    }
-
-    nonisolated private func fetchReview(reviewKey: String, in modelContext: ModelContext) throws -> AppStorefrontReview? {
-        let targetReviewKey = reviewKey
-        let descriptor = FetchDescriptor<AppStorefrontReview>(
-            predicate: #Predicate { review in
-                review.reviewKey == targetReviewKey
-            }
-        )
-        return try modelContext.fetch(descriptor).first
-    }
-
-    nonisolated private func fetchAppStoreConnectReview(
-        appStoreID: Int64,
-        reviewID: String,
-        in modelContext: ModelContext
-    ) throws -> AppStorefrontReview? {
-        let targetAppStoreID = appStoreID
-        let targetReviewID = reviewID
-        let sourceRaw = AppStorefrontReviewSource.appStoreConnect.rawValue
-        let descriptor = FetchDescriptor<AppStorefrontReview>(
-            predicate: #Predicate { review in
-                review.appStoreID == targetAppStoreID
-                    && review.reviewID == targetReviewID
-                    && review.sourceRaw == sourceRaw
-            }
-        )
-        return try modelContext.fetch(descriptor).first
     }
 
     nonisolated private static func authorizedRequest(url: URL, credentials: AppStoreConnectCredentials) throws -> URLRequest {

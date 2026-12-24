@@ -1127,17 +1127,16 @@ private func seedRankingObservation(
             resultCount: 1,
             query: query
         )
-        let item = makeRankingFact(
+        try addRankedApp(
             position: rank,
             appStoreID: appStoreID,
             bundleID: "example.derived.stats",
             name: "Derived stats sentinel",
             sellerName: "Sentinel seller",
-            observation: observation,
+            to: observation,
             in: modelContext
         )
         modelContext.insert(observation)
-        modelContext.insert(item)
     }
 }
 

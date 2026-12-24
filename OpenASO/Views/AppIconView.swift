@@ -1,4 +1,3 @@
-import Foundation
 import SwiftData
 import SwiftUI
 
@@ -57,8 +56,21 @@ struct AppIconImageView: View {
     let appCatalogService: AppCatalogService
     let appIconStore: AppIconStore
 
-    @State private var image: CGImage?
-    @State private var loadGeneration: UUID?
+    private struct Request: Equatable {
+        let appStoreID: Int64
+        let storefrontCode: String?
+        let iconURLString: String?
+        let reloadToken: UInt64
+    }
+
+    private struct LoadID: Equatable {
+        let request: Request
+        /// An icon can leave the memory while it is on screen.
+        let isMissing: Bool
+    }
+
+    /// The last icon that was not in memory yet. Its image is nil if there is none.
+    @State private var loaded: (request: Request, image: CGImage?)?
 
     init(
         appStoreID: Int64,
@@ -83,6 +95,10 @@ struct AppIconImageView: View {
     }
 
     var body: some View {
+        // The old icon stays until its replacement is there.
+        let loaded = loaded?.request.appStoreID == appStoreID ? loaded : nil
+        let image = cachedImage ?? loaded?.image
+
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(Color.secondary.opacity(0.12))
@@ -91,30 +107,31 @@ struct AppIconImageView: View {
                 Image(decorative: image, scale: displayScale)
                     .resizable()
                     .scaledToFill()
-            } else {
-                ProgressView()
+            } else if loaded == nil {
+                DelayedProgressView()
                     .controlSize(progressControlSize)
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .task(id: taskID) {
-            guard !Task.isCancelled else { return }
-
-            let generation = UUID()
-            loadGeneration = generation
-            image = nil
-            await loadImage(generation: generation)
+        .task(id: LoadID(request: request, isMissing: image == nil && loaded == nil)) {
+            await loadImage()
         }
     }
 
-    private var taskID: String {
-        [
-            String(appStoreID),
-            storefrontCode ?? "",
-            preferredIconURLString ?? "",
-            String(reloadToken),
-        ].joined(separator: "::")
+    private var request: Request {
+        Request(
+            appStoreID: appStoreID,
+            storefrontCode: storefrontCode,
+            iconURLString: preferredIconURLString,
+            reloadToken: reloadToken
+        )
+    }
+
+    private var cachedImage: CGImage? {
+        appIconStore.cachedImage(
+            for: appStoreID, iconURLString: preferredIconURLString, pointSize: size, displayScale: displayScale
+        )
     }
 
     private var progressControlSize: ControlSize {
@@ -130,43 +147,31 @@ struct AppIconImageView: View {
         }
     }
 
-    @MainActor
-    private func loadImage(generation: UUID) async {
+    private func loadImage() async {
+        let request = request
+        guard cachedImage == nil, loaded?.request != request else { return }
+        let image: CGImage?
         do {
-            let iconURLString = try await resolveIconURLString()
-
-            let loadedImage: CGImage?
-            if let iconURLString {
-                loadedImage = try await appIconStore.image(
-                    for: appStoreID,
-                    iconURLString: iconURLString,
-                    pointSize: size,
-                    displayScale: displayScale
-                )
-            } else {
-                loadedImage = nil
-            }
-
-            guard !Task.isCancelled, loadGeneration == generation else { return }
-            image = loadedImage
+            image = try await appIconStore.image(
+                for: appStoreID,
+                iconURLString: try await resolveIconURLString(),
+                pointSize: size,
+                displayScale: displayScale
+            )
         } catch {
-            guard !Task.isCancelled, loadGeneration == generation else { return }
             image = nil
         }
+        guard !Task.isCancelled, image != nil || loaded?.request.appStoreID != appStoreID else { return }
+        loaded = (request, image)
     }
 
-    @MainActor
     private func resolveIconURLString() async throws -> String? {
         if let preferredIconURLString, !preferredIconURLString.isEmpty {
             return preferredIconURLString
         }
 
-        let storeApp = try await appCatalogService.storeApp(
-            appStoreID: appStoreID,
-            storefrontCode: storefrontCode,
-            in: modelContext
+        return try await appCatalogService.iconURLString(
+            appStoreID: appStoreID, storefrontCode: storefrontCode, in: modelContext
         )
-
-        return storeApp?.iconURLString
     }
 }

@@ -1,278 +1,167 @@
+import Foundation
 import Observation
 
+/// The keywords of one app, as the keyword page works with them. All windows
+/// share it.
 @Observable
 @MainActor
 final class KeywordWorkspaceModel {
-    typealias MaterializationOperation = @MainActor () async throws -> [KeywordWorkspaceRow]
-    typealias FilterOperation = @MainActor (
-        _ rows: [KeywordWorkspaceRow],
-        _ filters: KeywordWorkspaceProjection.Filters
-    ) async throws -> [KeywordWorkspaceRow]
+    /// Reads the keywords and takes over what did not change since `previous`.
+    typealias Load = @Sendable (_ previous: KeywordWorkspaceContent?) async throws -> KeywordWorkspaceContent
 
-    private struct Publication {
-        let materializedRows: [KeywordWorkspaceRow]
-        let rows: [KeywordWorkspaceRow]
-        let insightsSummary: KeywordInsightsSummary
-        let completedMaterializationID: KeywordWorkspaceProjection.MaterializationID?
-        let materializationGeneration: Int
-        let contentRevision: Int
-        let appliedFilterID: KeywordWorkspaceProjection.FilterID?
+    /// A change that shows at once, while it is still being saved.
+    enum Edit {
+        case notes(String, keywordID: String)
+        case deletion(Set<String>)
     }
 
-    private var publication = Publication(
-        materializedRows: [],
-        rows: [],
-        insightsSummary: .empty,
-        completedMaterializationID: nil,
-        materializationGeneration: 0,
-        contentRevision: 0,
-        appliedFilterID: nil
-    )
-    @ObservationIgnored private var loadedMaterializationID: KeywordWorkspaceProjection.MaterializationID?
-    @ObservationIgnored private var desiredFilters: KeywordWorkspaceProjection.Filters?
-    @ObservationIgnored private var materializationRequestGeneration = 0
-    @ObservationIgnored private var pendingMaterializationRequestGeneration: Int?
-    @ObservationIgnored private var filterRequestGeneration = 0
+    let appStoreID: Int64
+    /// All keywords, best rank first. Nil until they were read.
+    private(set) var rows: [KeywordWorkspaceRow]?
+    private(set) var loadError: String?
 
-    var rows: [KeywordWorkspaceRow] { publication.rows }
-    var insightsSummary: KeywordInsightsSummary { publication.insightsSummary }
-    var materializationGeneration: Int { publication.materializationGeneration }
-    var contentRevision: Int { publication.contentRevision }
+    @ObservationIgnored private let load: Load
+    @ObservationIgnored private var content: KeywordWorkspaceContent?
+    private var edits: [(id: Int, edit: Edit, isSaved: Bool)] = []
+    @ObservationIgnored private var lastEditID = 0
+    @ObservationIgnored private var lastLoad = 0
+    @ObservationIgnored private var shownLoad = 0
+    @ObservationIgnored private var failedLoad = 0
+    @ObservationIgnored private var rowsVersion = 0
+    @ObservationIgnored private var ranged: (input: RangedInput, keywords: RangedKeywords)?
+    @ObservationIgnored private var page: (input: PageInput, page: KeywordWorkspacePage)?
 
-    func isLoading(for materializationID: KeywordWorkspaceProjection.MaterializationID) -> Bool {
-        publication.completedMaterializationID != materializationID
+    init(appStoreID: Int64, load: @escaping Load) {
+        self.appStoreID = appStoreID
+        self.load = load
     }
 
-    func reuseMaterialization(
-        for id: KeywordWorkspaceProjection.MaterializationID,
-        filters: KeywordWorkspaceProjection.Filters
-    ) -> Bool {
-        guard loadedMaterializationID == id,
-              publication.completedMaterializationID == id
-        else { return false }
-
-        materializationRequestGeneration &+= 1
-        pendingMaterializationRequestGeneration = nil
-        filterRequestGeneration &+= 1
-        desiredFilters = filters
-        publish(
-            materializedRows: publication.materializedRows,
-            rows: KeywordWorkspaceProjection.filteredRows(publication.materializedRows, filters: filters),
-            completedMaterializationID: id,
-            filters: filters
-        )
-        return true
-    }
-
-    func prime(
-        id: KeywordWorkspaceProjection.MaterializationID,
-        rows: [KeywordWorkspaceRow],
-        filters: KeywordWorkspaceProjection.Filters
-    ) {
-        guard publication.completedMaterializationID != id else { return }
-
-        desiredFilters = filters
-        if canRetainVisibleWorkspace(for: id) {
-            return
+    /// Keywords that do not show any more, but come back when their deletion fails.
+    var pendingDeletions: Set<String> {
+        edits.reduce(into: []) { keywordIDs, edit in
+            if !edit.isSaved, case .deletion(let deletedIDs) = edit.edit { keywordIDs.formUnion(deletedIDs) }
         }
-
-        let filteredRows = KeywordWorkspaceProjection.filteredRows(rows, filters: filters)
-        publish(
-            materializedRows: rows,
-            rows: filteredRows,
-            completedMaterializationID: id,
-            filters: filters
-        )
     }
 
-    func materialize(
-        id: KeywordWorkspaceProjection.MaterializationID,
-        initialFilters: KeywordWorkspaceProjection.Filters,
-        using operation: MaterializationOperation
-    ) async -> String? {
-        guard !Task.isCancelled else { return nil }
+    /// How many searches the keywords hold in memory.
+    var searchCount: Int {
+        content?.rows.reduce(0) { $0 + $1.trendSnapshots.count } ?? 0
+    }
 
-        materializationRequestGeneration &+= 1
-        let requestGeneration = materializationRequestGeneration
-        pendingMaterializationRequestGeneration = requestGeneration
-        filterRequestGeneration &+= 1
-        desiredFilters = initialFilters
+    // MARK: - Reading
 
+    /// Several loads can run at the same time. The one that started last
+    /// decides what is shown and whether there is an error.
+    @discardableResult
+    func reload() async -> Bool {
+        lastLoad += 1
+        let number = lastLoad
+        let savedEdits = Set(edits.filter(\.isSaved).map(\.id))
         do {
-            let materializedRows = try await operation()
-            try Task.checkCancellation()
-            guard requestGeneration == materializationRequestGeneration else { return nil }
-
-            let filters = desiredFilters ?? initialFilters
-            let rows = KeywordWorkspaceProjection.filteredRows(
-                materializedRows,
-                filters: filters
-            )
-            try Task.checkCancellation()
-            guard requestGeneration == materializationRequestGeneration else { return nil }
-
-            pendingMaterializationRequestGeneration = nil
-            loadedMaterializationID = id
-            publish(
-                materializedRows: materializedRows,
-                rows: rows,
-                completedMaterializationID: id,
-                filters: filters
-            )
-            return nil
-        } catch is CancellationError {
-            return nil
+            let content = try await load(content)
+            guard number > shownLoad else { return true }
+            shownLoad = number
+            self.content = content
+            edits.removeAll { savedEdits.contains($0.id) }
+            if number > failedLoad { loadError = nil }
+            updateRows()
+            return true
         } catch {
-            guard requestGeneration == materializationRequestGeneration else { return nil }
-            guard !Task.isCancelled else { return nil }
-
-            let filters = desiredFilters ?? initialFilters
-            pendingMaterializationRequestGeneration = nil
-            if publication.completedMaterializationID != id {
-                if canRetainVisibleWorkspace(for: id) {
-                    let materializedRows = publication.materializedRows
-                    publish(
-                        materializedRows: materializedRows,
-                        rows: KeywordWorkspaceProjection.filteredRows(
-                            materializedRows,
-                            filters: filters
-                        ),
-                        completedMaterializationID: id,
-                        filters: filters
-                    )
-                } else {
-                    publish(
-                        materializedRows: [],
-                        rows: [],
-                        completedMaterializationID: id,
-                        filters: filters
-                    )
-                }
+            if number > max(shownLoad, failedLoad), !(error is CancellationError) {
+                failedLoad = number
+                loadError = OpenASOError.map(error).localizedDescription
             }
-            return OpenASOError.map(error).localizedDescription
-        }
-    }
-
-    func updateFilter(
-        id: KeywordWorkspaceProjection.FilterID,
-        using operation: FilterOperation
-    ) async {
-        guard !Task.isCancelled else { return }
-
-        desiredFilters = id.filters
-        guard pendingMaterializationRequestGeneration == nil else { return }
-        guard id.materializationGeneration == publication.materializationGeneration else { return }
-        guard id != publication.appliedFilterID else { return }
-
-        filterRequestGeneration &+= 1
-        let requestGeneration = filterRequestGeneration
-        let materializedRows = publication.materializedRows
-
-        do {
-            let rows = try await operation(materializedRows, id.filters)
-            try Task.checkCancellation()
-            guard requestGeneration == filterRequestGeneration else { return }
-            guard id.materializationGeneration == publication.materializationGeneration else { return }
-
-            publication = Publication(
-                materializedRows: materializedRows,
-                rows: rows,
-                insightsSummary: KeywordInsightsSummary(dataset: KeywordInsightsDataset(rows: rows)),
-                completedMaterializationID: publication.completedMaterializationID,
-                materializationGeneration: publication.materializationGeneration,
-                contentRevision: publication.contentRevision &+ 1,
-                appliedFilterID: id
-            )
-        } catch {
-            return
-        }
-    }
-
-    func applyUpdatedRows(
-        _ updatedRowsByIdentityKey: [String: KeywordInsightsService.Workspace.Row]
-    ) {
-        guard !updatedRowsByIdentityKey.isEmpty,
-              !publication.materializedRows.isEmpty
-        else {
-            return
-        }
-
-        var didChange = false
-        let materializedRows = publication.materializedRows.map { row in
-            guard let update = updatedRowsByIdentityKey[row.track.identityKey] else {
-                return row
-            }
-
-            let updatedRow = row.updating(
-                metrics: update.metrics,
-                refreshStatus: update.refreshStatus,
-                latestSnapshot: update.latestSnapshot,
-                trendSnapshots: update.trendSnapshots,
-                rankingApps: update.rankingApps
-            )
-            if updatedRow != row {
-                didChange = true
-            }
-            return updatedRow
-        }
-        guard didChange else { return }
-
-        let filters = desiredFilters ?? publication.appliedFilterID?.filters
-        let rows = filters.map {
-            KeywordWorkspaceProjection.filteredRows(materializedRows, filters: $0)
-        } ?? materializedRows
-        publication = Publication(
-            materializedRows: materializedRows,
-            rows: rows,
-            // Summary charts are intentionally finalized by the full refresh
-            // publication. Rebuilding all history for every row delta was a
-            // measurable source of refresh-time main-thread work.
-            insightsSummary: publication.insightsSummary,
-            completedMaterializationID: publication.completedMaterializationID,
-            materializationGeneration: publication.materializationGeneration,
-            contentRevision: publication.contentRevision &+ 1,
-            appliedFilterID: publication.appliedFilterID
-        )
-    }
-
-    private func canRetainVisibleWorkspace(
-        for materializationID: KeywordWorkspaceProjection.MaterializationID
-    ) -> Bool {
-        guard !publication.materializedRows.isEmpty,
-              let completedMaterializationID = publication.completedMaterializationID
-        else {
             return false
         }
-
-        return completedMaterializationID.hasSameVisibleWorkspace(as: materializationID)
     }
 
-    private func publish(
-        materializedRows: [KeywordWorkspaceRow],
-        rows: [KeywordWorkspaceRow],
-        completedMaterializationID: KeywordWorkspaceProjection.MaterializationID,
-        filters: KeywordWorkspaceProjection.Filters
-    ) {
-        // A cache hit on navigation can produce exactly the visible snapshot.
-        // Keep its generation and native table hierarchy intact in that case.
-        guard publication.completedMaterializationID != completedMaterializationID
-            || publication.appliedFilterID?.filters != filters
-            || publication.materializedRows != materializedRows
-            || publication.rows != rows
-        else { return }
+    /// Frees the memory of an app that was not open for a while.
+    func unload() {
+        shownLoad = lastLoad
+        content = nil
+        show(nil)
+        ranged = nil
+        page = nil
+    }
 
-        let nextGeneration = publication.materializationGeneration &+ 1
-        publication = Publication(
-            materializedRows: materializedRows,
-            rows: rows,
-            insightsSummary: KeywordInsightsSummary(dataset: KeywordInsightsDataset(rows: rows)),
-            completedMaterializationID: completedMaterializationID,
-            materializationGeneration: nextGeneration,
-            contentRevision: publication.contentRevision &+ 1,
-            appliedFilterID: KeywordWorkspaceProjection.FilterID(
-                materializationGeneration: nextGeneration,
-                filters: filters
-            )
-        )
+    private func updateRows() {
+        guard let content else { return }
+        show(edits.reduce(content.rows) { $1.edit.applied(to: $0) })
+    }
+
+    private func show(_ newRows: [KeywordWorkspaceRow]?) {
+        guard newRows != rows else { return }
+        rowsVersion += 1
+        rows = newRows
+    }
+
+    // MARK: - Editing
+
+    func save(_ edit: Edit, using write: () async throws -> Void) async throws {
+        lastEditID += 1
+        let id = lastEditID
+        edits.append((id, edit, isSaved: false))
+        updateRows()
+        do {
+            try await write()
+        } catch {
+            edits.removeAll { $0.id == id }
+            updateRows()
+            throw error
+        }
+        if let index = edits.firstIndex(where: { $0.id == id }) {
+            edits[index].isSaved = true
+        }
+        await reload()
+    }
+
+    // MARK: - Page
+
+    private struct RangedInput: Equatable {
+        let rowsVersion: Int
+        let dateRange: TrendDateRange
+        let sortOrder: [KeyPathComparator<KeywordTablePresentationRow>]
+    }
+
+    private struct PageInput: Equatable {
+        let options: KeywordWorkspaceOptions
+        /// The chart ends today.
+        let today: Date
+    }
+
+    /// What the page shows for these options. Views call this whenever they
+    /// update, so it remembers its result.
+    func page(for options: KeywordWorkspaceOptions, now: Date = .now) -> KeywordWorkspacePage {
+        let calendar = Calendar.current
+        let keywords = keywords(for: options, now: now, calendar: calendar)
+        let input = PageInput(options: options, today: calendar.startOfDay(for: now))
+        if let page, page.input == input { return page.page }
+        let page = KeywordWorkspacePage(keywords, options: options, now: now)
+        self.page = (input, page)
+        return page
+    }
+
+    /// The keywords with their searches in the date range. Stay the same until
+    /// the oldest of these searches gets too old for it.
+    private func keywords(for options: KeywordWorkspaceOptions, now: Date, calendar: Calendar) -> RangedKeywords {
+        let dateRange = options.state.selectedDateRange
+        let cutoff = dateRange.cutoffDate(relativeTo: now, calendar: calendar)
+        let input = RangedInput(rowsVersion: rowsVersion, dateRange: dateRange, sortOrder: options.sortOrder)
+        if let ranged, ranged.input == input, ranged.keywords.holds(since: cutoff) { return ranged.keywords }
+        let keywords = RangedKeywords(rows ?? [], since: cutoff, sortOrder: options.sortOrder)
+        ranged = (input, keywords)
+        page = nil
+        return keywords
+    }
+}
+
+private extension KeywordWorkspaceModel.Edit {
+    func applied(to rows: [KeywordWorkspaceRow]) -> [KeywordWorkspaceRow] {
+        switch self {
+        case .notes(let notes, let keywordID):
+            rows.map { $0.id == keywordID ? $0.replacingNotes(with: notes) : $0 }
+        case .deletion(let keywordIDs):
+            rows.filter { !keywordIDs.contains($0.id) }
+        }
     }
 }

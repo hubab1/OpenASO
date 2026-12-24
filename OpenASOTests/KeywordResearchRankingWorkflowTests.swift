@@ -799,7 +799,7 @@ struct KeywordResearchRankingWorkflowTests {
         #expect(secondSnapshot.rank == 1)
         #expect(secondSnapshot.topResults.isEmpty)
         #expect(try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>()).count == 1)
-        #expect(try modelContext.fetch(FetchDescriptor<RankingFact>()).map(\.appStoreID).sorted() == [1, 99])
+        #expect(try storedRankedApps(in: modelContext).map(\.appStoreID).sorted() == [1, 99])
         #expect(try modelContext.fetch(FetchDescriptor<TrackedKeywordDailyRanking>()).count == 1)
         #expect(try modelContext.fetchCount(FetchDescriptor<TrackedKeywordRankedResult>()) == 0)
         #expect(try modelContext.fetchCount(FetchDescriptor<TrackedRankingCrawlLink>()) == 1)
@@ -1066,15 +1066,7 @@ private func trackedSharedRaceState(
         guard let crawl = try modelContext.fetch(crawlDescriptor).first else {
             throw OpenASOError.unexpectedResponse
         }
-        let crawlKey = crawl.observationKey
-        let crawlItems = try modelContext.fetch(
-            FetchDescriptor<RankingFact>(
-                predicate: #Predicate { fact in
-                    fact.observation.observationKey == crawlKey
-                },
-                sortBy: [SortDescriptor(\.position)]
-            )
-        )
+        let crawlItems = try storedRankedApps(of: [crawl], in: modelContext)
 
         var snapshotDescriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
             predicate: #Predicate { snapshot in
@@ -1092,20 +1084,10 @@ private func trackedSharedRaceState(
             }
         )
         linkDescriptor.fetchLimit = 1
-        guard let linkedCrawlKey = try modelContext.fetch(linkDescriptor).first?.crawl.observationKey else {
+        guard let linkedCrawl = try modelContext.fetch(linkDescriptor).first?.crawl else {
             throw OpenASOError.unexpectedResponse
         }
-        let rankedResults = try modelContext.fetch(
-            FetchDescriptor<RankingFact>(
-                predicate: #Predicate { fact in
-                    fact.observation.observationKey == linkedCrawlKey
-                },
-                sortBy: [SortDescriptor(\.position)]
-            )
-        ).sorted {
-            if $0.position != $1.position { return $0.position < $1.position }
-            return $0.appStoreID < $1.appStoreID
-        }
+        let rankedResults = try storedRankedApps(of: [linkedCrawl], in: modelContext)
         let status = try TrackedKeywordRefreshStatusStore.snapshot(
             for: track,
             in: modelContext
@@ -1382,12 +1364,12 @@ private func databaseState(in store: BackgroundModelStore) async throws -> Datab
             + modelContext.fetchCount(FetchDescriptor<TrackedAppKeywordRefreshAttempt>())
         return DatabaseState(
             crawlCount: try modelContext.fetchCount(FetchDescriptor<RankingCrawlRecord>()),
-            observationItemCount: try modelContext.fetchCount(FetchDescriptor<RankingFact>()),
+            observationItemCount: try storedRankedApps(in: modelContext).count,
             storeAppIDs: try modelContext.fetch(FetchDescriptor<StoreApp>()).map(\.appStoreID).sorted(),
             metadataCount: try modelContext.fetchCount(FetchDescriptor<AppStorefrontMetadata>()),
-            screenshotCount: try modelContext.fetchCount(FetchDescriptor<AppStoreScreenshot>()),
+            screenshotCount: try storedScreenshotCount(in: modelContext),
             latestRatingIDs: try modelContext.fetch(FetchDescriptor<LatestAppRating>()).map(\.appStoreID).sorted(),
-            dailyRatingIDs: try modelContext.fetch(FetchDescriptor<AppDailyRating>()).map(\.appStoreID).sorted(),
+            dailyRatingIDs: try modelContext.fetch(FetchDescriptor<RatingHistoryChunk>()).map(\.appStoreID).sorted(),
             statsAppStoreIDs: try modelContext.fetch(FetchDescriptor<AppKeywordStats>()).map(\.appStoreID).sorted(),
             trackedCount: trackedCount
         )
@@ -1397,12 +1379,12 @@ private func databaseState(in store: BackgroundModelStore) async throws -> Datab
 private func sharedWriteCount(in store: BackgroundModelStore) async throws -> Int {
     try await store.read { modelContext in
         try modelContext.fetchCount(FetchDescriptor<RankingCrawlRecord>())
-            + modelContext.fetchCount(FetchDescriptor<RankingFact>())
+            + storedRankedApps(in: modelContext).count
             + modelContext.fetchCount(FetchDescriptor<StoreApp>())
             + modelContext.fetchCount(FetchDescriptor<AppStorefrontMetadata>())
-            + modelContext.fetchCount(FetchDescriptor<AppStoreScreenshot>())
+            + storedScreenshotCount(in: modelContext)
             + modelContext.fetchCount(FetchDescriptor<LatestAppRating>())
-            + modelContext.fetchCount(FetchDescriptor<AppDailyRating>())
+            + modelContext.fetchCount(FetchDescriptor<RatingHistoryChunk>())
             + modelContext.fetchCount(FetchDescriptor<AppKeywordStats>())
     }
 }
@@ -1416,17 +1398,9 @@ private struct ObservationRecord: Equatable, Sendable {
 
 private func observationRecords(in store: BackgroundModelStore) async throws -> [ObservationRecord] {
     try await store.read { modelContext in
-        let factsByCrawlKey = Dictionary(
-            grouping: try modelContext.fetch(FetchDescriptor<RankingFact>())
-        ) { fact in
-            fact.observation.observationKey
-        }
         return try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
             .map { observation in
-                let items = factsByCrawlKey[observation.observationKey, default: []].sorted {
-                    if $0.position != $1.position { return $0.position < $1.position }
-                    return $0.appStoreID < $1.appStoreID
-                }
+                let items = try storedRankedApps(of: [observation], in: modelContext)
                 return ObservationRecord(
                     observedAt: observation.observedAt,
                     source: observation.source,
@@ -1502,13 +1476,6 @@ private func crossSourceWatermarkRecord(
             }
         )
         latestRatingDescriptor.fetchLimit = 1
-        var dailyRatingDescriptor = FetchDescriptor<AppDailyRating>(
-            predicate: #Predicate { rating in
-                rating.appStoreID == targetAppStoreID
-                    && rating.storefront == normalizedStorefront
-            }
-        )
-        dailyRatingDescriptor.fetchLimit = 1
         var storeAppDescriptor = FetchDescriptor<StoreApp>(
             predicate: #Predicate { app in
                 app.appStoreID == targetAppStoreID
@@ -1530,21 +1497,16 @@ private func crossSourceWatermarkRecord(
         iTunesCrawlDescriptor.fetchLimit = 1
 
         guard let latestRating = try modelContext.fetch(latestRatingDescriptor).first,
-              let dailyRating = try modelContext.fetch(dailyRatingDescriptor).first,
+              let dailyRating = try RatingHistoryStore.fetch(
+                  appStoreIDs: [appStoreID], storefronts: [normalizedStorefront], in: modelContext
+              ).first,
               let storeApp = try modelContext.fetch(storeAppDescriptor).first,
               let storefrontMetadata = try modelContext.fetch(storefrontMetadataDescriptor).first,
               let iTunesCrawl = try modelContext.fetch(iTunesCrawlDescriptor).first else {
             throw OpenASOError.unexpectedResponse
         }
-        let iTunesCrawlKey = iTunesCrawl.observationKey
-        var iTunesFactDescriptor = FetchDescriptor<RankingFact>(
-            predicate: #Predicate { fact in
-                fact.observation.observationKey == iTunesCrawlKey
-                    && fact.appStoreID == targetAppStoreID
-            }
-        )
-        iTunesFactDescriptor.fetchLimit = 1
-        guard let iTunesCrawlItem = try modelContext.fetch(iTunesFactDescriptor).first else {
+        guard let iTunesCrawlItem = try storedRankedApps(of: [iTunesCrawl], in: modelContext)
+            .first(where: { $0.appStoreID == targetAppStoreID }) else {
             throw OpenASOError.unexpectedResponse
         }
 

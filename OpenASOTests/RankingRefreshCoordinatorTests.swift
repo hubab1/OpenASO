@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+import os
 import Synchronization
 import Testing
 @testable import OpenASO
@@ -8,7 +9,7 @@ import Testing
 @MainActor
 struct RankingRefreshCoordinatorTests {
     @Test
-    func rankingIngestionArchivesOnRolloverAndUpdatesOlderDaysInPlace() throws {
+    func rankingIngestionArchivesEachDayAndUpdatesEarlierDaysInPlace() throws {
         let container = try makeInMemoryContainer()
         let context = ModelContext(container)
         let tracked = TrackedApp(appStoreID: 100, bundleID: "example", name: "Target",
@@ -35,12 +36,13 @@ struct RankingRefreshCoordinatorTests {
         let history = try RatingHistoryStore.fetch(appStoreIDs: [200], in: context)
         #expect(history.count == 3)
         #expect(history.first { $0.ratingDate == "2026-12-31" }?.ratingCount == 150)
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
-        #expect(try context.fetch(FetchDescriptor<AppDailyRating>()).first?.ratingDate == "2027-01-02")
-        #expect(try context.fetch(FetchDescriptor<LatestAppRating>()).first?.ratingCount == 200)
+        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
+        let latest = try #require(try context.fetch(FetchDescriptor<LatestAppRating>()).first)
+        #expect(latest.ratingDate == "2027-01-02")
+        #expect(latest.ratingCount == 200)
         let chunks = try context.fetch(FetchDescriptor<RatingHistoryChunk>())
         #expect(Set(chunks.map(\.year)) == ["2026", "2027"])
-        #expect(chunks.reduce(0) { $0 + $1.recordCount } == 2)
+        #expect(chunks.reduce(0) { $0 + $1.recordCount } == 3)
     }
 
     @Test
@@ -372,11 +374,14 @@ struct RankingRefreshCoordinatorTests {
         let rankedResults = try modelContext.fetch(FetchDescriptor<TrackedKeywordRankedResult>())
         let storeApps = try modelContext.fetch(FetchDescriptor<StoreApp>())
         let observations = try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
-        let observationItems = try modelContext.fetch(FetchDescriptor<RankingFact>())
+        let observationItems = try storedRankedApps(in: modelContext)
         let latestRatings = try modelContext.fetch(FetchDescriptor<LatestAppRating>())
-        let ratingSnapshots = try modelContext.fetch(FetchDescriptor<AppDailyRating>())
+        let ratingHistory = try RatingHistoryStore.fetch(appStoreIDs: storeApps.map(\.appStoreID), in: modelContext)
         let storefrontMetadata = try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>())
-        let screenshots = try modelContext.fetch(FetchDescriptor<AppStoreScreenshot>())
+        let pagesListing = try #require(
+            StorefrontListingStore.listings(appStoreID: 361309726, in: modelContext)["us"]
+        )
+        let screenshots = pagesListing.screenshots
         let appKeywordStats = try modelContext.fetch(FetchDescriptor<AppKeywordStats>())
 
         #expect(snapshots.count == 1)
@@ -395,12 +400,12 @@ struct RankingRefreshCoordinatorTests {
         let pagesMetadata = storefrontMetadata.first(where: { $0.appStoreID == 361309726 && $0.storefront == "us" })
         #expect(pagesMetadata?.name == "Pages")
         #expect(pagesMetadata?.subtitle == "Documents that stand apart")
-        #expect(pagesMetadata?.descriptionText == "Create beautiful documents.")
-        #expect(pagesMetadata?.releaseNotes == "Improved collaboration.")
+        #expect(pagesListing.descriptionText == "Create beautiful documents.")
+        #expect(pagesListing.releaseNotes == "Improved collaboration.")
         #expect(pagesMetadata?.version == "15.3")
         #expect(pagesMetadata?.primaryGenreID == 6007)
         #expect(pagesMetadata?.primaryGenreName == "Productivity")
-        #expect(screenshots.filter { $0.appStoreID == 361309726 && $0.storefront == "us" }.count == 3)
+        #expect(screenshots.count == 3)
         #expect(screenshots.first(where: { $0.urlString == "https://example.com/pages-iphone-1.png" })?.platformRaw == "iphone")
         #expect(screenshots.first(where: { $0.urlString == "https://example.com/pages-ipad-1.png" })?.platformRaw == "ipad")
         #expect(latestRatings.count == 1)
@@ -408,11 +413,11 @@ struct RankingRefreshCoordinatorTests {
         #expect(latestRatings.first?.storefront == "us")
         #expect(latestRatings.first?.ratingCount == 513_197)
         #expect(latestRatings.first?.averageRating == 4.65041)
-        #expect(ratingSnapshots.count == 1)
-        #expect(ratingSnapshots.first?.appStoreID == 361309726)
-        #expect(ratingSnapshots.first?.storefront == "us")
-        #expect(ratingSnapshots.first?.ratingCount == 513_197)
-        #expect(ratingSnapshots.first?.averageRating == 4.65041)
+        #expect(ratingHistory.count == 1)
+        #expect(ratingHistory.first?.appStoreID == 361309726)
+        #expect(ratingHistory.first?.storefront == "us")
+        #expect(ratingHistory.first?.ratingCount == 513_197)
+        #expect(ratingHistory.first?.averageRating == 4.65041)
     }
 
     @Test
@@ -474,21 +479,19 @@ struct RankingRefreshCoordinatorTests {
         )
         try modelContext.save()
 
-        #expect(try modelContext.fetch(FetchDescriptor<RankingFact>()).contains {
+        #expect(try storedRankedApps(in: modelContext).contains {
             $0.appStoreID == competitorID
         })
         #expect(try modelContext.fetchCount(FetchDescriptor<TrackedKeywordRankedResult>()) == 0)
         #expect(try modelContext.fetchCount(FetchDescriptor<TrackedRankingCrawlLink>()) == 1)
         let storedApps = try modelContext.fetch(FetchDescriptor<StoreApp>())
-        let storedScreenshots = try modelContext.fetch(FetchDescriptor<AppStoreScreenshot>())
+        let storedScreenshots = try storedScreenshots(ofApp: competitorID, in: modelContext)
         let storedRatings = try modelContext.fetch(FetchDescriptor<LatestAppRating>())
 
         #expect(!storedApps.contains {
             $0.appStoreID == competitorID
         })
-        #expect(!storedScreenshots.contains {
-            $0.appStoreID == competitorID
-        })
+        #expect(storedScreenshots.isEmpty)
         #expect(!storedRatings.contains {
             $0.appStoreID == competitorID
         })
@@ -548,7 +551,7 @@ struct RankingRefreshCoordinatorTests {
         )
         try modelContext.save()
 
-        let canonicalRows = try modelContext.fetch(FetchDescriptor<RankingFact>())
+        let canonicalRows = try storedRankedApps(in: modelContext)
         let legacyRows = try modelContext.fetch(FetchDescriptor<TrackedKeywordRankedResult>())
         #expect(canonicalRows.count == SearchRankingCrawl.fullKeywordRankingLimit)
         #expect(legacyRows.isEmpty)
@@ -713,6 +716,54 @@ struct RankingRefreshCoordinatorTests {
         #expect(checkpoint.callCount() == 1)
         #expect(!modelContext.hasChanges)
         #expect(try rankingPersistenceState(in: modelContext) == baseline)
+    }
+
+    /// The database can hold both from earlier versions, and one transaction
+    /// saves the results of many keywords.
+    @Test
+    func keywordsWithTheSameAccentsInOtherBytesKeepTheirOwnResults() throws {
+        let container = try makeInMemoryContainer()
+        let setup = ModelContext(container)
+        let app = makeTrackedApp(1)
+        setup.insert(app)
+        for term in ["Caf\u{E9}", "Cafe\u{301}"] {
+            let query = KeywordQuery(term: term, storefront: "us", platform: .iphone)
+            setup.insert(query)
+            setup.insert(TrackedAppKeyword(term: term, storefront: "us", platform: .iphone, trackedApp: app, query: query))
+            try setup.save()
+        }
+        let coordinator = RankingRefreshCoordinator(
+            rankingProvider: StubRankingProvider(page: SearchRankingPage(items: [], source: .appStoreWeb)),
+            appCatalogService: AppCatalogService(appResolver: StubAppResolver())
+        )
+
+        for day in 0..<2 {
+            try ModelContainerFactory.withWriteTransaction(in: container) { modelContext in
+                let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>())
+                    .sorted { ExactText($0.identityKey) < ExactText($1.identityKey) }
+                for (index, track) in tracks.enumerated() {
+                    let items = (0...index).map { place in
+                        SearchRankingItem(
+                            position: place + 1, appStoreID: place == index ? 1 : 9, bundleID: nil, name: "App", sellerName: nil
+                        )
+                    }
+                    _ = try coordinator.persistRankingPageTransaction(.init(
+                        request: RankingRefreshRequest(track: track),
+                        page: SearchRankingPage(items: items, source: .appStoreWeb),
+                        searchedAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(day * 86_400 + index)),
+                        observedHour: nil, submissionCount: 1, winningCount: 1, confidence: nil
+                    ), in: modelContext)
+                }
+            }
+        }
+
+        let modelContext = ModelContext(container)
+        let rows = try KeywordWorkspaceLoader.load(appStoreID: 1, in: modelContext).rows
+        #expect(rows.map { $0.trendSnapshots.map(\.rank) } == [[1, 1], [2, 2]])
+        #expect(rows.map { $0.rankingApps.map(\.appStoreID) } == [[1], [9, 1]])
+        #expect(try modelContext.fetchCount(FetchDescriptor<RankingCrawlRecord>()) == 4)
+        #expect(try modelContext.fetchCount(FetchDescriptor<TrackedKeywordDailyRanking>()) == 4)
+        #expect(try modelContext.fetchCount(FetchDescriptor<TrackedRankingCrawlLink>()) == 4)
     }
 
     @Test
@@ -908,7 +959,7 @@ struct RankingRefreshCoordinatorTests {
 
         let storeApps = try modelContext.fetch(FetchDescriptor<StoreApp>())
         let storefrontMetadata = try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>())
-        let screenshots = try modelContext.fetch(FetchDescriptor<AppStoreScreenshot>())
+        let screenshots = try storedScreenshots(ofApp: 1_358_823_008, in: modelContext)
 
         #expect(storeApps.first?.subtitle == "World's Fastest Delay Alerts")
         #expect(storefrontMetadata.first?.storefront == "gb")
@@ -988,15 +1039,13 @@ struct RankingRefreshCoordinatorTests {
         var metadata = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first {
             $0.appStoreID == 200
         })
-        var screenshot = try #require(modelContext.fetch(FetchDescriptor<AppStoreScreenshot>()).first {
-            $0.appStoreID == 200
+        var screenshot = try #require(storedScreenshots(ofApp: 200, in: modelContext).first {
+            $0.platformRaw == "iphone"
         })
         var latestRating = try #require(modelContext.fetch(FetchDescriptor<LatestAppRating>()).first {
             $0.appStoreID == 200
         })
-        var dailyRating = try #require(modelContext.fetch(FetchDescriptor<AppDailyRating>()).first {
-            $0.appStoreID == 200
-        })
+        var dailyRating = try #require(RatingHistoryStore.fetch(appStoreIDs: [200], in: modelContext).first)
 
         #expect(storeApp.defaultPlatform == .mac)
         #expect(storeApp.supportedLanguageCodesSource == .appStoreWebSearch)
@@ -1012,7 +1061,7 @@ struct RankingRefreshCoordinatorTests {
         #expect(dailyRating.source == .appStorePage)
         #expect(dailyRating.observedAt == webDate)
         #expect(storeApp.storefrontLatest.contains { $0 === latestRating })
-        #expect(storeApp.ratingSnapshots.contains { $0 === dailyRating })
+        #expect(dailyRating.storeAppID == 200)
 
         let fallbackItem = SearchRankingItem(
             position: 1,
@@ -1043,13 +1092,11 @@ struct RankingRefreshCoordinatorTests {
 
         storeApp = try #require(modelContext.fetch(FetchDescriptor<StoreApp>()).first { $0.appStoreID == 200 })
         metadata = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first { $0.appStoreID == 200 })
-        let screenshots = try modelContext.fetch(FetchDescriptor<AppStoreScreenshot>()).filter {
-            $0.appStoreID == 200
-        }
+        let screenshots = try storedScreenshots(ofApp: 200, in: modelContext)
         screenshot = try #require(screenshots.first { $0.platformRaw == "iphone" })
         let retainedIPadScreenshot = try #require(screenshots.first { $0.platformRaw == "ipad" })
         latestRating = try #require(modelContext.fetch(FetchDescriptor<LatestAppRating>()).first { $0.appStoreID == 200 })
-        dailyRating = try #require(modelContext.fetch(FetchDescriptor<AppDailyRating>()).first { $0.appStoreID == 200 })
+        dailyRating = try #require(RatingHistoryStore.fetch(appStoreIDs: [200], in: modelContext).first)
 
         #expect(storeApp.defaultPlatform == .mac)
         #expect(storeApp.supportedLanguageCodes == ["FR"])
@@ -1069,7 +1116,7 @@ struct RankingRefreshCoordinatorTests {
         #expect(dailyRating.observedAt == fallbackDate)
         #expect(dailyRating.ratingCount == 43)
         #expect(storeApp.storefrontLatest.contains { $0 === latestRating })
-        #expect(storeApp.ratingSnapshots.contains { $0 === dailyRating })
+        #expect(dailyRating.storeAppID == 200)
 
         let olderWebItem = SearchRankingItem(
             position: 1,
@@ -1100,7 +1147,7 @@ struct RankingRefreshCoordinatorTests {
         storeApp = try #require(modelContext.fetch(FetchDescriptor<StoreApp>()).first { $0.appStoreID == 200 })
         metadata = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first { $0.appStoreID == 200 })
         latestRating = try #require(modelContext.fetch(FetchDescriptor<LatestAppRating>()).first { $0.appStoreID == 200 })
-        dailyRating = try #require(modelContext.fetch(FetchDescriptor<AppDailyRating>()).first { $0.appStoreID == 200 })
+        dailyRating = try #require(RatingHistoryStore.fetch(appStoreIDs: [200], in: modelContext).first)
         #expect(storeApp.name == "Result")
         #expect(storeApp.supportedLanguageCodes == ["FR"])
         #expect(storeApp.supportedLanguageCodesSource == .iTunesSearch)
@@ -1161,7 +1208,7 @@ struct RankingRefreshCoordinatorTests {
 
         let storeApp = try #require(modelContext.fetch(FetchDescriptor<StoreApp>()).first { $0.appStoreID == 300 })
         let metadata = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first { $0.appStoreID == 300 })
-        let screenshots = try modelContext.fetch(FetchDescriptor<AppStoreScreenshot>()).filter { $0.appStoreID == 300 }
+        let screenshots = try storedScreenshots(ofApp: 300, in: modelContext)
 
         #expect(storeApp.name == "New Evidence")
         #expect(storeApp.defaultPlatform == .iphone)
@@ -1173,6 +1220,171 @@ struct RankingRefreshCoordinatorTests {
         #expect(screenshots.map(\.urlString) == ["https://example.com/new.png"])
         #expect(screenshots.first?.source == .appStoreWebSearch)
         #expect(screenshots.first?.lastFetchedAt == newerDate)
+    }
+
+    /// One refresh meets most apps in the results of many keywords. Writing the
+    /// same page again for each of them was most of its work.
+    @Test
+    func unchangedPagesKeepTheirDatesForAnHourAndChangedPagesNever() throws {
+        let container = try makeInMemoryContainer()
+        let modelContext = ModelContext(container)
+        let catalogService = AppCatalogService(appResolver: StubAppResolver())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+        func observe(hour: Double, name: String = "App", screenshot: String = "a.png") throws {
+            _ = try catalogService.upsertStoreApp(
+                from: SearchRankingItem(
+                    position: 1, appStoreID: 300, bundleID: "com.example.app", name: name, sellerName: "Example",
+                    supportedLanguageCodes: ["EN"], screenshotURLs: ["https://example.com/\(screenshot)"], platform: .iphone
+                ),
+                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: start.addingTimeInterval(hour * 3_600),
+                requestedPlatform: .iphone, in: modelContext
+            )
+        }
+        func expectHours(app: Double, page: Double, screenshots: Double) throws {
+            try modelContext.save()
+            let storeApp = try #require(modelContext.fetch(FetchDescriptor<StoreApp>()).first)
+            let metadata = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first)
+            let stored = try storedScreenshots(ofApp: 300, in: modelContext)
+            let dates = [
+                storeApp.lastMetadataRefreshAt, storeApp.supportedLanguageCodesFetchedAt, metadata.lastFetchedAt,
+                stored.first?.lastFetchedAt
+            ]
+            #expect(dates == [app, app, page, screenshots].map { start.addingTimeInterval($0 * 3_600) })
+        }
+
+        try observe(hour: 0)
+        try expectHours(app: 0, page: 0, screenshots: 0)
+
+        try observe(hour: 0.5)
+        #expect(!modelContext.hasChanges)
+        try expectHours(app: 0, page: 0, screenshots: 0)
+
+        // Only the page itself is written. Its screenshots follow its date.
+        try observe(hour: 12)
+        #expect(modelContext.hasChanges)
+        #expect(!modelContext.changedModelsArray.contains { $0 is StorefrontListingArchive })
+        try expectHours(app: 12, page: 12, screenshots: 12)
+
+        try observe(hour: 13, name: "Renamed")
+        #expect(!modelContext.changedModelsArray.contains { $0 is StorefrontListingArchive })
+        try expectHours(app: 13, page: 13, screenshots: 13)
+
+        try observe(hour: 13.5, name: "Renamed", screenshot: "b.png")
+        try expectHours(app: 13, page: 13.5, screenshots: 13.5)
+        #expect(try storedScreenshots(ofApp: 300, in: modelContext).map(\.urlString) == ["https://example.com/b.png"])
+    }
+
+    @Test
+    func aLateResponseDoesNotReplaceAPageThatWasFoundUnchangedSince() throws {
+        let container = try makeInMemoryContainer()
+        let modelContext = ModelContext(container)
+        let catalogService = AppCatalogService(appResolver: StubAppResolver())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+        for (text, hour) in [("current", 0), ("current", 0.6), ("stale", 0.3)] {
+            _ = try catalogService.upsertStoreApp(
+                from: SearchRankingItem(
+                    position: 1, appStoreID: 300, bundleID: "com.example.app", name: text, sellerName: "Example",
+                    descriptionText: text, screenshotURLs: ["https://example.com/\(text).png"], platform: .iphone
+                ),
+                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: start.addingTimeInterval(hour * 3_600),
+                requestedPlatform: .iphone, in: modelContext
+            )
+            try modelContext.save()
+        }
+
+        let storeApp = try #require(modelContext.fetch(FetchDescriptor<StoreApp>()).first)
+        let metadata = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first)
+        let listing = try #require(StorefrontListingStore.listings(appStoreID: 300, in: modelContext)["us"])
+        #expect(storeApp.name == "current")
+        #expect(metadata.name == "current")
+        #expect(listing.descriptionText == "current")
+        #expect(listing.screenshots.map(\.urlString) == ["https://example.com/current.png"])
+    }
+
+    /// What a failed save found unchanged was never stored, so it neither
+    /// protects the data that is still there nor takes its protection away.
+    @Test
+    func aFailedSaveDoesNotChangeWhichResponsesAreLate() throws {
+        let container = try makeInMemoryContainer()
+        let catalogService = AppCatalogService(appResolver: StubAppResolver())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func observe(_ text: String, minute: Double, in modelContext: ModelContext) throws {
+            _ = try catalogService.upsertStoreApp(
+                from: SearchRankingItem(
+                    position: 1, appStoreID: 300, bundleID: "com.example.app", name: text, sellerName: "Example",
+                    descriptionText: text, screenshotURLs: ["https://example.com/\(text).png"], platform: .iphone
+                ),
+                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: start.addingTimeInterval(minute * 60),
+                requestedPlatform: .iphone, in: modelContext
+            )
+        }
+
+        for minute in [0.0, 5] {
+            try ModelContainerFactory.withWriteTransaction(in: container) { try observe("first", minute: minute, in: $0) }
+        }
+        #expect(throws: CancellationError.self) {
+            try ModelContainerFactory.withWriteTransaction(in: container) { modelContext in
+                try observe("lost", minute: 20, in: modelContext)
+                try observe("lost", minute: 30, in: modelContext)
+                throw CancellationError()
+            }
+        }
+        for (response, minute, expected) in [("late", 3.0, "first"), ("second", 10, "second")] {
+            try ModelContainerFactory.withWriteTransaction(in: container) { try observe(response, minute: minute, in: $0) }
+            let modelContext = ModelContext(container)
+            let listing = try #require(StorefrontListingStore.listings(appStoreID: 300, in: modelContext)["us"])
+            #expect(try modelContext.fetch(FetchDescriptor<StoreApp>()).map(\.name) == [expected])
+            #expect(try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).map(\.name) == [expected])
+            #expect(listing.descriptionText == expected)
+            #expect(listing.screenshots.map(\.urlString) == ["https://example.com/\(expected).png"])
+        }
+    }
+
+    @Test
+    func screenshotsThatWereNotFoundAgainKeepTheirDate() throws {
+        let container = try makeInMemoryContainer()
+        let modelContext = ModelContext(container)
+        let catalogService = AppCatalogService(appResolver: StubAppResolver())
+        let start = Date.now.addingTimeInterval(-86_400)
+
+        func observe(at date: Date, ipadScreenshots: [String]) throws {
+            _ = try catalogService.upsertStoreApp(
+                from: SearchRankingItem(
+                    position: 1, appStoreID: 354, bundleID: "com.example.app", name: "App", sellerName: "Example",
+                    screenshotURLs: ["https://example.com/phone.png"], ipadScreenshotURLs: ipadScreenshots, platform: .iphone
+                ),
+                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: date, requestedPlatform: .iphone,
+                in: modelContext
+            )
+            try modelContext.save()
+        }
+        func storedPage() throws -> (date: Date, screenshots: [String: Date]) {
+            let page = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first)
+            let screenshots = try storedScreenshots(ofApp: 354, in: modelContext)
+            return (page.lastFetchedAt, Dictionary(uniqueKeysWithValues: screenshots.map { ($0.platformRaw, $0.lastFetchedAt) }))
+        }
+
+        try observe(at: start, ipadScreenshots: ["https://example.com/pad.png"])
+        #expect(try storedPage().screenshots == ["iphone": start, "ipad": start])
+
+        // A detail page that lists no screenshots says nothing about them.
+        _ = try catalogService.upsertStoreApp(
+            from: AppStoreWebMetadata(
+                appStoreID: 354, storefront: "us", name: "App", subtitle: nil, sellerName: "Example", averageRating: nil,
+                ratingCount: nil, screenshotGroups: []
+            ),
+            storefrontCode: "us", in: modelContext
+        )
+        try modelContext.save()
+        #expect(try storedPage().date > start)
+        #expect(try storedPage().screenshots == ["iphone": start, "ipad": start])
+
+        let later = Date.now.addingTimeInterval(86_400)
+        try observe(at: later, ipadScreenshots: [])
+        #expect(try storedPage().date == later)
+        #expect(try storedPage().screenshots == ["iphone": later, "ipad": start])
     }
 
     @Test
@@ -1377,8 +1589,8 @@ struct RankingRefreshCoordinatorTests {
         metadata = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first {
             $0.appStoreID == 352
         })
-        let screenshot = try #require(modelContext.fetch(FetchDescriptor<AppStoreScreenshot>()).first {
-            $0.appStoreID == 352 && $0.platformRaw == "iphone"
+        let screenshot = try #require(storedScreenshots(ofApp: 352, in: modelContext).first {
+            $0.platformRaw == "iphone"
         })
         #expect(metadata.name == "Detailed Result")
         #expect(metadata.subtitle == "Detailed subtitle")
@@ -1465,9 +1677,7 @@ struct RankingRefreshCoordinatorTests {
         )
         try modelContext.save()
 
-        let screenshots = try modelContext.fetch(FetchDescriptor<AppStoreScreenshot>()).filter {
-            $0.appStoreID == 353
-        }
+        let screenshots = try storedScreenshots(ofApp: 353, in: modelContext)
         let ipadScreenshot = try #require(screenshots.first { $0.platformRaw == "ipad" })
         let iphoneScreenshot = try #require(screenshots.first { $0.platformRaw == "iphone" })
         #expect(ipadScreenshot.urlString == "https://example.com/new-ipad.png")
@@ -1513,17 +1723,16 @@ struct RankingRefreshCoordinatorTests {
                 resultCount: 10,
                 query: query
             )
-            let item = makeRankingFact(
+            try addRankedApp(
                 position: position,
                 appStoreID: trackedApp.appStoreID,
                 bundleID: trackedApp.bundleID,
                 name: trackedApp.name,
                 sellerName: trackedApp.sellerName,
-                observation: observation,
+                to: observation,
                 in: modelContext
             )
             modelContext.insert(observation)
-            modelContext.insert(item)
         }
 
         try insertEvidence(
@@ -1544,6 +1753,10 @@ struct RankingRefreshCoordinatorTests {
             observedAt: now.addingTimeInterval(-86_400),
             position: 4
         )
+        try modelContext.save()
+
+        // Stored searches count without the query they were run for.
+        for query in try modelContext.fetch(FetchDescriptor<KeywordQuery>()) { modelContext.delete(query) }
         try modelContext.save()
 
         let suggestions = try KeywordSuggestionService(now: { now }).suggestions(
@@ -1636,7 +1849,7 @@ struct RankingRefreshCoordinatorTests {
         let snapshots = try modelContext.fetch(FetchDescriptor<TrackedKeywordDailyRanking>())
         let rankedResults = try modelContext.fetch(FetchDescriptor<TrackedKeywordRankedResult>())
         let observations = try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
-        let observationItems = try modelContext.fetch(FetchDescriptor<RankingFact>())
+        let observationItems = try storedRankedApps(in: modelContext)
         let appKeywordStats = try modelContext.fetch(FetchDescriptor<AppKeywordStats>())
 
         #expect(snapshots.count == 1)
@@ -1669,6 +1882,25 @@ struct RankingRefreshCoordinatorTests {
         #expect(codes.contains("zm"))
         #expect(storefronts.first(where: { $0.code == "us" })?.name == "United States")
         #expect(storefronts.first(where: { $0.code == "us" })?.flagEmoji == "🇺🇸")
+    }
+
+    @Test
+    func aCompleteStorefrontListIsNotWrittenAgain() async throws {
+        let store = BackgroundModelStore(modelContainer: try makeInMemoryContainer())
+        let saves = OSAllocatedUnfairLock(initialState: 0)
+        let changes = store.changes()
+        let counting = Task { for await _ in changes { saves.withLock { $0 += 1 } } }
+        defer { counting.cancel() }
+
+        try await StorefrontCatalog().seedIfNeeded(using: store)
+        #expect(try await store.fetchCount(FetchDescriptor<Storefront>()) == StorefrontCatalog.seedCount)
+        while saves.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(100))
+        let savesAfterFirstLaunch = saves.withLock { $0 }
+
+        try await StorefrontCatalog().seedIfNeeded(using: store)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(saves.withLock { $0 } == savesAfterFirstLaunch)
     }
 }
 
@@ -1868,8 +2100,8 @@ struct AppDetailRefreshServiceQueueTests {
 
         let persistedRatingCount = try await fixture.backgroundModelStore.read { modelContext in
             let latestCount = try modelContext.fetch(FetchDescriptor<LatestAppRating>()).count
-            let dailyCount = try modelContext.fetch(FetchDescriptor<AppDailyRating>()).count
-            return latestCount + dailyCount
+            let archiveCount = try modelContext.fetchCount(FetchDescriptor<RatingHistoryChunk>())
+            return latestCount + archiveCount
         }
         #expect(persistedRatingCount == 0)
     }
@@ -2423,14 +2655,14 @@ private func rankingPersistenceState(in modelContext: ModelContext) throws -> Ra
         .sorted { $0.identityKey < $1.identityKey }
     return RankingPersistenceState(
         crawlCount: try modelContext.fetchCount(FetchDescriptor<RankingCrawlRecord>()),
-        observationItemCount: try modelContext.fetchCount(FetchDescriptor<RankingFact>()),
+        observationItemCount: try storedRankedApps(in: modelContext).count,
         snapshotCount: try modelContext.fetchCount(FetchDescriptor<TrackedKeywordDailyRanking>()),
         rankedResultCount: try modelContext.fetchCount(FetchDescriptor<TrackedKeywordRankedResult>()),
         storeAppIDs: try modelContext.fetch(FetchDescriptor<StoreApp>()).map(\.appStoreID).sorted(),
         storefrontMetadataCount: try modelContext.fetchCount(FetchDescriptor<AppStorefrontMetadata>()),
-        screenshotCount: try modelContext.fetchCount(FetchDescriptor<AppStoreScreenshot>()),
+        screenshotCount: try storedScreenshotCount(in: modelContext),
         latestRatingCount: try modelContext.fetchCount(FetchDescriptor<LatestAppRating>()),
-        dailyRatingCount: try modelContext.fetchCount(FetchDescriptor<AppDailyRating>()),
+        dailyRatingCount: try modelContext.fetch(FetchDescriptor<RatingHistoryChunk>()).reduce(0) { $0 + $1.recordCount },
         statsCount: try modelContext.fetchCount(FetchDescriptor<AppKeywordStats>()),
         statusCount: try modelContext.fetchCount(FetchDescriptor<TrackedKeywordRefreshStatus>()),
         trackStates: tracks
@@ -3069,6 +3301,8 @@ private func makeInMemoryContainer() throws -> ModelContainer {
         RankingAppRevision.self,
         RankingCrawlRecord.self,
         RankingFact.self,
+        RankingResultChunk.self,
+        StorefrontListingArchive.self,
         TrackedRankingCrawlLink.self,
         TrackedApp.self,
         TrackedAppKeyword.self,

@@ -402,6 +402,33 @@ struct KeywordResearchHistoryReaderTests {
     }
 
     @Test
+    func aPageReadDuringARefreshNeverMixesTwoVersionsOfASearch() async throws {
+        let fixture = try await makeFixture()
+        let store = fixture.backgroundStore
+        let keys = try await seedObservations(
+            [ObservationSeed(observedAt: researchHistoryDate(day: 1), source: .appStoreWeb)],
+            for: fixture.keyword,
+            in: store
+        )
+        let key = try #require(keys.first)
+
+        async let refreshes: Void = {
+            for appCount in 1...100 {
+                try await replaceResults(of: key, withAppCount: appCount, in: store)
+            }
+        }()
+        for _ in 1...100 {
+            let page = try await fixture.reader.page(
+                projectGeneration: fixture.project.generation,
+                keywordGeneration: fixture.keyword.generation
+            )
+            let observation = try #require(page.observations.first)
+            #expect(observation.items.count == observation.resultCount)
+        }
+        try await refreshes
+    }
+
+    @Test
     func observesCancellationBeforeStartingARead() async throws {
         let fixture = try await makeFixture()
         let task = Task {
@@ -504,7 +531,7 @@ private func seedObservations(
             throw OpenASOError.unexpectedResponse
         }
 
-        return seeds.map { seed in
+        return try seeds.map { seed in
             let observation = RankingCrawlRecord(
                 keyword: query.term,
                 storefront: query.storefront,
@@ -517,20 +544,39 @@ private func seedObservations(
             modelContext.insert(observation)
 
             for itemSeed in seed.items {
-                let item = makeRankingFact(
+                try addRankedApp(
                     position: itemSeed.position,
                     appStoreID: itemSeed.appStoreID,
                     bundleID: "com.example.\(itemSeed.appStoreID)",
                     name: itemSeed.name,
                     subtitle: "Subtitle \(itemSeed.appStoreID)",
                     sellerName: "Seller \(itemSeed.appStoreID)",
-                    observation: observation,
+                    to: observation,
                     in: modelContext
                 )
-                modelContext.insert(item)
             }
             return observation.observationKey
         }
+    }
+}
+
+private func replaceResults(
+    of observationKey: String,
+    withAppCount appCount: Int,
+    in store: BackgroundModelStore
+) async throws {
+    try await store.write { modelContext in
+        let observation = try #require(try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>(
+            predicate: #Predicate { $0.observationKey == observationKey }
+        )).first)
+        observation.resultCount = appCount
+        let apps = (1...appCount).map { position in
+            RankedApp(
+                position: position, appStoreID: Int64(position), bundleID: nil, name: "App \(position)",
+                subtitle: nil, sellerName: nil
+            )
+        }
+        try RankingResultStore.replaceList(of: observation, with: apps, in: modelContext)
     }
 }
 

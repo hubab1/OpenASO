@@ -52,7 +52,7 @@ struct KeywordResearchHistoryReader: Sendable {
         try Task.checkCancellation()
 
         let targetResolver = targetResolver
-        let page = try await modelStore.read { modelContext in
+        let page = try await modelStore.readTransaction { modelContext in
             try Task.checkCancellation()
             let target = try targetResolver.requireTarget(
                 projectGeneration: projectGeneration,
@@ -70,14 +70,11 @@ struct KeywordResearchHistoryReader: Sendable {
             try Task.checkCancellation()
             let hasMore = rowsWithLookahead.count > limit
             let rows = Array(rowsWithLookahead.prefix(limit))
-            let factsByObservationKey = try Self.factsByObservationKey(
-                rows.map(\.observationKey),
-                in: modelContext
-            )
+            let lists = try RankingResultStore.lists(of: rows, in: modelContext)
             let observations = rows.map {
-                Self.snapshot(
+                KeywordResearchRankingObservationSnapshot(
                     $0,
-                    facts: factsByObservationKey[$0.observationKey, default: []],
+                    apps: lists[$0.observationKey]?.apps ?? [],
                     projectGeneration: projectGeneration,
                     keywordGeneration: keywordGeneration
                 )
@@ -194,67 +191,5 @@ private extension KeywordResearchHistoryReader {
             dayBucket: dayBucket,
             consumedSourceIDs: consumedSourceIDs
         )
-    }
-
-    static func snapshot(
-        _ observation: RankingCrawlRecord,
-        facts: [RankingFact],
-        projectGeneration: KeywordResearchProjectGeneration,
-        keywordGeneration: KeywordResearchKeywordGeneration
-    ) -> KeywordResearchRankingObservationSnapshot {
-        let items = facts
-            .map {
-                KeywordResearchRankingItemSnapshot(
-                    id: $0.itemKey,
-                    position: $0.position,
-                    appStoreID: $0.appStoreID,
-                    bundleID: $0.bundleID,
-                    name: $0.name,
-                    subtitle: $0.subtitle,
-                    sellerName: $0.sellerName
-                )
-            }
-            .sorted {
-                if $0.position != $1.position {
-                    return $0.position < $1.position
-                }
-                if $0.appStoreID != $1.appStoreID {
-                    return $0.appStoreID < $1.appStoreID
-                }
-                return $0.id < $1.id
-            }
-
-        return KeywordResearchRankingObservationSnapshot(
-            id: observation.observationKey,
-            projectGeneration: projectGeneration,
-            keywordGeneration: keywordGeneration,
-            queryKey: observation.queryKey,
-            term: observation.keyword,
-            storefront: observation.storefront,
-            platform: observation.platform,
-            observedAt: observation.observedAt,
-            observedHour: observation.observedHour,
-            source: observation.source,
-            resultCount: observation.resultCount,
-            submissionCount: observation.submissionCount,
-            winningCount: observation.winningCount,
-            confidence: observation.confidenceRaw,
-            items: items
-        )
-    }
-
-    static func factsByObservationKey(
-        _ observationKeys: [String],
-        in modelContext: ModelContext
-    ) throws -> [String: [RankingFact]] {
-        guard !observationKeys.isEmpty else { return [:] }
-        let facts = try modelContext.fetch(
-            FetchDescriptor<RankingFact>(
-                predicate: #Predicate { fact in
-                    observationKeys.contains(fact.observation.observationKey)
-                }
-            )
-        )
-        return Dictionary(grouping: facts) { $0.observation.observationKey }
     }
 }

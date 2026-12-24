@@ -19,13 +19,13 @@ struct StorageSchemaV7MigrationTests {
             old.sourceRaw = "future-source"
             context.insert(old); context.insert(latest)
             try context.save()
-            let expected = try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
+            let expected = try storedRatings(in: context)
 
             try StorageSchemaV7Migrator.migrateIfNeeded(at: url)
             let migrated = ModelContext(container)
             #expect(try migrated.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
             #expect(try migrated.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 1)
-            #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: migrated) == expected)
+            #expect(try storedRatings(in: migrated) == expected)
 
             let key = "42::gb::2026-01-01"
             let archived = try #require(expected.first { $0.identityKey == key })
@@ -37,7 +37,7 @@ struct StorageSchemaV7MigrationTests {
             ), ratingDate: archived.ratingDate, submissionCount: 7, winningCount: 6, confidence: "correction")],
                 storeApps: [42: try #require(migrated.fetch(FetchDescriptor<StoreApp>()).first)], in: migrated)
             try migrated.save()
-            let reread = try RatingHistoryStore.fetch(appStoreIDs: [42], in: ModelContext(container))
+            let reread = try storedRatings(in: ModelContext(container))
             #expect(reread.count == 2)
             #expect(reread.first { $0.identityKey == key }?.ratingCount == 999)
         }
@@ -57,15 +57,14 @@ struct StorageSchemaV7MigrationTests {
                 }
             }
             try context.save()
-            let ids = (1...60).map(Int64.init)
-            let expected = try RatingHistoryStore.fetch(appStoreIDs: ids, in: context)
+            let expected = try storedRatings(in: context)
             #expect(try !StorageSchemaV7Migrator.migrateIfNeeded(at: url, batchLimit: 1))
-            #expect(try RatingHistoryStore.fetch(appStoreIDs: ids, in: ModelContext(container)) == expected)
+            #expect(try storedRatings(in: ModelContext(container)) == expected)
             #expect(try StorageSchemaV7Migrator.migrateIfNeeded(at: url))
-            #expect(try RatingHistoryStore.fetch(appStoreIDs: ids, in: ModelContext(container)) == expected)
+            #expect(try storedRatings(in: ModelContext(container)) == expected)
             #expect(try StorageSchemaV7Migrator.migrateIfNeeded(at: url))
             #expect(try ModelContext(container).fetchCount(FetchDescriptor<AppDailyRating>()) == 60)
-            #expect(try RatingHistoryStore.fetch(appStoreIDs: ids, in: ModelContext(container)) == expected)
+            #expect(try storedRatings(in: ModelContext(container)) == expected)
         }
     }
 
@@ -88,17 +87,14 @@ struct StorageSchemaV7MigrationTests {
 
     @Test
     func observationDateFiltersRemainIndependentOfLogicalRatingDate() throws {
-        try withTestStore { container, url in
-            let context = ModelContext(container)
-            let observed = Date(timeIntervalSince1970: 100)
-            context.insert(makeRating(day: "2025-12-31", observedAt: observed, app: nil))
-            context.insert(makeRating(day: "2026-01-01", observedAt: observed.addingTimeInterval(100), app: nil))
-            try context.save()
-            try StorageSchemaV7Migrator.migrateIfNeeded(at: url)
-            let values = try RatingHistoryStore.fetch(appStoreIDs: [42], storefronts: ["gb"], from: observed,
-                                                    to: observed, in: ModelContext(container))
-            #expect(values.map(\.ratingDate) == ["2025-12-31"])
-        }
+        let context = ModelContext(try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true))
+        let observed = Date(timeIntervalSince1970: 100)
+        try insertRatings([("2025-12-31", 0), ("2026-01-01", 100)].map { day, offset in
+            RatingHistoryRecord(makeRating(day: day, observedAt: observed.addingTimeInterval(offset), app: nil))
+        }, in: context)
+        let values = try RatingHistoryStore.fetch(appStoreIDs: [42], storefronts: ["gb"], from: observed,
+                                                to: observed, in: context)
+        #expect(values.map(\.ratingDate) == ["2025-12-31"])
     }
 
     @Test
@@ -119,7 +115,7 @@ struct StorageSchemaV7MigrationTests {
             let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
             let context = ModelContext(container)
             #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: context).count == 2)
-            let state = try #require(try context.fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let state = try #require(try ratingUpgradeState(in: context))
             #expect(state.completed)
             #expect(!state.needsCompaction)
         }
@@ -138,29 +134,12 @@ struct StorageSchemaV7MigrationTests {
         try autoreleasepool {
             let first = try ModelContainerFactory.makePersistentModelContainer(at: url)
             let context = ModelContext(first)
-            let state = try #require(try context.fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let state = try #require(try ratingUpgradeState(in: context))
             state.lastMaintenanceAt = .distantPast
             try context.save()
             let second = try ModelContainerFactory.makePersistentModelContainer(at: url)
-            let otherState = try #require(try ModelContext(second).fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let otherState = try #require(try ratingUpgradeState(in: ModelContext(second)))
             #expect(otherState.lastMaintenanceAt == .distantPast)
-        }
-    }
-
-    @Test
-    func newerLiveCopySupersedesAnArchivedDayBeforeDateFiltering() throws {
-        try withTestStore { container, url in
-            let context = ModelContext(container)
-            let old = makeRating(day: "2026-01-01", observedAt: Date(timeIntervalSince1970: 100), app: nil)
-            let chunk = RatingHistoryChunk(appStoreID: 42, storefront: "gb", year: "2026")
-            try RatingHistoryStore.replace([RatingHistoryRecord(old)], in: chunk)
-            context.insert(chunk)
-            old.observedAt = Date(timeIntervalSince1970: 200)
-            context.insert(old)
-            try context.save()
-            let values = try RatingHistoryStore.fetch(appStoreIDs: [42],
-                from: Date(timeIntervalSince1970: 50), to: Date(timeIntervalSince1970: 150), in: context)
-            #expect(values.isEmpty)
         }
     }
 
@@ -193,10 +172,6 @@ struct StorageSchemaV7MigrationTests {
         try autoreleasepool {
             let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
             let context = ModelContext(container)
-            context.insert(makeRating(day: "2026-01-01", observedAt: .now, app: nil))
-            context.insert(makeRating(day: "2026-01-02", observedAt: .now, app: nil))
-            try context.save()
-            // A completed upgrade never reruns. New observations archive on ingestion.
             let service = AppStorefrontRatingService(httpClient: PreviewHTTPClient())
             let app = StoreApp(appStoreID: 84, bundleID: nil, name: "New app", sellerName: nil,
                                iconURLString: nil, defaultPlatform: .iphone)
@@ -205,7 +180,6 @@ struct StorageSchemaV7MigrationTests {
             try ingestRating(service, app: app, observedAt: start, count: 100, in: context)
             try ingestRating(service, app: app, observedAt: start.addingTimeInterval(86_400), count: 101, in: context)
             try context.save()
-            #expect(try context.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 1)
         }
         #expect(throws: (any Error).self) {
             try autoreleasepool {
@@ -216,7 +190,7 @@ struct StorageSchemaV7MigrationTests {
         }
         try autoreleasepool {
             let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
-            #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: ModelContext(container)).count == 2)
+            #expect(try RatingHistoryStore.fetch(appStoreIDs: [84], in: ModelContext(container)).count == 2)
         }
     }
 
@@ -230,16 +204,16 @@ struct StorageSchemaV7MigrationTests {
             context.insert(makeRating(day: "2026-01-01", observedAt: .now, app: app))
             context.insert(makeRating(day: "2026-01-02", observedAt: .now, app: app))
             try context.save()
-            let expected = try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
+            let expected = try storedRatings(in: context)
             #expect(throws: InjectedStorageInterruption.self) {
                 try StorageSchemaV7Migrator.migrateIfNeeded(at: url, beforeDeletion: {
                     throw InjectedStorageInterruption.stop
                 })
             }
-            let state = try #require(try ModelContext(container).fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let state = try #require(try ratingUpgradeState(in: ModelContext(container)))
             #expect(state.pendingDeletionPayload != nil)
             try StorageSchemaV7Migrator.migrateIfNeeded(at: url)
-            #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: ModelContext(container)) == expected)
+            #expect(try storedRatings(in: ModelContext(container)) == expected)
             #expect(try ModelContext(container).fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
         }
     }
@@ -259,7 +233,7 @@ struct StorageSchemaV7MigrationTests {
             context.insert(makeRating(day: "2026-01-02", observedAt: .now, app: nil))
             try context.save()
             try PersistentHistoryMaintenance.prune(in: context)
-            return try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
+            return try storedRatings(in: context)
         }
         try PersistentStoreCompactor.compact(at: url)
         #expect(try databasePragma("page_size", at: url) == "16384")
@@ -267,7 +241,7 @@ struct StorageSchemaV7MigrationTests {
             let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
             return try RatingHistoryStore.fetch(appStoreIDs: [42], in: ModelContext(container))
         }
-        #expect(actual == expected)
+        #expect(actual.sorted { $0.identityKey < $1.identityKey } == expected)
         #expect(try databasePragma("page_size", at: url) == "16384")
         #expect(try databasePragma("journal_mode", at: url) == "wal")
     }
@@ -290,7 +264,7 @@ struct StorageSchemaV7MigrationTests {
     }
 
     @Test
-    func ingestionKeepsOneLiveDayAndCorrectsArchivesWithoutMaintenance() throws {
+    func ingestionArchivesEveryDayAndCorrectsEarlierOnes() throws {
         let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
         let context = ModelContext(container)
         let app = StoreApp(appStoreID: 42, bundleID: "example", name: "App", sellerName: nil,
@@ -305,9 +279,9 @@ struct StorageSchemaV7MigrationTests {
         }
         let expected = try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
         #expect(expected.count == 3) // Equal values on different days remain distinct history.
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
+        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
         let chunk = try #require(try context.fetch(FetchDescriptor<RatingHistoryChunk>()).first)
-        #expect(chunk.recordCount == 2)
+        #expect(chunk.recordCount == 3)
         #expect(expected.first { $0.ratingDate == "2026-01-01" }?.fiveStarRatingCount == 90)
 
         try ingestRating(service, app: app, observedAt: start.addingTimeInterval(3_600), count: 150, in: context)
@@ -315,8 +289,7 @@ struct StorageSchemaV7MigrationTests {
         let corrected = try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
         #expect(corrected.count == 3)
         #expect(corrected.first { $0.ratingDate == "2026-01-01" }?.ratingCount == 150)
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
-        #expect(chunk.recordCount == 2)
+        #expect(chunk.recordCount == 3)
         #expect(try context.fetch(FetchDescriptor<LatestAppRating>()).first?.ratingCount == 200)
         let digest = chunk.digest
         try ingestRating(service, app: app, observedAt: start, count: 99, in: context)
@@ -343,14 +316,12 @@ struct StorageSchemaV7MigrationTests {
         try context.save()
         let before = try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
         #expect(before.count == 4)
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
         let chunks = try context.fetch(FetchDescriptor<RatingHistoryChunk>())
         #expect(Set(chunks.map(\.year)) == ["2026", "2027"])
-        #expect(chunks.reduce(0) { $0 + $1.recordCount } == 3)
+        #expect(chunks.reduce(0) { $0 + $1.recordCount } == 4)
         try ingestRating(service, app: app, observedAt: start.addingTimeInterval(3 * 86_400), count: 999, in: context)
         context.rollback()
         #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: context) == before)
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
     }
 
     @Test
@@ -362,7 +333,7 @@ struct StorageSchemaV7MigrationTests {
             try context.save()
             try StorageSchemaV7Migrator.migrateIfNeeded(at: url)
             let migrated = ModelContext(container)
-            let state = try #require(try migrated.fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let state = try #require(try ratingUpgradeState(in: migrated))
             let completion = state.lastMaintenanceAt
             let cursor = state.lastIdentityKey
             let count = state.archivedRecordCount
@@ -371,7 +342,7 @@ struct StorageSchemaV7MigrationTests {
             try migrated.save()
             try StorageSchemaV7Migrator.migrateIfNeeded(at: url, now: .now.addingTimeInterval(366 * 86_400))
             let reread = ModelContext(container)
-            let completed = try #require(try reread.fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let completed = try #require(try ratingUpgradeState(in: reread))
             #expect(completed.completed)
             #expect(completed.lastMaintenanceAt == completion)
             #expect(completed.lastIdentityKey == cursor)
@@ -400,14 +371,13 @@ struct StorageSchemaV7MigrationTests {
         try context.save()
         let records = try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
         #expect(records.count == 1_600)
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 2)
-        #expect(try context.fetch(FetchDescriptor<RatingHistoryChunk>()).reduce(0) { $0 + $1.recordCount } == 1_598)
+        #expect(try context.fetch(FetchDescriptor<RatingHistoryChunk>()).reduce(0) { $0 + $1.recordCount } == 1_600)
         #expect(Set(records.filter { $0.storefront == "gb" }.compactMap(\.ratingCount)) == Set(0..<800))
         #expect(records.allSatisfy { $0.storeAppID == 42 && $0.sourceRaw == AppStorefrontSource.iTunesSearch.rawValue })
     }
 
     @Test
-    func corruptArchiveRejectsRolloverBeforeReplacingLiveHistory() throws {
+    func aDamagedArchiveRejectsNewRatingsBeforeAnythingChanges() throws {
         let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
         let context = ModelContext(container)
         let app = StoreApp(appStoreID: 42, bundleID: nil, name: "App", sellerName: nil,
@@ -416,19 +386,14 @@ struct StorageSchemaV7MigrationTests {
         let service = AppStorefrontRatingService(httpClient: PreviewHTTPClient())
         let start = try Date("2026-01-01T15:00:00Z", strategy: .iso8601)
         try ingestRating(service, app: app, observedAt: start, count: 100, in: context)
-        let corrupt = RatingHistoryChunk(appStoreID: 42, storefront: "gb", year: "2026")
-        corrupt.recordCount = 1
-        corrupt.payload = Data([1, 2, 3])
-        context.insert(corrupt)
+        let archive = try #require(try context.fetch(FetchDescriptor<RatingHistoryChunk>()).first)
+        archive.payload = Data([1, 2, 3])
         try context.save()
         #expect(throws: (any Error).self) {
             try ingestRating(service, app: app, observedAt: start.addingTimeInterval(86_400), count: 200, in: context)
         }
-        context.rollback()
-        let live = try #require(try context.fetch(FetchDescriptor<AppDailyRating>()).first)
-        #expect(live.ratingDate == "2026-01-01")
-        #expect(live.ratingCount == 100)
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
+        #expect(!context.hasChanges)
+        #expect(archive.payload == Data([1, 2, 3]))
         #expect(try context.fetch(FetchDescriptor<LatestAppRating>()).first?.observedAt == start)
     }
 
@@ -441,7 +406,7 @@ struct StorageSchemaV7MigrationTests {
         try autoreleasepool {
             let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
             let context = ModelContext(container)
-            let state = try #require(try context.fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let state = try #require(try ratingUpgradeState(in: context))
             state.lastMaintenanceAt = .distantPast
             for day in ["2026-01-01", "2026-01-02"] {
                 context.insert(makeRating(day: day, observedAt: .now, app: nil))
@@ -451,7 +416,7 @@ struct StorageSchemaV7MigrationTests {
         try autoreleasepool {
             let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
             let context = ModelContext(container)
-            let state = try #require(try context.fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let state = try #require(try ratingUpgradeState(in: context))
             #expect(state.lastMaintenanceAt == .distantPast)
             #expect(state.completed && !state.needsCompaction)
             #expect(try context.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 0)
@@ -526,11 +491,10 @@ struct StorageSchemaV7MigrationTests {
         #expect(history.first { $0.ratingDate == "2026-01-01" }?.ratingCount == 111)
         #expect(history.first { $0.ratingDate == "2026-01-02" }?.ratingCount == 222)
         #expect(history.first { $0.ratingDate == "2026-01-03" }?.ratingCount == 102)
-        #expect(try ModelContext(container).fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
     }
 
     @Test
-    func explicitClearRemovesLiveAndArchivedRatingsTogether() throws {
+    func explicitClearRemovesEveryRatingOfAStorefront() throws {
         let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
         let context = ModelContext(container)
         let app = StoreApp(appStoreID: 42, bundleID: nil, name: "App", sellerName: nil,
@@ -542,6 +506,8 @@ struct StorageSchemaV7MigrationTests {
             try ingestRating(service, app: app, observedAt: start.addingTimeInterval(Double(day) * 86_400),
                              count: 100 + day, in: context)
         }
+        // A day that the V8 upgrade could not add to a damaged archive.
+        context.insert(makeRating(day: "2025-12-31", observedAt: start, app: app))
         try context.save()
         try RatingHistoryStore.remove(appStoreID: app.appStoreID, storefront: "gb", in: context)
         try context.save()
@@ -549,6 +515,24 @@ struct StorageSchemaV7MigrationTests {
         #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<LatestAppRating>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 0)
+    }
+
+    /// A page counts the days of an archive without unpacking it.
+    @Test(arguments: [0, 1_024, Int.max])
+    func aPageRejectsAnArchiveWithAnImpossibleCount(recordCount: Int) throws {
+        let context = ModelContext(try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true))
+        for year in ["2025", "2026"] {
+            let rating = makeRating(day: "\(year)-01-01", observedAt: Date(timeIntervalSince1970: 1_780_000_000), app: nil)
+            let chunk = RatingHistoryChunk(appStoreID: 42, storefront: "gb", year: year)
+            try RatingHistoryStore.replace([RatingHistoryRecord(rating)], in: chunk)
+            context.insert(chunk)
+        }
+        try context.save()
+        #expect(try RatingHistoryStore.page(appStoreID: 42, limit: 1, in: context).total == 2)
+
+        try #require(try context.fetch(FetchDescriptor<RatingHistoryChunk>()).first).recordCount = recordCount
+        try context.save()
+        #expect(throws: RatingHistoryError.self) { try RatingHistoryStore.page(appStoreID: 42, limit: 1, in: context) }
     }
 
     @Test
@@ -580,22 +564,26 @@ struct StorageSchemaV7MigrationTests {
         let expected = try autoreleasepool {
             let owner = try ModelContainerFactory.makePersistentModelContainer(at: url)
             let context = ModelContext(owner)
-            let state = try #require(try context.fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let state = try #require(try ratingUpgradeState(in: context))
             state.completed = false
             state.needsCompaction = true
+            // The V8 upgrade only begins once this one is complete.
+            for later in try context.fetch(FetchDescriptor<StorageMigrationState>()) where later !== state {
+                context.delete(later)
+            }
             let app = StoreApp(appStoreID: 42, bundleID: nil, name: "App", sellerName: nil,
                                iconURLString: nil, defaultPlatform: .iphone)
             context.insert(app)
             context.insert(makeRating(day: "2026-01-01", observedAt: .now, app: app))
             context.insert(makeRating(day: "2026-01-02", observedAt: .now, app: app))
             try context.save()
-            let expected = try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
+            let expected = try storedRatings(in: context)
             #expect(throws: InjectedStorageInterruption.self) {
                 try StorageSchemaV7Migrator.migrateIfNeeded(at: url, beforeDeletion: {
                     throw InjectedStorageInterruption.stop
                 })
             }
-            #expect(try ModelContext(owner).fetch(FetchDescriptor<StorageMigrationState>()).first?.pendingDeletionPayload != nil)
+            #expect(try ratingUpgradeState(in: ModelContext(owner))?.pendingDeletionPayload != nil)
             // Shared access must not turn an unfinished migration into a ready app.
             #expect(throws: PersistentStoreError.self) {
                 _ = try ModelContainerFactory.makePersistentModelContainer(at: url)
@@ -604,9 +592,9 @@ struct StorageSchemaV7MigrationTests {
         }
         let reopened = try ModelContainerFactory.makePersistentModelContainer(at: url)
         let context = ModelContext(reopened)
-        #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: context) == expected)
-        #expect(try context.fetch(FetchDescriptor<StorageMigrationState>()).first?.completed == true)
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
+        #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: context).sorted { $0.identityKey < $1.identityKey } == expected)
+        #expect(try ratingUpgradeState(in: context)?.completed == true)
+        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
     }
 
     @Test(arguments: ["cocoa", "underlyingSQLite", "metadataSQLite"])
@@ -640,13 +628,13 @@ struct StorageSchemaV7MigrationTests {
             })
             let context = ModelContext(container)
             #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: context).sorted { $0.identityKey < $1.identityKey } == expected)
-            let state = try #require(try context.fetch(FetchDescriptor<StorageMigrationState>()).first)
+            let state = try #require(try ratingUpgradeState(in: context))
             #expect(state.completed && state.needsCompaction)
             return state.lastMaintenanceAt
         }
         let reopened = try ModelContainerFactory.makePersistentModelContainer(at: url)
         let context = ModelContext(reopened)
-        let state = try #require(try context.fetch(FetchDescriptor<StorageMigrationState>()).first)
+        let state = try #require(try ratingUpgradeState(in: context))
         #expect(state.completed && !state.needsCompaction)
         #expect(state.lastMaintenanceAt == completion)
         #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: context).sorted { $0.identityKey < $1.identityKey } == expected)
@@ -718,14 +706,14 @@ struct StorageSchemaV7MigrationTests {
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: url))
         let context = ModelContext(container)
         #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: context).count == 2)
-        let state = try #require(try context.fetch(FetchDescriptor<StorageMigrationState>()).first)
+        let state = try #require(try ratingUpgradeState(in: context))
         #expect(state.completed && state.needsCompaction)
     }
 
     @Test
     func boundedPagesRetainExactTotalsDatesTiesAndCorrections() throws {
-        try withTestStore { container, url in
-            try seedBoundedHistory(in: container, at: url)
+        try withTestStore { container, _ in
+            try seedBoundedHistory(in: container)
             let context = ModelContext(container)
             let all = try RatingHistoryStore.fetch(appStoreIDs: [42], in: context)
             var cursor: RatingHistoryStore.Cursor?
@@ -750,8 +738,8 @@ struct StorageSchemaV7MigrationTests {
 
     @Test
     func boundedRecentReadsRetainPerAppLogicalDatesAndObservationDates() throws {
-        try withTestStore { container, url in
-            try seedBoundedHistory(in: container, at: url)
+        try withTestStore { container, _ in
+            try seedBoundedHistory(in: container)
             let context = ModelContext(container)
             let all = try RatingHistoryStore.fetch(appStoreIDs: [42, 43], storefronts: ["gb"], in: context)
             let recent = try RatingHistoryStore.recent(appStoreIDs: [42, 43], storefronts: ["gb"],
@@ -796,21 +784,6 @@ struct StorageSchemaV7MigrationTests {
     }
 
     @Test
-    func boundedReaderReconcilesLegacyOverlapBeforeApplyingLimits() throws {
-        try withTestStore { container, _ in
-            let context = ModelContext(container)
-            let old = makeRating(day: "2026-01-01", observedAt: Date(timeIntervalSince1970: 10), app: nil)
-            let chunk = RatingHistoryChunk(appStoreID: 42, storefront: "gb", year: "2026")
-            try RatingHistoryStore.replace([RatingHistoryRecord(old)], in: chunk)
-            context.insert(chunk)
-            context.insert(makeRating(day: old.ratingDate, observedAt: Date(timeIntervalSince1970: 20), app: nil))
-            try context.save()
-            let page = try RatingHistoryStore.page(appStoreID: 42, limit: 5, in: context)
-            #expect(page.total == 1 && page.records.first?.observedAt == Date(timeIntervalSince1970: 20))
-        }
-    }
-
-    @Test
     func migrationReportsCommittedProgressAndCompletedReopeningDoesNotArchive() throws {
         try withTestStore { container, url in
             let context = ModelContext(container)
@@ -830,7 +803,7 @@ struct StorageSchemaV7MigrationTests {
     }
 
     @Test
-    func explicitClearRollsBackLiveArchivedAndLatestTogether() async throws {
+    func explicitClearRollsBackArchivesAndLatestValuesTogether() async throws {
         let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
         let context = ModelContext(container)
         let service = AppStorefrontRatingService(httpClient: PreviewHTTPClient())
@@ -907,24 +880,37 @@ struct StorageSchemaV7MigrationTests {
         #expect(page.total == 2 && page.records.count == 2)
     }
 
-    private func seedBoundedHistory(in container: ModelContainer, at url: URL) throws {
+    /// The V8 upgrade keeps rows of its own next to this one.
+    private func ratingUpgradeState(in context: ModelContext) throws -> StorageMigrationState? {
+        let key = StorageSchemaV7Migrator.stateKey
+        return try context.fetch(FetchDescriptor<StorageMigrationState>(predicate: #Predicate { $0.migrationKey == key })).first
+    }
+
+    /// Everything a V7 store holds: single days next to the archives.
+    private func storedRatings(in context: ModelContext) throws -> [RatingHistoryRecord] {
+        let archived = try context.fetch(FetchDescriptor<RatingHistoryChunk>()).flatMap(RatingHistoryStore.records)
+        let days = try context.fetch(FetchDescriptor<AppDailyRating>()).map(RatingHistoryRecord.init)
+        return (archived + days).sorted { $0.identityKey < $1.identityKey }
+    }
+
+    private func seedBoundedHistory(in container: ModelContainer) throws {
         let context = ModelContext(container)
+        var ratings: [RatingHistoryRecord] = []
         for appID: Int64 in [42, 43] {
             for storefront in ["gb", "us"] {
                 for year in [2023, 2025, 2026] {
                     for day in 1...28 {
                         let date = String(format: "%d-01-%02d", year, day)
                         let observed = try Date(date + "T00:00:00Z", strategy: .iso8601)
-                        let value = AppDailyRating(appStoreID: appID, storefront: storefront,
+                        ratings.append(RatingHistoryRecord(AppDailyRating(appStoreID: appID, storefront: storefront,
                             ratingCount: day.isMultiple(of: 7) ? nil : day, averageRating: 4.5,
-                            ratingDate: date, observedAt: year == 2023 && day == 1 ? observed.addingTimeInterval(126_230_400) : observed)
-                        context.insert(value)
+                            ratingDate: date, observedAt: year == 2023 && day == 1 ? observed.addingTimeInterval(126_230_400) : observed)))
                     }
                 }
             }
         }
+        try insertRatings(ratings, in: context)
         try context.save()
-        try StorageSchemaV7Migrator.migrateIfNeeded(at: url)
     }
 
     private func ingestRating(_ service: AppStorefrontRatingService, app: StoreApp, observedAt: Date,

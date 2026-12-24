@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct PersistenceMigrationTests {
     @Test
-    func migrationPlanAppendsThroughV7AndKeepsPriorSchemasFrozen() throws {
+    func migrationPlanAppendsThroughV8AndKeepsPriorSchemasFrozen() throws {
         let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
 
         #expect(OpenASOSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
@@ -22,8 +22,9 @@ struct PersistenceMigrationTests {
         #expect(OpenASOSchemaV6.versionIdentifier == Schema.Version(6, 0, 0))
         #expect(OpenASOSchemaV6.models.count == 28)
         #expect(OpenASOSchemaV7.models.count == 30)
-        #expect(OpenASOMigrationPlan.currentSchema.versionIdentifier == Schema.Version(7, 0, 0))
-        #expect(OpenASOMigrationPlan.schemas.count == 7)
+        #expect(OpenASOSchemaV8.models.count == 32)
+        #expect(OpenASOMigrationPlan.currentSchema.versionIdentifier == Schema.Version(8, 0, 0))
+        #expect(OpenASOMigrationPlan.schemas.count == 8)
         #expect(OpenASOMigrationPlan.schemas[0].versionIdentifier == OpenASOSchemaV1.versionIdentifier)
         #expect(OpenASOMigrationPlan.schemas[1].versionIdentifier == OpenASOSchemaV2.versionIdentifier)
         #expect(OpenASOMigrationPlan.schemas[2].versionIdentifier == OpenASOSchemaV3.versionIdentifier)
@@ -34,7 +35,7 @@ struct PersistenceMigrationTests {
             OpenASOMigrationPlan.currentSchema.versionIdentifier
                 == OpenASOMigrationPlan.schemas.last?.versionIdentifier
         )
-        #expect(OpenASOMigrationPlan.stages.count == 6)
+        #expect(OpenASOMigrationPlan.stages.count == 7)
         #expect(container.migrationPlan != nil)
     }
 
@@ -230,7 +231,7 @@ struct PersistenceMigrationTests {
                 at: materialized.storeURL
             )
             let modelContext = ModelContext(container)
-            try assertExactV4FixtureSentinels(in: modelContext, normalizedRankings: true)
+            try assertExactV4FixtureSentinels(in: modelContext, isUpgraded: true)
             #expect(try modelContext.fetch(FetchDescriptor<KeywordResearchProject>()).isEmpty)
             #expect(try modelContext.fetch(FetchDescriptor<KeywordResearchKeyword>()).isEmpty)
 
@@ -265,7 +266,7 @@ struct PersistenceMigrationTests {
                 at: materialized.storeURL
             )
             let modelContext = ModelContext(container)
-            try assertExactV4FixtureSentinels(in: modelContext, normalizedRankings: true)
+            try assertExactV4FixtureSentinels(in: modelContext, isUpgraded: true)
 
             let projects = try modelContext.fetch(FetchDescriptor<KeywordResearchProject>())
             let memberships = try modelContext.fetch(FetchDescriptor<KeywordResearchKeyword>())
@@ -567,16 +568,19 @@ struct PersistenceMigrationTests {
         let folders = try modelContext.fetch(FetchDescriptor<AppFolder>())
         let appKeywordStats = try modelContext.fetch(FetchDescriptor<AppKeywordStats>())
         let latestRatings = try modelContext.fetch(FetchDescriptor<LatestAppRating>())
-        let dailyRatings = try modelContext.fetch(FetchDescriptor<AppDailyRating>())
+        let dailyRatings = try RatingHistoryStore.fetch(
+            appStoreIDs: [ReleasedV1FixtureSentinel.appStoreID], in: modelContext
+        )
         let reviews = try modelContext.fetch(FetchDescriptor<AppStorefrontReview>())
         let storeApps = try modelContext.fetch(FetchDescriptor<StoreApp>())
         let metadataRows = try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>())
-        let screenshots = try modelContext.fetch(FetchDescriptor<AppStoreScreenshot>())
+        let listings = try StorefrontListingStore.listings(
+            appStoreID: ReleasedV1FixtureSentinel.appStoreID, in: modelContext
+        )
         let queries = try modelContext.fetch(FetchDescriptor<KeywordQuery>())
         let keywordMetrics = try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>())
         let crawls = try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
-        let crawlItems = try modelContext.fetch(FetchDescriptor<RankingFact>())
-        let revisions = try modelContext.fetch(FetchDescriptor<RankingAppRevision>())
+        let rankedLists = try RankingResultStore.lists(of: crawls, in: modelContext)
         let rankingLinks = try modelContext.fetch(FetchDescriptor<TrackedRankingCrawlLink>())
         let legacyCrawls = try modelContext.fetch(FetchDescriptor<LegacyKeywordRankingCrawl>())
         let legacyCrawlItems = try modelContext.fetch(FetchDescriptor<LegacyKeywordAppRanking>())
@@ -593,12 +597,15 @@ struct PersistenceMigrationTests {
         #expect(reviews.count == 1)
         #expect(storeApps.count == 1)
         #expect(metadataRows.count == 1)
-        #expect(screenshots.count == 1)
+        #expect(listings.count == 1)
         #expect(queries.count == 1)
         #expect(keywordMetrics.count == 1)
         #expect(crawls.count == 2)
-        #expect(crawlItems.count == 2)
-        #expect(revisions.count == 2)
+        #expect(rankedLists.count == 2)
+        #expect(try modelContext.fetchCount(FetchDescriptor<AppStoreScreenshot>()) == 0)
+        #expect(try modelContext.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
+        #expect(try modelContext.fetchCount(FetchDescriptor<RankingFact>()) == 0)
+        #expect(try modelContext.fetchCount(FetchDescriptor<RankingAppRevision>()) == 0)
         #expect(rankingLinks.count == 1)
         #expect(legacyCrawls.isEmpty)
         #expect(legacyCrawlItems.isEmpty)
@@ -615,20 +622,17 @@ struct PersistenceMigrationTests {
         let review = try #require(reviews.first)
         let storeApp = try #require(storeApps.first)
         let metadata = try #require(metadataRows.first)
-        let screenshot = try #require(screenshots.first)
+        let listing = try #require(listings[ReleasedV1FixtureSentinel.storefront])
+        let screenshot = try #require(listing.screenshots.first)
         let query = try #require(queries.first)
         let metric = try #require(keywordMetrics.first)
         let crawl = try #require(crawls.first { $0.source == .appStoreWeb })
-        let crawlItem = try #require(crawlItems.first {
-            $0.observation.observationKey == crawl.observationKey
-        })
+        let crawlItem = try #require(rankedLists[crawl.observationKey]?.apps.first)
         let trackedApp = try #require(trackedApps.first)
         let track = try #require(tracks.first)
         let snapshot = try #require(snapshots.first)
         let rankingLink = try #require(rankingLinks.first)
-        let linkedResult = try #require(crawlItems.first {
-            $0.observation.observationKey == rankingLink.crawl.observationKey
-        })
+        let linkedResult = try #require(rankedLists[rankingLink.crawl.observationKey]?.apps.first)
         let storefront = try #require(storefronts.first)
 
         #expect(folder.id == ReleasedV1FixtureSentinel.folderID)
@@ -658,7 +662,6 @@ struct PersistenceMigrationTests {
         #expect(storeApp.lastMetadataRefreshAt == ReleasedV1FixtureSentinel.fixtureDate)
         #expect(storeApp.storefrontMetadata.map(\.identityKey) == [metadata.identityKey])
         #expect(storeApp.storefrontLatest.map(\.identityKey) == [latestRating.identityKey])
-        #expect(storeApp.ratingSnapshots.map(\.identityKey) == [dailyRating.identityKey])
         #expect(storeApp.reviews.map(\.reviewKey) == [review.reviewKey])
 
         #expect(trackedApp.appStoreID == ReleasedV1FixtureSentinel.appStoreID)
@@ -676,8 +679,10 @@ struct PersistenceMigrationTests {
         #expect(metadata.name == ReleasedV1FixtureSentinel.appName)
         #expect(metadata.subtitle == "Fixture metadata subtitle")
         #expect(metadata.sellerName == "Third Tech Fixture")
-        #expect(metadata.descriptionText == ReleasedV1FixtureSentinel.metadataDescription)
-        #expect(metadata.releaseNotes == "Released fixture notes")
+        #expect(metadata.descriptionText == nil)
+        #expect(metadata.releaseNotes == nil)
+        #expect(listing.descriptionText == ReleasedV1FixtureSentinel.metadataDescription)
+        #expect(listing.releaseNotes == "Released fixture notes")
         #expect(metadata.iconURLString == "https://example.com/openaso-v032-metadata-icon.png")
         #expect(metadata.version == "0.3.2")
         #expect(metadata.releaseDate == ReleasedV1FixtureSentinel.releaseDate)
@@ -690,10 +695,9 @@ struct PersistenceMigrationTests {
         #expect(metadata.isAvailable)
         #expect(metadata.source == .appStoreWeb)
         #expect(metadata.lastFetchedAt == ReleasedV1FixtureSentinel.fixtureDate)
-        #expect(metadata.screenshots.map(\.identityKey) == [screenshot.identityKey])
+        #expect(metadata.screenshots.isEmpty)
+        #expect(listing.screenshots.count == 1)
 
-        #expect(screenshot.appStoreID == storeApp.appStoreID)
-        #expect(screenshot.storefront == ReleasedV1FixtureSentinel.storefront)
         #expect(screenshot.platformRaw == "iphone")
         #expect(screenshot.displayTypeRaw == "phone")
         #expect(screenshot.sortOrder == 0)
@@ -702,7 +706,6 @@ struct PersistenceMigrationTests {
         #expect(screenshot.height == 2796)
         #expect(screenshot.source == .appStoreWeb)
         #expect(screenshot.lastFetchedAt == ReleasedV1FixtureSentinel.fixtureDate)
-        #expect(screenshot.metadata.identityKey == metadata.identityKey)
 
         #expect(query.queryKey == ReleasedV1FixtureSentinel.queryKey)
         #expect(query.term == ReleasedV1FixtureSentinel.keyword)
@@ -792,7 +795,7 @@ struct PersistenceMigrationTests {
         #expect(dailyRating.winningCount == 3)
         #expect(dailyRating.confidenceRaw == "fixture-medium")
         #expect(dailyRating.source == .iTunesSearch)
-        #expect(dailyRating.storeApp?.appStoreID == storeApp.appStoreID)
+        #expect(dailyRating.storeAppID == storeApp.appStoreID)
 
         #expect(review.reviewKey == ReleasedV1FixtureSentinel.reviewKey)
         #expect(review.appStoreID == ReleasedV1FixtureSentinel.appStoreID)
@@ -847,7 +850,7 @@ struct PersistenceMigrationTests {
         #expect(crawl.winningCount == 5)
         #expect(crawl.confidenceRaw == "fixture-crawl-confidence")
         #expect(crawl.queryKey == query.queryKey)
-        #expect(crawlItem.observation.observationKey == crawl.observationKey)
+        #expect(rankedLists[crawl.observationKey]?.appCount == 1)
 
         #expect(crawlItem.position == 2)
         #expect(crawlItem.appStoreID == ReleasedV1FixtureSentinel.competitorAppStoreID)
@@ -855,12 +858,6 @@ struct PersistenceMigrationTests {
         #expect(crawlItem.name == ReleasedV1FixtureSentinel.competitorName)
         #expect(crawlItem.subtitle == "Fixture crawl subtitle")
         #expect(crawlItem.sellerName == "Fixture Crawl Seller")
-        #expect(crawlItem.crawlKey == crawl.observationKey)
-        #expect(crawlItem.queryKey == query.queryKey)
-        #expect(crawlItem.storefront == ReleasedV1FixtureSentinel.storefront)
-        #expect(crawlItem.platform == .iphone)
-        #expect(crawlItem.observedAt == ReleasedV1FixtureSentinel.fixtureDate)
-        #expect(crawlItem.observation.observationKey == crawl.observationKey)
 
         #expect(storefront.code == ReleasedV1FixtureSentinel.storefront)
         #expect(storefront.name == "United Kingdom")
@@ -877,7 +874,7 @@ struct PersistenceMigrationTests {
     ) throws {
         let query = try #require(modelContext.fetch(FetchDescriptor<KeywordQuery>()).first)
         let crawl = try #require(modelContext.fetch(FetchDescriptor<RankingCrawlRecord>()).first)
-        let crawlItem = try #require(modelContext.fetch(FetchDescriptor<RankingFact>()).first)
+        let crawlItem = try #require(storedRankedApps(of: [crawl], in: modelContext).first)
         let metrics = try #require(modelContext.fetch(FetchDescriptor<KeywordDailyMetric>()).first)
         let attempt = try #require(
             modelContext.fetch(FetchDescriptor<TrackedAppKeywordRefreshAttempt>()).first
@@ -896,8 +893,6 @@ struct PersistenceMigrationTests {
         #expect(query.observations.isEmpty)
         #expect(crawl.queryKey == queryKey)
         #expect(crawl.observedAt == observedAt)
-        #expect(crawlItem.observation.observationKey == crawl.observationKey)
-        #expect(crawlItem.queryKey == queryKey)
         #expect(crawlItem.name == "V4 Result")
         #expect(metrics.queryKey == queryKey)
         #expect(metrics.popularityScore == 64)

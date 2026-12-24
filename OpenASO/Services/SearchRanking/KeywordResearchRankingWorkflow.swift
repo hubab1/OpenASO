@@ -29,6 +29,45 @@ struct KeywordResearchRankingObservationSnapshot: Equatable, Hashable, Identifia
     let items: [KeywordResearchRankingItemSnapshot]
 }
 
+extension KeywordResearchRankingObservationSnapshot {
+    init(
+        _ observation: RankingCrawlRecord,
+        apps: [RankedApp],
+        projectGeneration: KeywordResearchProjectGeneration,
+        keywordGeneration: KeywordResearchKeywordGeneration
+    ) {
+        self.init(
+            id: observation.observationKey,
+            projectGeneration: projectGeneration,
+            keywordGeneration: keywordGeneration,
+            queryKey: observation.queryKey,
+            term: observation.keyword,
+            storefront: observation.storefront,
+            platform: observation.platform,
+            observedAt: observation.observedAt,
+            observedHour: observation.observedHour,
+            source: observation.source,
+            resultCount: observation.resultCount,
+            submissionCount: observation.submissionCount,
+            winningCount: observation.winningCount,
+            confidence: observation.confidenceRaw,
+            items: apps.map { app in
+                KeywordResearchRankingItemSnapshot(
+                    id: RankingFact.makeItemKey(
+                        observationKey: observation.observationKey, appStoreID: app.appStoreID
+                    ),
+                    position: app.position,
+                    appStoreID: app.appStoreID,
+                    bundleID: app.bundleID,
+                    name: app.name,
+                    subtitle: app.subtitle,
+                    sellerName: app.sellerName
+                )
+            }
+        )
+    }
+}
+
 /// App-only ranking workflow for pre-live research memberships.
 ///
 /// SwiftData models remain inside `BackgroundModelStore` operations. The
@@ -114,17 +153,10 @@ actor KeywordResearchRankingWorkflow {
                 forQueryKey: currentTarget.queryKey,
                 in: modelContext
             )
-            let observationKey = persisted.observation.observationKey
-            let facts = try modelContext.fetch(
-                FetchDescriptor<RankingFact>(
-                    predicate: #Predicate { fact in
-                        fact.observation.observationKey == observationKey
-                    }
-                )
-            )
-            let snapshot = Self.snapshot(
+            let list = try RankingResultStore.list(of: persisted.observation, in: modelContext)
+            let snapshot = KeywordResearchRankingObservationSnapshot(
                 persisted.observation,
-                facts: facts,
+                apps: list.apps,
                 projectGeneration: projectGeneration,
                 keywordGeneration: keywordGeneration
             )
@@ -149,51 +181,5 @@ private extension KeywordResearchRankingWorkflow {
     struct CommitResult: Sendable {
         let snapshot: KeywordResearchRankingObservationSnapshot
         let shouldScheduleMetadataEnrichment: Bool
-    }
-
-    static func snapshot(
-        _ observation: RankingCrawlRecord,
-        facts: [RankingFact],
-        projectGeneration: KeywordResearchProjectGeneration,
-        keywordGeneration: KeywordResearchKeywordGeneration
-    ) -> KeywordResearchRankingObservationSnapshot {
-        let items = facts
-            .map {
-                KeywordResearchRankingItemSnapshot(
-                    id: $0.itemKey,
-                    position: $0.position,
-                    appStoreID: $0.appStoreID,
-                    bundleID: $0.bundleID,
-                    name: $0.name,
-                    subtitle: $0.subtitle,
-                    sellerName: $0.sellerName
-                )
-            }
-            .sorted {
-                if $0.position != $1.position {
-                    return $0.position < $1.position
-                }
-                if $0.appStoreID != $1.appStoreID {
-                    return $0.appStoreID < $1.appStoreID
-                }
-                return $0.id < $1.id
-            }
-        return KeywordResearchRankingObservationSnapshot(
-            id: observation.observationKey,
-            projectGeneration: projectGeneration,
-            keywordGeneration: keywordGeneration,
-            queryKey: observation.queryKey,
-            term: observation.keyword,
-            storefront: observation.storefront,
-            platform: observation.platform,
-            observedAt: observation.observedAt,
-            observedHour: observation.observedHour,
-            source: observation.source,
-            resultCount: observation.resultCount,
-            submissionCount: observation.submissionCount,
-            winningCount: observation.winningCount,
-            confidence: observation.confidenceRaw,
-            items: items
-        )
     }
 }

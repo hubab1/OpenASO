@@ -13,6 +13,21 @@ struct TrackedAppKeywordIdentityTests {
         #expect(first != third)
     }
 
+    @Test(arguments: ["screen time", "screen time:", "screen: time control", "a::b", ":"])
+    func queryKeyComponentsKeepTheColonsOfTheTerm(term: String) throws {
+        let key = KeywordQuery.makeQueryKey(term: term, storefront: "us", platform: .iphone)
+        let components = try #require(KeywordQuery.components(from: key))
+
+        #expect(components.term == term)
+        #expect(components.storefront == "us")
+        #expect(components.platform == .iphone)
+    }
+
+    @Test(arguments: ["", "us::iphone", "notes::us::phone"])
+    func incompleteQueryKeyHasNoComponents(key: String) {
+        #expect(KeywordQuery.components(from: key) == nil)
+    }
+
     @Test
     func bundledStorefrontCatalogMatchesAstroCoverage() throws {
         let url = try #require(Bundle.main.url(forResource: "storefronts", withExtension: "json"))

@@ -54,13 +54,16 @@ final class KeywordQuery {
         return query
     }
 
+    /// Reads the key from its end, because the term can contain colons itself.
     static func components(from queryKey: String) -> (term: String, storefront: String, platform: AppPlatform)? {
-        let parts = queryKey.split(separator: "::", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 3, let platform = AppPlatform(rawValue: parts[2]) else {
+        guard let platformSeparator = queryKey.range(of: "::", options: .backwards),
+              let platform = AppPlatform(rawValue: String(queryKey[platformSeparator.upperBound...])) else {
             return nil
         }
+        let search = queryKey[..<platformSeparator.lowerBound]
+        guard let storefrontSeparator = search.range(of: "::", options: .backwards) else { return nil }
 
-        return (parts[0], parts[1], platform)
+        return (String(search[..<storefrontSeparator.lowerBound]), String(search[storefrontSeparator.upperBound...]), platform)
     }
 
     var platform: AppPlatform {

@@ -256,28 +256,7 @@ struct KeywordMetricsSnapshot: Equatable, Sendable {
         for queryKeys: [String],
         in modelContext: ModelContext
     ) throws -> [String: KeywordMetricsSnapshot] {
-        guard !queryKeys.isEmpty else {
-            return [:]
-        }
-
-        var snapshotsByQueryKey: [String: KeywordMetricsSnapshot] = [:]
-        snapshotsByQueryKey.reserveCapacity(queryKeys.count)
-
-        for queryKey in Set(queryKeys) {
-            let targetQueryKey = queryKey
-            var descriptor = FetchDescriptor<KeywordDailyMetric>(
-                predicate: #Predicate { metrics in
-                    metrics.queryKey == targetQueryKey
-                }
-            )
-            descriptor.fetchLimit = 1
-
-            if let metrics = try modelContext.fetch(descriptor).first {
-                snapshotsByQueryKey[metrics.queryKey] = KeywordMetricsSnapshot(metrics)
-            }
-        }
-
-        return snapshotsByQueryKey
+        try KeywordDailyMetric.byQueryKey(queryKeys, in: modelContext).mapValues { KeywordMetricsSnapshot($0) }
     }
 }
 
@@ -290,7 +269,7 @@ struct KeywordTrackSnapshot: Identifiable, Equatable, Hashable, Sendable {
     let platform: AppPlatform
     let rankingAppCount: Int?
     let lastRefreshAt: Date?
-    let notes: String
+    fileprivate(set) var notes: String
     let statusMessage: String?
     let createdAt: Date
 
@@ -342,17 +321,37 @@ struct KeywordTrackSnapshot: Identifiable, Equatable, Hashable, Sendable {
 struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
     static let popularityStaleInterval: TimeInterval = 60 * 60 * 24 * 7
 
-    let track: KeywordTrackSnapshot
+    private(set) var track: KeywordTrackSnapshot
     let storefront: StorefrontDefinition?
     let metrics: KeywordMetricsSnapshot?
     let refreshStatus: KeywordRefreshStatusSnapshot
     let latestSnapshot: KeywordRankingCrawlSummary?
-    let trendSnapshots: [KeywordRankingCrawlSummary]
-    let trendPoints: [Int]
-    let trendDelta: Int?
-    let currentRank: Int?
+    /// Oldest first.
+    private(set) var trendSnapshots: [KeywordRankingCrawlSummary]
+    private(set) var trendPoints: [Int]
+    private(set) var trendDelta: Int?
     let rankingApps: [KeywordRankingAppSummary]
-    let allRankingApps: [KeywordRankingAppSummary]
+
+    var currentRank: Int? { latestSnapshot?.rank }
+
+    /// A row with the complete history, oldest first.
+    init(
+        track: KeywordTrackSnapshot,
+        storefront: StorefrontDefinition?,
+        metrics: KeywordMetricsSnapshot?,
+        refreshStatus: KeywordRefreshStatusSnapshot = .empty,
+        history: [KeywordRankingCrawlSummary],
+        rankingApps: [KeywordRankingAppSummary]
+    ) {
+        self.track = track
+        self.storefront = storefront
+        self.metrics = metrics
+        self.refreshStatus = refreshStatus
+        latestSnapshot = history.last
+        self.rankingApps = rankingApps
+        trendSnapshots = history
+        (trendPoints, trendDelta) = Self.trend(of: history)
+    }
 
     init(
         track: KeywordTrackSnapshot,
@@ -361,31 +360,46 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
         refreshStatus: KeywordRefreshStatusSnapshot = .empty,
         latestSnapshot: KeywordRankingCrawlSummary?,
         trendSnapshots: [KeywordRankingCrawlSummary],
-        rankingApps: [KeywordRankingAppSummary],
-        allRankingApps: [KeywordRankingAppSummary]? = nil
+        rankingApps: [KeywordRankingAppSummary]
     ) {
         self.track = track
         self.storefront = storefront
         self.metrics = metrics
         self.refreshStatus = refreshStatus
         self.latestSnapshot = latestSnapshot
-        self.currentRank = latestSnapshot?.rank
-        let orderedTrendSnapshots = trendSnapshots.sorted { lhs, rhs in
+        self.rankingApps = rankingApps
+        let history = trendSnapshots.sorted { lhs, rhs in
             if lhs.searchedAt == rhs.searchedAt {
                 return lhs.id < rhs.id
             }
             return lhs.searchedAt < rhs.searchedAt
         }
-        self.trendSnapshots = orderedTrendSnapshots
-        let trendPoints = orderedTrendSnapshots.compactMap(\.rank)
-        self.trendPoints = trendPoints
-        if let earliest = trendPoints.first, let latest = trendPoints.last, trendPoints.count > 1 {
-            self.trendDelta = earliest - latest
-        } else {
-            self.trendDelta = nil
-        }
-        self.rankingApps = rankingApps
-        self.allRankingApps = allRankingApps ?? rankingApps
+        self.trendSnapshots = history
+        (trendPoints, trendDelta) = Self.trend(of: history)
+    }
+
+    private static func trend(of history: [KeywordRankingCrawlSummary]) -> (points: [Int], delta: Int?) {
+        let points = history.compactMap(\.rank)
+        guard let earliest = points.first, let latest = points.last, points.count > 1 else { return (points, nil) }
+        return (points, earliest - latest)
+    }
+
+    /// The same keyword with only the searches since `cutoff` in its trend. The
+    /// newest rank stays, even when it is older than that.
+    func limitingTrend(to cutoff: Date?) -> Self {
+        // Histories are long, and most ranges only reach back a few days. So
+        // this begins at the newest search.
+        guard let cutoff, let newestLeftOut = trendSnapshots.lastIndex(where: { $0.searchedAt < cutoff }) else { return self }
+        var row = self
+        row.trendSnapshots = Array(trendSnapshots[(newestLeftOut + 1)...])
+        (row.trendPoints, row.trendDelta) = Self.trend(of: row.trendSnapshots)
+        return row
+    }
+
+    func replacingNotes(with notes: String) -> Self {
+        var row = self
+        row.track.notes = notes
+        return row
     }
 
     init(
@@ -395,8 +409,7 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
         refreshStatus: KeywordRefreshStatusSnapshot = .empty,
         latestSnapshot: KeywordRankingCrawlSummary?,
         trendSnapshots: [KeywordRankingCrawlSummary],
-        rankingApps: [KeywordRankingAppSummary],
-        allRankingApps: [KeywordRankingAppSummary]? = nil
+        rankingApps: [KeywordRankingAppSummary]
     ) {
         self.init(
             track: KeywordTrackSnapshot(track),
@@ -405,8 +418,7 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
             refreshStatus: refreshStatus,
             latestSnapshot: latestSnapshot,
             trendSnapshots: trendSnapshots,
-            rankingApps: rankingApps,
-            allRankingApps: allRankingApps
+            rankingApps: rankingApps
         )
     }
 
@@ -417,8 +429,7 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
         refreshStatus: KeywordRefreshStatusSnapshot = .empty,
         latestSnapshot: KeywordRankingCrawlSummary?,
         trendSnapshots: [KeywordRankingCrawlSummary],
-        rankingApps: [KeywordRankingAppSummary],
-        allRankingApps: [KeywordRankingAppSummary]? = nil
+        rankingApps: [KeywordRankingAppSummary]
     ) {
         self.init(
             track: track,
@@ -427,8 +438,7 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
             refreshStatus: refreshStatus,
             latestSnapshot: latestSnapshot,
             trendSnapshots: trendSnapshots,
-            rankingApps: rankingApps,
-            allRankingApps: allRankingApps
+            rankingApps: rankingApps
         )
     }
 
@@ -448,30 +458,11 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
             refreshStatus: refreshStatus,
             latestSnapshot: latestSnapshot.map(KeywordRankingCrawlSummary.init),
             trendSnapshots: trendSnapshots.map(KeywordRankingCrawlSummary.init),
-            rankingApps: rankingApps.map(KeywordRankingAppSummary.init),
-            allRankingApps: rankingApps.map(KeywordRankingAppSummary.init)
+            rankingApps: rankingApps.map(KeywordRankingAppSummary.init)
         )
     }
 
     var id: String { track.identityKey }
-
-    func updating(
-        metrics: KeywordMetricsSnapshot?,
-        refreshStatus: KeywordRefreshStatusSnapshot,
-        latestSnapshot: KeywordRankingCrawlSummary?,
-        trendSnapshots: [KeywordRankingCrawlSummary],
-        rankingApps: [KeywordRankingAppSummary]
-    ) -> Self {
-        Self(
-            track: track,
-            storefront: storefront,
-            metrics: metrics,
-            refreshStatus: refreshStatus,
-            latestSnapshot: latestSnapshot,
-            trendSnapshots: trendSnapshots,
-            rankingApps: rankingApps
-        )
-    }
 
     var keywordSortValue: String { track.term }
 
@@ -520,7 +511,8 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
 
     var remainingRankingAppCount: Int? {
         guard let rankingAppCount else { return nil }
-        return max(0, rankingAppCount - rankingApps.count)
+        // An imported count can be any number.
+        return rankingAppCount > rankingApps.count ? rankingAppCount - rankingApps.count : 0
     }
 
     var trendDeltaText: String {
@@ -685,14 +677,13 @@ struct KeywordRankingCrawlSummary: Identifiable, Equatable, Sendable {
         )
     }
 
-    init(crawl: RankingCrawlRecord, rank: Int?, errorMessage: String? = nil) {
+    init(_ crawl: RankingResultLists.Crawl, rank: Int?) {
         self.init(
             id: crawl.observationKey,
             rank: rank,
             searchedAt: crawl.observedAt,
             source: crawl.source,
-            resultCount: crawl.resultCount,
-            errorMessage: errorMessage
+            resultCount: crawl.resultCount
         )
     }
 }
@@ -737,18 +728,14 @@ struct KeywordRankingAppSummary: Identifiable, Equatable, Sendable {
         )
     }
 
-    init(_ ranking: RankingFact) {
-        self.init(ranking, iconURLString: nil)
-    }
-
-    init(_ ranking: RankingFact, iconURLString: String?) {
+    init(_ app: RankedApp, iconURLString: String? = nil) {
         self.init(
-            position: ranking.position,
-            appStoreID: ranking.appStoreID,
-            bundleID: ranking.bundleID,
-            name: ranking.name,
-            subtitle: ranking.subtitle,
-            sellerName: ranking.sellerName,
+            position: app.position,
+            appStoreID: app.appStoreID,
+            bundleID: app.bundleID,
+            name: app.name,
+            subtitle: app.subtitle,
+            sellerName: app.sellerName,
             iconURLString: iconURLString
         )
     }

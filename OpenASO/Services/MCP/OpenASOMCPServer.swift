@@ -546,11 +546,10 @@ private extension OpenASOMCPServerFactory {
     static let jsonMimeType = "application/json"
 
     static func toolResult<T: Codable>(_ value: T) throws -> CallTool.Result {
-        let json = try jsonString(value)
-        let structuredContent = try structuredValue(value)
+        let json = try jsonData(value)
         return CallTool.Result(
-            content: [.text(text: json, annotations: nil, _meta: nil)],
-            structuredContent: Optional<MCP.Value>.some(structuredContent)
+            content: [.text(text: String(decoding: json, as: UTF8.self), annotations: nil, _meta: nil)],
+            structuredContent: Optional<MCP.Value>.some(try MCP.Value(json: json))
         )
     }
 
@@ -564,10 +563,6 @@ private extension OpenASOMCPServerFactory {
         String(decoding: try jsonData(value), as: UTF8.self)
     }
 
-    static func structuredValue<T: Encodable>(_ value: T) throws -> MCP.Value {
-        try JSONDecoder().decode(MCP.Value.self, from: jsonData(value))
-    }
-
     static func jsonData<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -575,7 +570,9 @@ private extension OpenASOMCPServerFactory {
         return try encoder.encode(value)
     }
 
-    static var tools: [Tool] {
+    static let tools = makeTools()
+
+    private static func makeTools() -> [Tool] {
         [
             tool(
                 "apple_ads_platform_capabilities",
@@ -1222,5 +1219,30 @@ private extension ISO8601DateFormatter {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: value)
+    }
+}
+
+extension MCP.Value {
+    /// Reads JSON into the same value as `JSONDecoder`, which tries every type
+    /// for each value and is many times slower.
+    init(json: Data) throws {
+        self.init(jsonObject: try JSONSerialization.jsonObject(with: json, options: .fragmentsAllowed))
+    }
+
+    private init(jsonObject: Any) {
+        switch jsonObject {
+        case let text as String:
+            self = .string(text)
+        case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID():
+            self = .bool(number.boolValue)
+        case let number as NSNumber:
+            self = (number as? Int).map(MCP.Value.int) ?? .double(number.doubleValue)
+        case let values as [Any]:
+            self = .array(values.map(MCP.Value.init(jsonObject:)))
+        case let values as [String: Any]:
+            self = .object(values.mapValues(MCP.Value.init(jsonObject:)))
+        default:
+            self = .null
+        }
     }
 }

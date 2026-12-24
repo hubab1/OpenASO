@@ -334,9 +334,7 @@ actor KeywordResearchMetricsWorkflow {
             )
         }
 
-        let persistenceByQueryKey = Dictionary(
-            uniqueKeysWithValues: commit.persistence.map { ($0.target.queryKey, $0) }
-        )
+        let persistenceByQueryKey = Dictionary(commit.persistence.map { ($0.target.queryKey, $0) }) { first, _ in first }
         for selection in networkSelections {
             let queryKey = selection.target.queryKey
             let currentMetric = commit.currentMetrics[queryKey]

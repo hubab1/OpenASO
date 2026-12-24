@@ -72,10 +72,11 @@ enum KeywordRankingListLoader {
         if normalizedStorefront == "us" {
             usMetadataByID = storefrontMetadataByID
         } else {
+            // Rows only fall back to US names and dates, never to screenshots.
             usMetadataByID = try metadataByAppStoreID(
                 storefront: "us",
                 appStoreIDSet: appStoreIDSet,
-                includesScreenshots: includesScreenshots,
+                includesScreenshots: false,
                 in: modelContext,
                 checkCancellation: checkCancellation
             )
@@ -127,19 +128,16 @@ enum KeywordRankingListLoader {
             return fallbackItems
         }
 
-        let targetCrawlKey = crawlKey
-        let descriptor = FetchDescriptor<RankingFact>(
-            predicate: #Predicate { ranking in
-                ranking.observation.observationKey == targetCrawlKey
-            },
-            sortBy: [SortDescriptor(\RankingFact.position, order: .forward)]
+        var descriptor = FetchDescriptor<RankingCrawlRecord>(
+            predicate: #Predicate { crawl in
+                crawl.observationKey == crawlKey
+            }
         )
-
-        let rankings = try modelContext.fetch(descriptor)
+        descriptor.fetchLimit = 1
+        guard let crawl = try modelContext.fetch(descriptor).first else { return [] }
+        let list = try RankingResultStore.list(of: crawl, in: modelContext)
         try checkCancellation()
-        return rankings
-            .map(KeywordRankingAppSummary.init)
-            .map(KeywordRankingListItem.init)
+        return list.apps.map { KeywordRankingListItem(result: KeywordRankingAppSummary($0)) }
     }
 
     private static func storefrontDisplay(
@@ -192,6 +190,10 @@ enum KeywordRankingListLoader {
         )
         let metadataItems = try modelContext.fetch(descriptor)
         try checkCancellation()
+        let listings = includesScreenshots
+            ? try StorefrontListingStore.listings(of: metadataItems, in: modelContext)
+            : [:]
+        try checkCancellation()
         return Dictionary(
             uniqueKeysWithValues: metadataItems
                 .map { metadata in
@@ -199,7 +201,7 @@ enum KeywordRankingListLoader {
                         metadata.appStoreID,
                         AppStorefrontMetadataDisplayValue(
                             metadata,
-                            includeScreenshots: includesScreenshots
+                            screenshots: listings[metadata.identityKey]?.screenshots ?? []
                         )
                     )
                 }

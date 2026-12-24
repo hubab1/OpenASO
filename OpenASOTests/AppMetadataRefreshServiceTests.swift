@@ -1153,12 +1153,13 @@ private func persistedMetadataSnapshot(
         guard let app = try modelContext.fetch(appDescriptor).first else {
             throw MetadataRefreshTestError.expected
         }
+        let listings = try StorefrontListingStore.listings(appStoreID: appStoreID, in: modelContext)
         let metadata = app.storefrontMetadata.map { row in
             PersistedStorefrontMetadataSnapshot(
                 storefront: row.storefront,
                 name: row.name,
                 source: row.source,
-                screenshotURLs: row.screenshots.map(\.urlString).sorted()
+                screenshotURLs: (listings[row.storefront]?.screenshots ?? []).map(\.urlString).sorted()
             )
         }.sorted { $0.storefront < $1.storefront }
         return PersistedAppMetadataSnapshot(

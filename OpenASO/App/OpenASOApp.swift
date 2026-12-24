@@ -4,7 +4,7 @@ import SwiftUI
 
 @main
 struct OpenASOApp: App {
-    @State private var updaterController = SparkleUpdaterController()
+    @State private var updaterController: SparkleUpdaterController
     @State private var launchAlert: AppLaunchAlertContext?
 
     @State private var startupState: OpenASOStartupState = .preparing
@@ -34,6 +34,8 @@ struct OpenASOApp: App {
             }
         }
 
+        // Only the graphical app looks for updates.
+        _updaterController = State(initialValue: SparkleUpdaterController())
         _launchAlert = State(initialValue: nil)
     }
 
@@ -58,7 +60,9 @@ struct OpenASOApp: App {
         await progressUpdates
         switch result {
         case .success(let container):
-            startupState = .ready(modelContainer: container, services: AppServices.appLaunch(modelContainer: container))
+            let services = AppServices.appLaunch(modelContainer: container)
+            services.keywordWorkspaces.start()
+            startupState = .ready(modelContainer: container, services: services)
         case .failure(let error):
             startupState = .storeUnavailable(error)
         }
@@ -133,7 +137,6 @@ struct OpenASOApp: App {
                             )
                         }
                         services.analyticsService.capture(.appLaunched())
-                        await services.prepareBackgroundModelStore()
                         launchAlert = await Self.seedStorefrontCatalogIfNeeded(using: services)
                     }
                     .alert(item: $launchAlert) { alert in
@@ -144,7 +147,7 @@ struct OpenASOApp: App {
                         )
                     }
             case .storeUnavailable(let error):
-                PersistentStoreRecoveryView(error: error)
+                PersistentStoreRecoveryView(error: error) { startupState = .preparing }
                     .frame(idealWidth: 680, idealHeight: 480)
             }
         }
@@ -169,7 +172,7 @@ struct OpenASOApp: App {
                     .environment(services)
                     .modelContainer(modelContainer)
             case .storeUnavailable(let error):
-                PersistentStoreRecoveryView(error: error)
+                PersistentStoreRecoveryView(error: error) { startupState = .preparing }
                     .frame(idealWidth: 680, idealHeight: 480)
             }
         }
@@ -228,6 +231,10 @@ private struct StoragePreparationView: View {
             case .archiving(let completed, let total):
                 ProgressView("Compressing rating history…", value: Double(completed), total: Double(max(total, 1)))
                 Text("\(completed.formatted()) of \(total.formatted()) rating records processed")
+                    .font(.caption).foregroundStyle(.secondary)
+            case .packing(let share):
+                ProgressView("Compressing your data…", value: share)
+                Text("This happens once and can take a few minutes. Everything you collected stays.")
                     .font(.caption).foregroundStyle(.secondary)
             case .compacting:
                 ProgressView("Reclaiming database space…")

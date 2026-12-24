@@ -1,3 +1,4 @@
+import CoreData
 import CryptoKit
 import Darwin
 import Foundation
@@ -8,13 +9,15 @@ import Synchronization
 enum PersistentStoreError: LocalizedError, Sendable {
     case locationUnavailable(diagnosticDescription: String)
     case openFailed(storeURL: URL, diagnosticDescription: String)
+    /// The upgrade needs the store alone, but another process has it open.
+    case inUse(storeURL: URL)
     case unexpected(diagnosticDescription: String)
 
     var storeURL: URL? {
-        guard case .openFailed(let storeURL, _) = self else {
-            return nil
+        switch self {
+        case .openFailed(let storeURL, _), .inUse(let storeURL): storeURL
+        case .locationUnavailable, .unexpected: nil
         }
-        return storeURL
     }
 
     var diagnosticDescription: String {
@@ -23,6 +26,8 @@ enum PersistentStoreError: LocalizedError, Sendable {
              .openFailed(_, let diagnosticDescription),
              .unexpected(let diagnosticDescription):
             diagnosticDescription
+        case .inUse:
+            String(reflecting: StorageUpgradeError.storeInUse)
         }
     }
 
@@ -32,13 +37,20 @@ enum PersistentStoreError: LocalizedError, Sendable {
             "OpenASO couldn’t access its local data folder."
         case .openFailed:
             "OpenASO couldn’t open its local database."
+        case .inUse:
+            "OpenASO can’t update its database while it is in use."
         case .unexpected:
             "OpenASO couldn’t prepare its local database."
         }
     }
 
     var recoverySuggestion: String? {
-        "OpenASO did not delete or replace your database files. Quit OpenASO before changing them, and copy the entire data folder before attempting recovery."
+        switch self {
+        case .inUse:
+            "This version has to update the database once. Quit other copies of OpenASO and the apps that use its MCP server, such as Claude or Codex, then try again. Your data is safe."
+        case .locationUnavailable, .openFailed, .unexpected:
+            "OpenASO did not delete or replace your database files. Quit OpenASO before changing them, and copy the entire data folder before attempting recovery."
+        }
     }
 
     var diagnosticReport: String {
@@ -102,69 +114,88 @@ enum ModelContainerFactory {
         compactStore: (URL) throws -> Void = PersistentStoreCompactor.compactIfNeeded,
         progress: (@Sendable (StoragePreparationProgress) -> Void)? = nil
     ) throws -> ModelContainer {
-        let schema = Self.schema
-        let configuration = ModelConfiguration(schema: schema, url: storeURL)
         do {
             progress?(.opening)
-            return try withMigrationAccess(for: storeURL, progress: progress) { canMigrate in
-                guard canMigrate else {
-                    let container = try opener(schema, configuration)
-                    let state = try ModelContext(container).fetch(FetchDescriptor<StorageMigrationState>()).first
-                    // A failed migration owner also releases its lock. Shared
-                    // access alone does not prove that the upgrade finished.
-                    guard state?.completed == true, state?.pendingDeletionPayload == nil else {
-                        throw NSError(domain: "OpenASO.StorageMigration", code: 2, userInfo: [
-                            NSLocalizedDescriptionKey: "The database upgrade is unfinished. Quit other OpenASO, refresh, or MCP processes and reopen to resume it."
-                        ])
-                    }
-                    progress?(.ready)
-                    return container
-                }
-                let prepared: ModelContainer? = try autoreleasepool {
-                    let container = try opener(schema, configuration)
-                    try RankingSchemaV6Migrator.migrateIfNeeded(in: container)
-                    let context = ModelContext(container)
-                    let prior = try context.fetch(FetchDescriptor<StorageMigrationState>()).first
-                    let needsUpgrade = prior?.completed != true || prior?.needsCompaction != false
-                    guard needsUpgrade else { return container }
-                    // No app consumer persists SwiftData history tokens. Research
-                    // observations live in model entities, not this change log.
-                    try PersistentHistoryMaintenance.prune(in: context)
-                    return nil
-                }
-                if let prepared {
-                    progress?(.ready)
-                    return prepared
-                }
-                try StorageSchemaV7Migrator.migrateIfNeeded(at: storeURL, progress: progress)
-                progress?(.compacting)
-                var compactionFinished = false
-                do {
-                    try compactStore(storeURL)
-                    compactionFinished = true
-                } catch {
-                    guard PersistentStoreCompactor.canRetryLater(error) else { throw error }
-                    // Logical migration has already verified all research data.
-                    // Reopening still has to succeed before returning a usable store.
-                    OpenASOLog.rankingMigration.error("Optional storage compaction deferred: \(String(reflecting: error), privacy: .public)")
-                }
-                let container = try opener(schema, configuration)
-                let context = ModelContext(container)
-                if let state = try context.fetch(FetchDescriptor<StorageMigrationState>()).first {
-                    if compactionFinished {
-                        state.needsCompaction = false
-                        try context.save()
-                    }
-                }
-                progress?(.ready)
-                return container
+            let container = try withMigrationAccess(for: storeURL, progress: progress) { canMigrate in
+                try openStore(
+                    at: storeURL, canMigrate: canMigrate, opener: opener, compactStore: compactStore, progress: progress
+                )
             }
+            progress?(.ready)
+            return container
+        } catch StorageUpgradeError.storeInUse {
+            throw PersistentStoreError.inUse(storeURL: storeURL)
         } catch {
             throw PersistentStoreError.openFailed(
                 storeURL: storeURL,
                 diagnosticDescription: String(reflecting: error)
             )
         }
+    }
+
+    private static func openStore(
+        at storeURL: URL, canMigrate: Bool, opener: ContainerOpener, compactStore: (URL) throws -> Void,
+        progress: (@Sendable (StoragePreparationProgress) -> Void)?
+    ) throws -> ModelContainer {
+        let schema = Self.schema
+        let configuration = ModelConfiguration(schema: schema, url: storeURL)
+        if hasCurrentSchema(at: storeURL) {
+            let ready: ModelContainer? = try autoreleasepool {
+                let container = try opener(schema, configuration)
+                let states = try ModelContext(container).fetch(FetchDescriptor<StorageMigrationState>())
+                let isMaintained = !canMigrate || !states.contains(where: \.needsCompaction)
+                return isUpgradeComplete(states) && isMaintained ? container : nil
+            }
+            if let ready { return ready }
+        }
+        // A failed migration owner also releases its lock. Shared access
+        // alone does not prove that the upgrade finished.
+        guard canMigrate else { throw StorageUpgradeError.storeInUse }
+        if FileManager.default.fileExists(atPath: storeURL.path) {
+            try PersistentStoreCompactor.requireNoOlderClients(at: storeURL)
+            try StorageSchemaV8Migrator.restoreEmptiedTables(at: storeURL)
+        }
+        try autoreleasepool {
+            let container = try opener(schema, configuration)
+            try RankingSchemaV6Migrator.migrateIfNeeded(in: container)
+            // No app consumer persists SwiftData history tokens. Research
+            // observations live in model entities, not this change log.
+            try PersistentHistoryMaintenance.prune(in: ModelContext(container))
+        }
+        try StorageSchemaV7Migrator.migrateIfNeeded(at: storeURL, progress: progress)
+        try StorageSchemaV8Migrator.migrateIfNeeded(at: storeURL, progress: progress)
+        progress?(.compacting)
+        var compactionFinished = false
+        do {
+            try compactStore(storeURL)
+            compactionFinished = true
+        } catch {
+            guard PersistentStoreCompactor.canRetryLater(error) else { throw error }
+            // Logical migration has already verified all research data.
+            // Reopening still has to succeed before returning a usable store.
+            OpenASOLog.rankingMigration.error("Optional storage compaction deferred: \(String(reflecting: error), privacy: .public)")
+        }
+        let container = try opener(schema, configuration)
+        if compactionFinished {
+            let context = ModelContext(container)
+            for state in try context.fetch(FetchDescriptor<StorageMigrationState>()) { state.needsCompaction = false }
+            try context.save()
+        }
+        return container
+    }
+
+    /// Reads only the metadata, so a normal launch can skip looking for older
+    /// clients and other work that protects a schema change.
+    private static func hasCurrentSchema(at storeURL: URL) -> Bool {
+        guard let stored = NSPersistentStoreCoordinator.entityVersionHashes(ofStoreAt: storeURL) else { return false }
+        return stored == NSManagedObjectModel.makeManagedObjectModel(for: OpenASOMigrationPlan.currentSchema.models)?
+            .entityVersionHashesByName
+    }
+
+    private static func isUpgradeComplete(_ states: [StorageMigrationState]) -> Bool {
+        let completed = Set(states.filter { $0.completed && $0.pendingDeletionPayload == nil }.map(\.migrationKey))
+        return completed.contains(StorageSchemaV7Migrator.stateKey)
+            && completed.isSuperset(of: StorageSchemaV8Migrator.Step.allCases.map(\.rawValue))
     }
 
     /// Serialize complete worker transactions across app, MCP, and refresh
@@ -190,7 +221,7 @@ enum ModelContainerFactory {
         }
     }
 
-    /// A bounded history query reads live rows, chunk metadata, and payloads
+    /// A bounded history query reads chunk metadata first and payloads later,
     /// under one shared lease. Fresh contexts avoid mixing cached generations.
     /// Reads inside an existing write transaction reuse its exclusive lease.
     static func withReadTransaction<Value>(
@@ -275,8 +306,6 @@ enum ModelContainerFactory {
             while flock(descriptor, LOCK_SH) != 0 {
                 guard errno == EINTR else { throw CocoaError(.fileLocking) }
             }
-        } else if FileManager.default.fileExists(atPath: storeURL.path) {
-            try PersistentStoreCompactor.requireNoOlderClients(at: storeURL)
         }
         let container = try operation(exclusive)
         if exclusive, flock(descriptor, LOCK_SH) != 0 { throw CocoaError(.fileLocking) }

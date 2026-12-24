@@ -1,45 +1,54 @@
 import Foundation
 import SwiftData
 
-@MainActor
-final class StorefrontCatalog {
-    private var cachedBundledStorefronts: [BundledStorefront]?
+/// The countries that come with the app. The list never changes while the app
+/// runs, so it is decoded once and shared.
+final class StorefrontCatalog: Sendable {
+    private static let bundled = Result { try loadBundledStorefronts() }
+
+    static let definitions: [StorefrontDefinition] = ((try? bundled.get()) ?? []).map {
+        StorefrontDefinition(
+            code: $0.code.lowercased(),
+            name: $0.name,
+            flagEmoji: $0.flagEmoji,
+            title: "\($0.flagEmoji) \($0.name)"
+        )
+    }
+
+    static let definitionsByCode = Dictionary(definitions.map { ($0.code, $0) }) { first, _ in first }
+
+    private static let alpha2CodesByAlpha3: [String: String] = ((try? bundled.get()) ?? []).reduce(into: [:]) {
+        guard let alpha3Code = $1.alpha3Code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !alpha3Code.isEmpty
+        else { return }
+        $0[alpha3Code] = $1.code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static let aliasesByCode = Dictionary(grouping: alpha2CodesByAlpha3.keys) { alpha2CodesByAlpha3[$0] ?? $0 }
 
     func bundledStorefronts() throws -> [BundledStorefront] {
-        if let cachedBundledStorefronts {
-            return cachedBundledStorefronts
-        }
-
-        let storefronts = try Self.loadBundledStorefronts()
-        cachedBundledStorefronts = storefronts
-        return storefronts
+        try Self.bundled.get()
     }
 
     func seedIfNeeded(in modelContext: ModelContext) throws {
-        let seeds = try bundledStorefronts()
-        try Self.seedIfNeeded(seeds: seeds, in: modelContext)
+        try Self.seed(bundledStorefronts(), in: modelContext)
+        if modelContext.hasChanges { try modelContext.save() }
     }
 
+    /// The stored list only changes with an update of the app. Every other
+    /// launch finds nothing to do and does not wait for another OpenASO process
+    /// that is saving.
     func seedIfNeeded(using backgroundModelStore: BackgroundModelStore) async throws {
-        let seeds = try await bundledStorefrontsInBackground()
-        try await backgroundModelStore.write { modelContext in
-            try Self.seedIfNeeded(seeds: seeds, in: modelContext)
+        let seeds = try bundledStorefronts()
+        let isNeeded = try await backgroundModelStore.read { modelContext in
+            try Self.seed(seeds, in: modelContext)
+            return modelContext.hasChanges
         }
+        guard isNeeded else { return }
+        try await backgroundModelStore.write { try Self.seed(seeds, in: $0) }
     }
 
-    private func bundledStorefrontsInBackground() async throws -> [BundledStorefront] {
-        if let cachedBundledStorefronts {
-            return cachedBundledStorefronts
-        }
-
-        let storefronts = try await Task.detached(priority: .utility) {
-            try Self.loadBundledStorefronts()
-        }.value
-        cachedBundledStorefronts = storefronts
-        return storefronts
-    }
-
-    nonisolated private static func loadBundledStorefronts() throws -> [BundledStorefront] {
+    private static func loadBundledStorefronts() throws -> [BundledStorefront] {
         guard let url = Bundle.main.url(forResource: "storefronts", withExtension: "json") else {
             throw OpenASOError.providerUnavailable("The bundled storefront list is missing.")
         }
@@ -48,51 +57,29 @@ final class StorefrontCatalog {
         return try JSONDecoder().decode([BundledStorefront].self, from: data)
     }
 
-    nonisolated static func normalizedStorefrontCode(_ code: String?) -> String {
-        guard let code else {
+    static func normalizedStorefrontCode(_ code: String?) -> String {
+        let code = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        guard !code.isEmpty else {
             return "app-store-connect"
         }
-
-        let normalizedCode = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !normalizedCode.isEmpty else {
-            return "app-store-connect"
-        }
-
-        return alpha3ToAlpha2StorefrontCodes()[normalizedCode] ?? normalizedCode
+        return alpha2CodesByAlpha3[code] ?? code
     }
 
-    nonisolated static func storefrontCodeAliases(for code: String) -> [String] {
-        let normalizedCode = normalizedStorefrontCode(code)
-        var aliases = Set([normalizedCode])
-        for (alpha3Code, alpha2Code) in alpha3ToAlpha2StorefrontCodes() where alpha2Code == normalizedCode {
-            aliases.insert(alpha3Code)
-        }
-        return aliases.sorted()
+    /// The code itself and every other code stored for the same country.
+    static func storefrontCodeAliases(for code: String) -> [String] {
+        let code = normalizedStorefrontCode(code)
+        return Set([code] + aliasesByCode[code, default: []]).sorted()
     }
 
-    nonisolated private static func alpha3ToAlpha2StorefrontCodes() -> [String: String] {
-        guard let storefronts = try? loadBundledStorefronts() else {
-            return [:]
-        }
-
-        return storefronts.reduce(into: [String: String]()) { partial, storefront in
-            guard let alpha3Code = storefront.alpha3Code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                  !alpha3Code.isEmpty else {
-                return
-            }
-            partial[alpha3Code] = storefront.code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        }
-    }
-
-    nonisolated private static func seedIfNeeded(seeds: [BundledStorefront], in modelContext: ModelContext) throws {
+    /// Changes only what differs, so a context without changes afterwards
+    /// already had the whole list.
+    private static func seed(_ seeds: [BundledStorefront], in modelContext: ModelContext) throws {
         let existingStorefronts = try modelContext.fetch(FetchDescriptor<Storefront>())
         let existingByCode = Dictionary(uniqueKeysWithValues: existingStorefronts.map { ($0.code, $0) })
         let seedCodes = Set(seeds.map { $0.code.lowercased() })
-        var didChange = false
 
         for existing in existingStorefronts where !seedCodes.contains(existing.code) {
             modelContext.delete(existing)
-            didChange = true
         }
 
         for seed in seeds {
@@ -101,17 +88,14 @@ final class StorefrontCatalog {
             if let existing = existingByCode[normalizedCode] {
                 if existing.name != seed.name {
                     existing.name = seed.name
-                    didChange = true
                 }
 
                 if existing.flagEmoji != seed.flagEmoji {
                     existing.flagEmoji = seed.flagEmoji
-                    didChange = true
                 }
 
                 if existing.languageCode != seed.languageCode {
                     existing.languageCode = seed.languageCode
-                    didChange = true
                 }
 
                 continue
@@ -125,13 +109,17 @@ final class StorefrontCatalog {
                     languageCode: seed.languageCode
                 )
             )
-            didChange = true
-        }
-
-        if didChange {
-            try modelContext.save()
         }
     }
+}
+
+struct StorefrontDefinition: Identifiable, Hashable, Sendable {
+    let code: String
+    let name: String
+    let flagEmoji: String
+    let title: String
+
+    var id: String { code }
 }
 
 struct BundledStorefront: Decodable, Hashable, Sendable {

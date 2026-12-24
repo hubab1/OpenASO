@@ -1532,17 +1532,16 @@ struct KeywordMetricsServiceTests {
             resultCount: 100,
             query: track.query
         )
-        let ranking = makeRankingFact(
+        try addRankedApp(
             position: 4,
             appStoreID: trackedApp.appStoreID,
             bundleID: trackedApp.bundleID,
             name: trackedApp.name,
             sellerName: trackedApp.sellerName,
-            observation: crawl,
+            to: crawl,
             in: modelContext
         )
         modelContext.insert(crawl)
-        modelContext.insert(ranking)
         try modelContext.save()
 
         let outcomes = try await service.refreshMetrics(
@@ -1551,7 +1550,7 @@ struct KeywordMetricsServiceTests {
         )
         let stored = try await backgroundModelStore.read { context in
             let crawls = try context.fetch(FetchDescriptor<RankingCrawlRecord>())
-            let rankings = try context.fetch(FetchDescriptor<RankingFact>())
+            let rankings = try storedRankedApps(of: crawls, in: context)
             let metrics = try context.fetch(FetchDescriptor<KeywordDailyMetric>())
             return (
                 crawlKeys: crawls.map(\.observationKey),

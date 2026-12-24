@@ -1,72 +1,51 @@
 import SwiftUI
 
 struct RatingsSidebar: View {
-    let rows: [RatingsStorefrontRow]
-    let totalRatingCount: Int
-    let totalRatingCountTrend: Int?
-    let averageRating: Double?
-    let averageRatingTrend: Double?
-    let historyPoints: [RatingHistoryPoint]
-    @Binding var metric: RatingsMetric
-
-    @State private var timeFrame = RatingsTimeFrame.lastYear
-
-    private var chartDateDomain: ClosedRange<Date>? {
-        guard
-            let earliestDate = historyPoints.map(\.date).min(),
-            let latestDate = historyPoints.map(\.date).max()
-        else {
-            return nil
-        }
-
-        return max(earliestDate, timeFrame.cutoffDate(relativeTo: latestDate))...latestDate
-    }
-
-    private var filteredHistoryPoints: [RatingHistoryPoint] {
-        guard let chartDateDomain else {
-            return []
-        }
-
-        return historyPoints.filter { chartDateDomain.contains($0.date) }
-    }
+    /// Nil until they were read.
+    let ratings: AppRatings?
+    let storefront: StorefrontFilter
+    let searchText: String
 
     var body: some View {
+        let ratings = ratings ?? .empty
+        let dashboard = RatingsDashboardModel(ratings, storefront: storefront, searchText: searchText)
+
         VStack(spacing: 0) {
-            RatingsSummaryMetrics(
-                totalRatingCount: totalRatingCount,
-                totalRatingCountTrend: totalRatingCountTrend,
-                averageRating: averageRating,
-                averageRatingTrend: averageRatingTrend
-            )
-
-            RatingsHistoryPanel(
-                historyPoints: filteredHistoryPoints,
-                metric: $metric,
-                timeFrame: $timeFrame,
-                dateDomain: chartDateDomain
-            )
+            RatingsSummaryMetrics(dashboard: dashboard)
+            RatingsHistoryPanel(ratings: ratings, storefront: storefront)
 
             Divider()
 
-            RatingsStorefrontList(rows: rows)
+            RatingsStorefrontList(rows: dashboard.rows)
 
             Divider()
 
-            Text("\(rows.count.formatted()) Countries")
+            Text("\(dashboard.rows.count.formatted()) Countries")
                 .font(.caption.weight(.semibold))
                 .padding(.vertical, 10)
+        }
+        .overlay {
+            if self.ratings == nil {
+                // It covers the empty page, which stays for the numbers.
+                DelayedProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(NSColor.textBackgroundColor))
+            }
         }
         .background(Color(NSColor.textBackgroundColor))
     }
 }
 
 private struct RatingsHistoryPanel: View {
-    let historyPoints: [RatingHistoryPoint]
-    @Binding var metric: RatingsMetric
-    @Binding var timeFrame: RatingsTimeFrame
-    let dateDomain: ClosedRange<Date>?
+    let ratings: AppRatings
+    let storefront: StorefrontFilter
+
+    @State private var metric = RatingsMetric.ratingCount
+    @State private var timeFrame = RatingsTimeFrame.lastYear
 
     var body: some View {
+        let history = ratings.history(of: metric, in: storefront)
+
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 RatingsMetricPicker(metric: $metric)
@@ -87,15 +66,11 @@ private struct RatingsHistoryPanel: View {
                 .frame(width: 150)
             }
 
-            if let dateDomain, !historyPoints.isEmpty {
-                RatingsHistoryChart(
-                    historyPoints: historyPoints,
-                    metric: metric,
-                    timeFrame: timeFrame,
-                    dateDomain: dateDomain
-                )
-                .frame(height: 300)
-                .padding(.horizontal, 10)
+            if let chart = RatingsHistoryChart(history, metric: metric, timeFrame: timeFrame) {
+                RatingsHistoryChartView(chart: chart)
+                    .equatable()
+                    .frame(height: 300)
+                    .padding(.horizontal, 10)
             } else {
                 ContentUnavailableView(
                     "No Rating History",
@@ -125,21 +100,18 @@ private struct RatingsMetricPicker: View {
 }
 
 private struct RatingsSummaryMetrics: View {
-    let totalRatingCount: Int
-    let totalRatingCountTrend: Int?
-    let averageRating: Double?
-    let averageRatingTrend: Double?
+    let dashboard: RatingsDashboardModel
 
     var body: some View {
         HStack(spacing: 36) {
             RatingsSummaryMetric(
-                value: totalRatingCount.formatted(),
-                trend: totalRatingCountTrend.formattedCountTrend,
+                value: dashboard.ratingCount.formatted(),
+                trend: dashboard.ratingCountTrend.formattedCountTrend,
                 label: "Ratings"
             )
             RatingsSummaryMetric(
-                value: averageRating.formattedRating,
-                trend: averageRatingTrend.formattedRatingTrend,
+                value: dashboard.averageRating.formattedRating,
+                trend: dashboard.averageRatingTrend.formattedRatingTrend,
                 label: "Average Rating"
             )
         }
@@ -181,39 +153,30 @@ private struct RatingsSummaryMetric: View {
 }
 
 private struct RatingsStorefrontList: View {
-    let rows: [RatingsStorefrontRow]
-    @State private var sortOrder = [
-        KeyPathComparator(\RatingsStorefrontRow.ratingCountSortValue, order: .reverse)
+    private static let columns: [RowTableColumn<RatingsStorefrontRow>] = [
+        RowTableColumn("Country", sortedBy: .init(\.titleSortValue, comparator: .localizedStandard), min: 130, ideal: 150),
+        RowTableColumn("Ratings", sortedBy: .init(\.ratingCountSortValue), min: 116, ideal: 126, max: 150),
+        RowTableColumn("Average Rating", sortedBy: .init(\.averageRatingSortValue), min: 136, ideal: 146, max: 170)
     ]
 
-    private var sortedRows: [RatingsStorefrontRow] {
-        rows.sorted(using: sortOrder)
-    }
+    let rows: [RatingsStorefrontRow]
+    @State private var sortOrder = [KeyPathComparator(\RatingsStorefrontRow.ratingCountSortValue, order: .reverse)]
 
     var body: some View {
-        if rows.isEmpty {
-            ContentUnavailableView(
-                "No Ratings",
-                systemImage: "star",
-                description: Text("Refresh app ratings to populate this view.")
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            Table(sortedRows, sortOrder: $sortOrder) {
-                TableColumn("Country", value: \.titleSortValue) { row in
-                    RatingsCountryCell(row: row)
-                }
-                .width(min: 130, ideal: 150)
-
-                TableColumn("Ratings", value: \.ratingCountSortValue) { row in
-                    RatingsCountCell(row: row)
-                }
-                .width(min: 116, ideal: 126, max: 150)
-
-                TableColumn("Average Rating", value: \.averageRatingSortValue) { row in
-                    RatingsAverageRatingCell(row: row)
-                }
-                .width(min: 136, ideal: 146, max: 170)
+        RowTable(rows.sorted(using: sortOrder), columns: Self.columns, sortOrder: $sortOrder, rowHeight: 24) { row in
+            RatingsCountryCell(row: row)
+            RatingsCountCell(row: row)
+            RatingsAverageRatingCell(row: row)
+        }
+        .overlay {
+            if rows.isEmpty {
+                ContentUnavailableView(
+                    "No Ratings",
+                    systemImage: "star",
+                    description: Text("Refresh app ratings to populate this view.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(NSColor.textBackgroundColor))
             }
         }
     }
@@ -224,7 +187,7 @@ private struct RatingsCountryCell: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(row.flagEmoji ?? "🌐")
+            Text(row.flagEmoji)
                 .frame(width: 22)
 
             Text(row.title)

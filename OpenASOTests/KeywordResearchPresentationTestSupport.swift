@@ -4,32 +4,59 @@ import SwiftData
 
 let testDate = Date(timeIntervalSinceReferenceDate: 807_000_000)
 
-func makeRankingFact(
+/// Adds one app to the stored result list of a crawl.
+func addRankedApp(
     position: Int,
     appStoreID: Int64,
     bundleID: String?,
     name: String,
     subtitle: String? = nil,
     sellerName: String?,
-    observation: RankingCrawlRecord,
+    to crawl: RankingCrawlRecord,
     in modelContext: ModelContext
-) -> RankingFact {
-    let payload = RankingAppRevisionPayload(
-        appStoreID: appStoreID,
-        bundleID: bundleID,
-        name: name,
-        subtitle: subtitle,
-        sellerName: sellerName
+) throws {
+    let app = RankedApp(
+        position: position, appStoreID: appStoreID, bundleID: bundleID, name: name,
+        subtitle: subtitle, sellerName: sellerName
     )
-    let revision = try! RankingAppRevisionStore.revisions(
-        for: [payload],
-        in: modelContext
-    )[payload.revisionKey]!
-    return RankingFact(
-        position: position,
-        appStoreID: appStoreID,
-        revision: revision,
-        observation: observation
+    let stored = try RankingResultStore.list(of: crawl, in: modelContext).apps
+    try RankingResultStore.replaceList(
+        of: crawl, with: (stored + [app]).sorted { $0.position < $1.position }, in: modelContext
+    )
+}
+
+/// The stored result lists of these crawls, or of every crawl, as one list.
+func storedRankedApps(
+    of crawls: [RankingCrawlRecord]? = nil, in modelContext: ModelContext
+) throws -> [RankedApp] {
+    let crawls = try crawls ?? modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
+    let lists = try RankingResultStore.lists(of: crawls, in: modelContext)
+    return crawls.flatMap { lists[$0.observationKey]?.apps ?? [] }
+}
+
+/// The stored screenshots of an app, storefront by storefront.
+func storedScreenshots(ofApp appStoreID: Int64, in modelContext: ModelContext) throws -> [ListingScreenshot] {
+    try StorefrontListingStore.listings(appStoreID: appStoreID, in: modelContext)
+        .sorted { $0.key < $1.key }.flatMap(\.value.screenshots)
+}
+
+func storedScreenshotCount(in modelContext: ModelContext) throws -> Int {
+    try modelContext.fetch(FetchDescriptor<StorefrontListingArchive>()).reduce(0) { $0 + $1.screenshotCount }
+}
+
+func makeListingScreenshot(
+    platform: String = "iphone",
+    displayType: String = "unknown",
+    sortOrder: Int,
+    url: String,
+    width: Int? = nil,
+    height: Int? = nil,
+    source: AppStorefrontMetadataSource = .appStoreWeb,
+    lastFetchedAt: Date = testDate
+) -> ListingScreenshot {
+    ListingScreenshot(
+        platformRaw: platform, displayTypeRaw: displayType, sortOrder: sortOrder, urlString: url,
+        width: width, height: height, sourceRaw: source.rawValue, lastFetchedAt: lastFetchedAt
     )
 }
 

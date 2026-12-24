@@ -66,3 +66,21 @@ final class KeywordDailyMetric {
 }
 
 typealias KeywordDailyMetric = OpenASOSchemaV1.KeywordDailyMetric
+
+extension KeywordDailyMetric {
+    /// The metrics of these searches. A keyword has the same metrics however
+    /// its accents are stored, so each one is also looked up with the other
+    /// spelling. Of two stored rows, readers and writers all take the same one.
+    static func byQueryKey(
+        _ queryKeys: some Sequence<String>, in modelContext: ModelContext
+    ) throws -> [String: KeywordDailyMetric] {
+        let metrics = try ExactText.spellings(of: queryKeys).batches(of: 500).flatMap { queryKeys in
+            try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>(
+                predicate: #Predicate { queryKeys.contains($0.queryKey) }
+            ))
+        }
+        return Dictionary(metrics.map { ($0.queryKey, $0) }) {
+            ExactText($0.queryKey) < ExactText($1.queryKey) ? $0 : $1
+        }
+    }
+}

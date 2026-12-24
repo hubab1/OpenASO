@@ -119,10 +119,13 @@ struct AIServiceTests {
             now: { Date(timeIntervalSince1970: 1_800) }
         )
 
-        let result = try await service.translate(review: AppStoreReviewValue(review), to: "English", in: modelContext)
+        let result = try await service.translate(
+            AppStoreReviewValue(review), to: "English", in: BackgroundModelStore(modelContainer: container)
+        )
 
-        #expect(result == ReviewTranslationResult(title: "Very good", content: "This app is very useful."))
-        let storedReview = try #require(try modelContext.fetch(FetchDescriptor<AppStorefrontReview>()).first)
+        let storedReview = try #require(try ModelContext(container).fetch(FetchDescriptor<AppStorefrontReview>()).first)
+        #expect(result == AppStoreReviewValue(storedReview))
+        #expect(storedReview.title == "Tres bon")
         #expect(storedReview.translatedTitle == "Very good")
         #expect(storedReview.translatedContent == "This app is very useful.")
         #expect(storedReview.translationLanguage == "English")
@@ -159,7 +162,7 @@ struct AIServiceTests {
         )
 
         await #expect(throws: OpenASOError.providerUnavailable("The review is no longer available.")) {
-            _ = try await service.translate(review: value, to: "English", in: modelContext)
+            _ = try await service.translate(value, to: "English", in: BackgroundModelStore(modelContainer: container))
         }
     }
 }

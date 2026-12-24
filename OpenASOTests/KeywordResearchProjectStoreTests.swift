@@ -727,13 +727,13 @@ struct KeywordResearchProjectStoreTests {
                 resultCount: 1,
                 query: query
             )
-            let ranking = makeRankingFact(
+            try addRankedApp(
                 position: 1,
                 appStoreID: 320_000_001,
                 bundleID: "com.example.shared",
                 name: "Shared Result",
                 sellerName: "Example",
-                observation: crawl,
+                to: crawl,
                 in: modelContext
             )
             let difficulty = EstimatedKeywordDifficultyMetric(
@@ -775,8 +775,8 @@ struct KeywordResearchProjectStoreTests {
                 queryKey: queryKey,
                 calculationID: calculationID,
                 position: 1,
-                appStoreID: ranking.appStoreID,
-                title: ranking.name,
+                appStoreID: 320_000_001,
+                title: "Shared Result",
                 subtitle: nil,
                 ratingCount: 1_000,
                 ratingAuthorityScore: 70,
@@ -788,7 +788,6 @@ struct KeywordResearchProjectStoreTests {
             )
             modelContext.insert(metric)
             modelContext.insert(crawl)
-            modelContext.insert(ranking)
             modelContext.insert(difficulty)
             modelContext.insert(evidence)
         }
@@ -802,7 +801,7 @@ struct KeywordResearchProjectStoreTests {
                 try modelContext.fetchCount(FetchDescriptor<KeywordQuery>()),
                 try modelContext.fetchCount(FetchDescriptor<KeywordDailyMetric>()),
                 try modelContext.fetchCount(FetchDescriptor<RankingCrawlRecord>()),
-                try modelContext.fetchCount(FetchDescriptor<RankingFact>()),
+                try storedRankedApps(in: modelContext).count,
                 try modelContext.fetchCount(FetchDescriptor<EstimatedKeywordDifficultyMetric>()),
                 try modelContext.fetchCount(FetchDescriptor<EstimatedKeywordDifficultyResultEvidenceRecord>())
             ]

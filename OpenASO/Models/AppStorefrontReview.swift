@@ -128,6 +128,12 @@ final class AppStorefrontReview {
 
 typealias AppStorefrontReview = OpenASOSchemaV1.AppStorefrontReview
 
+extension AppStorefrontReview {
+    static func fetch(reviewKey: String, in modelContext: ModelContext) throws -> AppStorefrontReview? {
+        try modelContext.fetch(FetchDescriptor(predicate: #Predicate<AppStorefrontReview> { $0.reviewKey == reviewKey })).first
+    }
+}
+
 struct AssumedReviewLanguage: Equatable, Sendable {
     let code: String
     let confidence: Double?

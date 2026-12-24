@@ -6,6 +6,7 @@ enum AddKeywordsQueryResolver {
         let term: String
         let storefront: String
         let platform: AppPlatform
+        var notes = ""
 
         var queryKey: String {
             KeywordQuery.makeQueryKey(
@@ -70,7 +71,8 @@ enum AddKeywordsQueryResolver {
         return candidates
     }
 
-    @MainActor
+    /// The keys of those keywords that the app has already, also when it has
+    /// them with other bytes for the same accents.
     static func existingTrackIdentityKeys(
         for candidates: [Candidate],
         appStoreID: Int64,
@@ -78,9 +80,7 @@ enum AddKeywordsQueryResolver {
         fetchBatchSize: Int = defaultFetchBatchSize,
         fetchObserver: (_ identityKeyCount: Int) -> Void = { _ in }
     ) throws -> Set<String> {
-        let identityKeys = Array(Set(candidates.map { candidate in
-            candidate.trackIdentityKey(appStoreID: appStoreID)
-        })).sorted()
+        let identityKeys = ExactText.spellings(of: candidates.lazy.map { $0.trackIdentityKey(appStoreID: appStoreID) })
         guard !identityKeys.isEmpty else { return [] }
 
         let batchSize = max(1, fetchBatchSize)
@@ -104,7 +104,6 @@ enum AddKeywordsQueryResolver {
         return existingIdentityKeys
     }
 
-    @MainActor
     static func resolveQueries(
         for candidates: [Candidate],
         in modelContext: ModelContext,

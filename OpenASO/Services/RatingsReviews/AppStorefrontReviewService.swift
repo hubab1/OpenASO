@@ -383,9 +383,7 @@ private struct AppStorefrontReviewFetcher: Sendable {
     private static let decoder = JSONDecoder()
 
     private static func reviewDate(from value: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        try? Date(value, strategy: .iso8601)
     }
 }
 
