@@ -26,6 +26,8 @@ final class KeywordRankingAppsModel {
         didSet { if searchText != oldValue { arrangeRows() } }
     }
 
+    var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
+
     var sortOrder = [KeyPathComparator(\KeywordRankingTableRow.rank)] {
         didSet { arrangeRows() }
     }

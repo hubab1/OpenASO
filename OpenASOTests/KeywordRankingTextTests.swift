@@ -19,7 +19,9 @@ struct KeywordRankingTextTests {
         let result = KeywordRankingRankText(
             check: .sample("check", rank: rank, resultCount: count), isTracked: isTracked
         )
-        #expect([result.main, result.addition].filter { !$0.isEmpty }.joined(separator: " ") == text)
+        #expect(result.full == text)
+        #expect(text.hasPrefix(result.main))
+        #expect(text.hasSuffix(result.addition))
     }
 
     @Test
@@ -63,13 +65,16 @@ struct KeywordRankingTextTests {
     }
 
     @Test(arguments: [
-        (0, "Tick 2 to 10 apps to compare prices. Right-click an app to open it in the App Store or track it."),
-        (1, "1 app ticked. Tick at least one more to compare prices."),
-        (4, "4 apps ticked."),
-        (10, "10 apps ticked. That is the most you can compare."),
+        (0, nil, "Tick 2 to 10 apps to compare prices. Right-click an app to open it in the App Store or track it."),
+        (1, nil, "1 app ticked. Tick at least one more to compare prices."),
+        (4, nil, "4 apps ticked."),
+        (10, nil, "10 apps ticked. That is the most you can compare."),
+        (0, 3, "3 of 188 apps found."),
+        (0, 0, "0 of 188 apps found."),
+        (4, 3, "3 of 188 apps found. 4 apps ticked."),
     ])
-    func theHintFollowsTheTicks(count: Int, text: String) {
-        #expect(KeywordRankingHint.ticks(count).text == text)
+    func theHintFollowsTheTicksAndTheSearch(tickCount: Int, foundCount: Int?, text: String) {
+        #expect(KeywordRankingHint.list(ticked: tickCount, found: foundCount, of: 188).text == text)
     }
 
     @Test

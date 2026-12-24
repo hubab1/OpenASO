@@ -17,13 +17,15 @@ private struct ThisAppTag: View {
     let title: String
 
     @Environment(\.backgroundProminence) private var backgroundProminence
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let color = backgroundProminence == .increased ? Color.white : .accentColor
 
         Text(title)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(color)
+            // Purple letters are hard to read on dark grey, above all in a selected row without the focus.
+            .foregroundStyle(colorScheme == .dark ? .white : color)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(color.opacity(0.15), in: .capsule)

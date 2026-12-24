@@ -70,6 +70,7 @@ final class AppServices {
     let screenshotDownloadService: ScreenshotDownloadService
     let screenshotDownloadProgressStore: ScreenshotDownloadProgressStore
     let appStorefrontRatingService: AppStorefrontRatingService
+    let ratingsDownloadLog: RatingsDownloadLog
     let appStorefrontReviewService: AppStorefrontReviewService
     let aiService: any AIService
     let reviewTranslationService: ReviewTranslationService
@@ -349,6 +350,7 @@ final class AppServices {
                     }
                 )
             }
+        let ratingsDownloadLog = RatingsDownloadLog(defaults: defaults)
         let appDetailRefreshService = backgroundModelStore.map {
             AppDetailRefreshService(
                 backgroundModelStore: $0,
@@ -357,6 +359,7 @@ final class AppServices {
                 appStorefrontRatingService: appStorefrontRatingService,
                 appStorefrontReviewService: appStorefrontReviewService,
                 appStoreConnectReviewService: appStoreConnectReviewService,
+                ratingsDownloadLog: ratingsDownloadLog,
                 progressStore: refreshProgressStore,
                 refreshMetricsRecorder: refreshMetricsRecorder,
                 ratingsReviewsRefreshRecorder: { date in
@@ -415,6 +418,9 @@ final class AppServices {
                                 appleAdsWebSession: appleAdsWebSessionStore.recoverSessionIfNeeded(),
                                 appStoreConnectCredentials: appStoreConnectCredentialStore
                                     .credentials,
+                                // An expired sign-in is still asked for, so that the run can say so once.
+                                refreshPopularity: appleAdsCredentialStore.hasCompleteAPICredentials
+                                    || appleAdsWebSessionStore.hasSession,
                                 researchProjectIDs: keywordResearchProjectSettings
                                     .dailyRefreshProjectIDs
                             )
@@ -459,6 +465,7 @@ final class AppServices {
         self.screenshotDownloadProgressStore = screenshotDownloadProgressStore
         self.appStorefrontRatingService = appStorefrontRatingService
         self.appStorefrontReviewService = appStorefrontReviewService
+        self.ratingsDownloadLog = ratingsDownloadLog
         self.aiService = aiService
         self.reviewTranslationService = reviewTranslationService
         self.reviewLanguageDetectionService = reviewLanguageDetectionService

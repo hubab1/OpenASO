@@ -1,357 +1,326 @@
+import AppKit
 import SwiftData
 import SwiftUI
 
 /// The keyword table with everything a person can do in it.
 struct KeywordTableView: View {
-    @Environment(AppServices.self) private var services
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.openSettings) private var openSettings
-
     let app: AppDetailRefreshAppSnapshot
     let workspace: KeywordWorkspaceModel
     let page: KeywordWorkspacePage
     @Bindable var table: KeywordTableState
+    let period: Period
     let saveChartSelection: (KeywordChartSelection) -> Void
 
-    @State private var sheet: KeywordTableSheet?
-    @State private var keywordsPendingDeletion: [KeywordWorkspaceRow] = []
-    @State private var actionErrorMessage: String?
+    @Environment(AppServices.self) private var services
+    @Environment(AppDetailOptions.self) private var options
+    @Environment(AppDetailRefreshModel.self) private var refresh
+    @Environment(MainNavigation.self) private var navigation
+    @Environment(UndoOffer.self) private var undoOffer
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.undoManager) private var undoManager
 
-    private struct CellState: Equatable {
-        let showsPlatforms: Bool
-        let requiresAppleAdsReconnect: Bool
+    @AppStorage("keywordTableHiddenColumns", store: .openASOShared) private var hiddenColumns = HiddenColumns()
+    @State private var sheet: KeywordTableSheet?
+    @State private var deletion: KeywordDeletion?
+    @State private var scrollTarget: String?
+    @State private var failure: ErrorText?
+
+    private struct Selection: Equatable {
+        let appStoreID: Int64
+        let keywordIDs: Set<String>
     }
 
     var body: some View {
-        let cellState = CellState(
-            showsPlatforms: page.showsPlatforms,
-            requiresAppleAdsReconnect: !services.hasAppleAdsPopularityConnection
+        let columns = KeywordTableColumn.visible(without: hiddenColumns)
+        let sortsByHiddenColumn = !columns.contains { column in
+            table.sortOrder.contains { $0.keyPath == column.comparator?.keyPath }
+        }
+
+        rowTable(columns)
+            .onChange(of: page.rows) {
+                guard !table.selection.isEmpty else { return }
+                deselectMissingKeywords()
+                shareSelection()
+            }
+            .onChange(of: workspace.pendingDeletions) { deselectMissingKeywords() }
+            // Every app keeps its own selection.
+            .onChange(of: Selection(appStoreID: workspace.appStoreID, keywordIDs: table.selection), initial: true) {
+                shareSelection()
+            }
+            .onChange(of: sortsByHiddenColumn, initial: true) {
+                if sortsByHiddenColumn { table.sortOrder = KeywordTableColumn.defaultSortOrder }
+            }
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .apps(let row):
+                    KeywordRankingListSheet(row: row, trackedAppStoreID: workspace.appStoreID)
+                case .history(let row):
+                    KeywordRankingHistorySheet(row: row, period: period)
+                case .notes(let row):
+                    KeywordNotesSheet(row: row) { notes in
+                        try await services.keywordWorkspaces.setNotes(notes, of: row.track)
+                    }
+                }
+            }
+            .confirmationDialog(
+                deletion?.title ?? "", isPresented: $deletion.isPresented, titleVisibility: .visible, presenting: deletion
+            ) { deletion in
+                Button(deletion.buttonTitle, role: .destructive) { delete(deletion) }
+            } message: { deletion in
+                Text(deletion.message)
+            }
+            .alert(failure?.message ?? "", isPresented: $failure.isPresented, presenting: failure) { _ in
+                Button("OK") {}
+            } message: { failure in
+                Text(failure.details ?? "")
+            }
+    }
+
+    private func rowTable(_ columns: [KeywordTableColumn]) -> some View {
+        let today = Calendar.current.startOfDay(for: .now)
+        let state = KeywordTableCellState(
+            columns: columns,
+            period: period,
+            popularityAccess: services.keywordPopularityAccess,
+            freshPopularityDate: Calendar.current.date(byAdding: .day, value: -7, to: today) ?? today,
+            checkingIDs: refresh.checkingKeywordIDs,
+            isRefreshing: refresh.isRefreshing
         )
 
-        RowTable(
+        return RowTable(
             page.rows,
-            columns: Self.columns(showsPlatforms: page.showsPlatforms),
+            columns: columns.map(\.tableColumn),
             selection: $table.selection,
             sortOrder: $table.sortOrder,
             rowHeight: 38,
             listID: workspace.appStoreID,
-            cellState: cellState,
+            cellState: state,
             menu: menu,
             perform: perform
-        ) { row, perform in
-            cells(of: row, state: cellState, perform: perform)
-        }
-        .overlay {
-            if page.rows.isEmpty {
-                ContentUnavailableView(
-                    "No Matching Keywords",
-                    systemImage: "line.3.horizontal.decrease.circle",
-                    description: Text("Adjust the search or filters to reveal tracked keywords.")
+        ) { tableRow, perform in
+            ForEach(columns, id: \.self) { column in
+                KeywordTableCell(
+                    column: column, tableRow: tableRow, state: state,
+                    services: services, modelContext: modelContext, perform: perform
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.background)
             }
         }
-        .onChange(of: page.rows.map(\.id)) { deselectMissingKeywords() }
-        .onChange(of: workspace.pendingDeletions) { deselectMissingKeywords() }
-        .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .rankedApps(let row):
-                KeywordRankingListSheet(row: row, trackedAppStoreID: workspace.appStoreID)
-            case .history(let row):
-                KeywordRankingHistorySheet(row: row)
-            case .notes(let row):
-                KeywordNotesSheet(row: row) { saveNotes($0, of: row) }
-            }
+        .onOpen { rows in
+            if let row = rows.first?.row { perform(.showApps(row)) }
         }
-        .confirmationDialog(
-            keywordsPendingDeletion.count == 1 ? "Delete Keyword?" : "Delete Keywords?",
-            isPresented: Binding(
-                get: { !keywordsPendingDeletion.isEmpty },
-                set: { if !$0 { keywordsPendingDeletion = [] } }
-            ),
-            titleVisibility: .visible,
-            presenting: keywordsPendingDeletion
-        ) { keywords in
-            Button(Self.deleteTitle(for: keywords), role: .destructive) { delete(keywords) }
-        } message: { keywords in
-            Text(Self.deleteMessage(for: keywords))
+        .onDelete { deletion = KeywordDeletion(keywords: $0.map(\.row)) }
+        .onSpace(toggleChart)
+        .copying(Self.text)
+        .headerMenu {
+            $hiddenColumns.menuItems(for: KeywordTableColumn.allCases.filter(\.canBeHidden).map(\.rawValue))
         }
-        .alert(
-            "Keyword Action Failed",
-            isPresented: Binding(
-                get: { actionErrorMessage != nil },
-                set: { if !$0 { actionErrorMessage = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(actionErrorMessage ?? "")
-        }
-    }
-
-    // MARK: - Columns
-
-    private typealias Column = RowTableColumn<KeywordTablePresentationRow>
-
-    private static func columns(showsPlatforms: Bool) -> [Column] {
-        var columns = [
-            Column("Keyword", sortedBy: .init(\.keywordSortValue, comparator: .localizedStandard), min: 160, ideal: 230),
-            Column("Last updated", sortedBy: .init(\.lastUpdatedSortValue), min: 92, ideal: 112, max: 132),
-            Column("Country", sortedBy: .init(\.storefrontSortValue, comparator: .localizedStandard), min: 100, ideal: 148),
-            Column("Popularity", sortedBy: .init(\.popularitySortValue), min: 112, ideal: 124, max: 136),
-            Column("Position", sortedBy: .init(\.positionSortValue), min: 76, ideal: 88, max: 100),
-            Column("Trend", sortedBy: .init(\.trendSortValue), min: 120, ideal: 132, max: 152),
-            Column("Apps in Ranking", min: 132, ideal: 220),
-            Column("Notes", min: 120, ideal: 180),
-            Column("Chart", sortedBy: .init(\.chartSelectionSortValue), min: 56, ideal: 60, max: 68)
-        ]
-        if showsPlatforms {
-            columns.insert(
-                Column("Platform", sortedBy: .init(\.platformSortValue), min: 92, ideal: 104, max: 116), at: 3
-            )
-        }
-        return columns
-    }
-
-    /// One view for each column.
-    @ViewBuilder
-    private func cells(
-        of tableRow: KeywordTablePresentationRow,
-        state: CellState,
-        perform: @escaping (KeywordTableAction) -> Void
-    ) -> some View {
-        let row = tableRow.row
-        KeywordCell(row: row)
-        KeywordLastUpdatedCell(row: row)
-        KeywordStoreCell(row: row)
-        if state.showsPlatforms {
-            KeywordPlatformCell(platform: row.track.platform)
-        }
-        KeywordPopularityCell(row: row, requiresAppleAdsReconnect: state.requiresAppleAdsReconnect) {
-            perform(.openAppleAdsSettings)
-        }
-        KeywordPositionCell(row: row)
-        KeywordTrendButton(row: row) { perform(.showHistory(row)) }
-        AppsInRankingButton(
-            row: row,
-            trackedAppStoreID: row.track.appStoreID,
-            modelContext: modelContext,
-            appCatalogService: services.appCatalogService,
-            appIconStore: services.appIconStore
-        ) {
-            perform(.showRankedApps($0))
-        }
-        KeywordNotesCell(row: row) { perform(.editNotes(row)) }
-        ChartSelectionButton(isSelected: tableRow.chartPlace != nil) { isSelected in
-            perform(.setChart(row, isSelected: isSelected))
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
+        .rowLabel { "\($0.row.track.term), \($0.countrySortValue)" }
+        .scrolls(to: scrollTarget)
+        .shrinkingColumns(spacing: KeywordTableColumn.spacing)
     }
 
     // MARK: - Actions
 
+    /// Lets other pages start with the selected keywords.
+    private func shareSelection() {
+        let tracks = page.rows.filter { table.selection.contains($0.id) }.map(\.row.track)
+        navigation.keywordSelection = .init(tracks.map { ($0.term, $0.storefront) })
+    }
+
     private func perform(_ action: KeywordTableAction) {
         switch action {
-        case .showRankedApps(let row):
-            sheet = .rankedApps(row)
+        case .showApps(let row):
+            sheet = .apps(row)
         case .showHistory(let row):
-            // The table only holds the searches of the chosen date range.
+            // The table only holds the checks of the chosen period.
             sheet = .history(workspace.rows?.first(where: \.id, isExactly: row.id) ?? row)
         case .editNotes(let row):
             sheet = .notes(row)
-        case .setChart(let row, let isSelected):
-            var chartSelection = page.chartSelection
-            if isSelected {
-                chartSelection.insert(row.id)
-            } else {
-                chartSelection.remove(row.id)
-            }
-            saveChartSelection(chartSelection)
-        case .openAppleAdsSettings:
+        case .setChart(let row, let isShown):
+            changeChart { isShown ? $0.insert(row.id) : $0.remove(row.id) }
+        case .help(.refresh, let row):
+            refresh([row])
+        case .help(.reconnect, _), .help(.openSettings, _):
             services.settingsStore.requestSettingsFocus(.webSession)
             openSettings()
         }
     }
 
     private func menu(for tableRows: [KeywordTablePresentationRow]) -> [RowTableMenuItem] {
-        let keywords = tableRows.map(\.row)
-        guard !keywords.isEmpty else {
-            return [.action("No Keywords Selected", isEnabled: false) {}]
-        }
-        return [
-            .submenu("Copy to Country") { countryItems(for: keywords) },
+        let rows = tableRows.map(\.row)
+        guard let first = rows.first else { return [] }
+        let isSingle = rows.count == 1
+        let deletion = KeywordDeletion(keywords: rows)
+
+        let sheets: [RowTableMenuItem] = [
+            .action("Apps in Ranking") { perform(.showApps(first)) },
+            .action("Ranking History") { perform(.showHistory(first)) },
+            .action("Notes…") { perform(.editNotes(first)) },
+            .separator
+        ]
+        return (isSingle ? sheets : []) + [
+            .action(
+                isSingle ? "Refresh" : "Refresh \(rows.count.formatted()) Keywords", isEnabled: !refresh.isRefreshing
+            ) { refresh(rows) },
+            .action(isSingle ? "Show Only This in Chart" : "Show Only These in Chart") {
+                saveChartSelection(KeywordChartSelection(places: rows.map(\.id)))
+            },
+            .action(isSingle ? "Copy Keyword" : "Copy Keywords") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(Self.text(of: tableRows), forType: .string)
+            },
+            .submenu("Copy to Country") { countryItems(for: rows) },
             .separator,
-            .action(Self.deleteTitle(for: keywords)) { keywordsPendingDeletion = keywords }
+            .action("\(deletion.buttonTitle)…") { self.deletion = deletion }
         ]
     }
 
-    private func countryItems(for keywords: [KeywordWorkspaceRow]) -> [RowTableMenuItem] {
-        let trackedIDs = Set(workspace.rows?.map(\.id) ?? [])
-        return StorefrontCatalog.definitions.map { storefront in
-            let canCopy = keywords.contains { keyword in
-                let copy = Self.copy(of: keyword, storefront: storefront.code)
-                return !trackedIDs.contains(copy.trackIdentityKey(appStoreID: workspace.appStoreID))
-            }
-            return .action(storefront.title, isEnabled: canCopy) { copy(keywords, to: storefront.code) }
-        }
+    /// One keyword per line.
+    private static func text(of rows: [KeywordTablePresentationRow]) -> String {
+        rows.map(\.row.track.term).joined(separator: "\n")
     }
 
-    private static func copy(
-        of keyword: KeywordWorkspaceRow, storefront: String
-    ) -> AddKeywordsQueryResolver.Candidate {
-        .init(
-            term: keyword.track.term,
-            storefront: storefront,
-            platform: keyword.track.platform,
-            notes: keyword.track.notes
+    private func refresh(_ rows: [KeywordWorkspaceRow]) {
+        refresh.start(
+            .keywords(Set(rows.map(\.id))), appStoreID: workspace.appStoreID, workspace: .keywords, services: services
         )
     }
 
-    private func copy(_ keywords: [KeywordWorkspaceRow], to storefront: String) {
-        run {
-            let copies = keywords.map { Self.copy(of: $0, storefront: storefront) }
-            let added = try await services.keywordWorkspaces.add(copies, toApp: workspace.appStoreID)
-            if !added.isEmpty { table.selection = Set(added.map(\.id)) }
-        }
-    }
-
-    private func saveNotes(_ notes: String, of keyword: KeywordWorkspaceRow) {
-        run {
-            try await services.keywordWorkspaces.setNotes(notes, of: keyword.track)
-        }
-    }
-
-    private static func deleteTitle(for keywords: [KeywordWorkspaceRow]) -> String {
-        keywords.count == 1 ? "Delete Keyword" : "Delete \(keywords.count) Keywords"
-    }
-
-    private static func deleteMessage(for keywords: [KeywordWorkspaceRow]) -> String {
-        guard let keyword = keywords.first, keywords.count == 1 else {
-            return "Delete \(keywords.count) selected keyword tracks from OpenASO."
-        }
-        let country = keyword.storefront?.name ?? keyword.track.storefront.uppercased()
-        return "Delete \"\(keyword.track.term)\" for \(country) from OpenASO."
-    }
-
-    private func deselectMissingKeywords() {
-        table.selection.formIntersection(workspace.pendingDeletions.union(page.rows.map(\.id)))
-    }
-
-    private func delete(_ keywords: [KeywordWorkspaceRow]) {
-        let keywordIDs = Set(keywords.map(\.id))
-        let chartSelection = page.chartSelection
-        saveChartSelection(keywordIDs.reduce(into: chartSelection) { $0.remove($1) })
-        run {
-            do {
-                try await services.keywordWorkspaces.delete(keywordIDs, ofApp: workspace.appStoreID)
-            } catch {
-                saveChartSelection(chartSelection)
-                throw error
-            }
-            services.analyticsService.capture(.keywordDeleted(deleteCount: keywords.count))
-        }
-    }
-
-    private func run(_ action: @escaping () async throws -> Void) {
+    /// Runs in the background and tells when it did not work.
+    private func run(_ failureMessage: String, _ action: @escaping () async throws -> Void) {
         Task {
             do {
                 try await action()
             } catch {
-                actionErrorMessage = OpenASOError.map(error).localizedDescription
+                failure = ErrorText(failureMessage, details: ErrorText(error).message)
             }
+        }
+    }
+
+    // MARK: - Chart
+
+    /// Ticks all rows, or none when they all have a tick.
+    private func toggleChart(_ rows: [KeywordTablePresentationRow]) {
+        let isShown = rows.contains { $0.chartPlace == nil }
+        changeChart { selection in
+            for row in rows {
+                isShown ? selection.insert(row.id) : selection.remove(row.id)
+            }
+        }
+    }
+
+    private func changeChart(_ change: (inout KeywordChartSelection) -> Void) {
+        var selection = page.chartSelection
+        // Deleted keywords keep their place as long as they can come back.
+        if undoOffer.message == nil, let rows = workspace.rows {
+            let ids = Set(rows.map { ExactText($0.id) })
+            for id in selection.placesByKeyword.keys where !ids.contains(id) { selection.remove(id.value) }
+        }
+        change(&selection)
+        saveChartSelection(selection)
+    }
+
+    // MARK: - Copying to a country
+
+    /// The countries that the app already uses come first.
+    private func countryItems(for rows: [KeywordWorkspaceRow]) -> [RowTableMenuItem] {
+        let allRows = workspace.rows ?? []
+        let trackedIDs = Set(allRows.map(\.id))
+        let countries = CountrySections(counts: allRows.reduce(into: [:]) { $0[$1.track.storefront, default: 0] += 1 })
+
+        func items(for countries: [StorefrontDefinition]) -> [RowTableMenuItem] {
+            countries.map { country in
+                let copies = KeywordCopies(of: rows, to: country.code)
+                let hasNewKeywords = copies.hasNewKeywords(for: workspace.appStoreID, trackedIDs: trackedIDs)
+                return .action(country.title, isOn: !hasNewKeywords, isEnabled: hasNewKeywords) { add(copies) }
+            }
+        }
+        return items(for: countries.used) + [.separator] + items(for: countries.others)
+    }
+
+    private func add(_ copies: KeywordCopies) {
+        run("The keywords could not be copied.") {
+            let added = try await services.keywordWorkspaces.add(copies.keywords, toApp: workspace.appStoreID)
+            refresh.check(added, of: app, services: services)
+            let message = copies.message(addedCount: added.count)
+            guard !added.isEmpty else {
+                undoOffer.tell(message)
+                return
+            }
+            // The table only scrolls when this changes.
+            scrollTarget = nil
+            undoOffer.tell(message, actionTitle: "Show") { show(added.map(\.id), in: copies.storefront) }
+        }
+    }
+
+    /// Chooses the country and selects these keywords, also when another app was opened meanwhile.
+    private func show(_ ids: [String], in storefront: String) {
+        if navigation.page != .app || navigation.selectedApp?.appStoreID != workspace.appStoreID {
+            navigation.openApp(withID: workspace.appStoreID)
+        }
+        options.workspaceView = .keywords
+        options.storefrontCode = storefront
+        let page = workspace.page(for: KeywordWorkspaceOptions(
+            storefront: options.storefront, searchText: options.searchText, state: options.keywordState
+        ))
+        if !Set(ids).isSubset(of: page.rows.map(\.id)) {
+            options.clearKeywordFilters()
+        }
+        table.selection = Set(ids)
+        scrollTarget = ids.first
+    }
+
+    // MARK: - Deleting
+
+    /// Keywords whose deletion can still fail stay selected.
+    private func deselectMissingKeywords() {
+        table.selection.formIntersection(workspace.pendingDeletions.union(page.rows.map(\.id)))
+    }
+
+    private func delete(_ deletion: KeywordDeletion) {
+        let store = services.keywordWorkspaces
+        let selection = table.selection
+        let task = Task { try await store.delete(deletion.ids, ofApp: workspace.appStoreID) }
+
+        undoOffer.show(deletion.doneText, undoManager: undoManager) {
+            run("The keywords could not be restored.") {
+                _ = await task.result
+                try await store.restore(deletion.keywords, ofApp: workspace.appStoreID)
+                table.selection = selection
+            }
+        }
+        run("The keywords could not be deleted.") {
+            do {
+                try await task.value
+            } catch {
+                undoOffer.close()
+                throw error
+            }
+            services.analyticsService.capture(.keywordDeleted(deleteCount: deletion.keywords.count))
         }
     }
 }
 
-private enum KeywordTableAction {
-    case showRankedApps(KeywordWorkspaceRow)
-    case showHistory(KeywordWorkspaceRow)
-    case editNotes(KeywordWorkspaceRow)
-    case setChart(KeywordWorkspaceRow, isSelected: Bool)
-    case openAppleAdsSettings
-}
-
 private enum KeywordTableSheet: Identifiable {
-    case rankedApps(KeywordWorkspaceRow)
+    case apps(KeywordWorkspaceRow)
     case history(KeywordWorkspaceRow)
     case notes(KeywordWorkspaceRow)
 
     var id: String {
         switch self {
-        case .rankedApps(let row): "apps::\(row.id)"
+        case .apps(let row): "apps::\(row.id)"
         case .history(let row): "history::\(row.id)"
         case .notes(let row): "notes::\(row.id)"
         }
     }
 }
 
-// MARK: - Cells
-
-private struct KeywordPlatformCell: View {
-    let platform: AppPlatform
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: platform.keywordTableSystemImage)
-                .frame(width: 16, alignment: .center)
-
-            Text(platform.displayName)
-        }
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-    }
-}
-
-private struct KeywordTrendButton: View {
-    let row: KeywordWorkspaceRow
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            KeywordTrendCell(row: row)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .help("Show ranking history")
-        .accessibilityLabel("Ranking trend for \(row.track.term)")
-        .accessibilityValue(row.trendCellAccessibilityValue)
-        .accessibilityHint("Opens ranking history.")
-    }
-}
-
-private struct ChartSelectionButton: View {
-    let isSelected: Bool
-    let setSelection: (Bool) -> Void
-
-    var body: some View {
-        Button {
-            setSelection(!isSelected)
-        } label: {
-            Image(systemName: isSelected ? "checkmark.square" : "square")
-                .font(.body)
-                .foregroundStyle(isSelected ? .secondary : .tertiary)
-                .frame(width: 18, height: 18)
-                .frame(width: 34, height: 30)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(isSelected ? "Hide from chart" : "Show in chart")
-        .accessibilityLabel(isSelected ? "Hide from chart" : "Show in chart")
-    }
-}
-
-private extension AppPlatform {
-    var keywordTableSystemImage: String {
-        switch self {
-        case .iphone:
-            return "iphone"
-        case .ipad:
-            return "ipad"
-        case .mac:
-            return "macbook"
-        }
+private extension Optional {
+    /// For dialogs that show while there is a value.
+    var isPresented: Bool {
+        get { self != nil }
+        set { if !newValue { self = nil } }
     }
 }
 

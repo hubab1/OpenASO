@@ -1521,13 +1521,13 @@ struct OpenASOMCPServiceTests {
             platform: "iphone"
         )
 
-        #expect(metricsRefresh.summary.failed == 1)
+        // Everything works without Apple Ads, so this is no failure.
+        #expect(metricsRefresh.summary.failed == 0)
+        #expect(metricsRefresh.summary.skipped == 1)
         #expect(metricsRefresh.outcomes.first?.rankingProvenance == nil)
-        #expect(metricsRefresh.outcomes.first?.error?.code == "apple_ads_not_configured")
-        #expect(
-            metricsRefresh.outcomes.first?.track.statusMessage
-                == "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.anyConnectionRequired)"
-        )
+        #expect(metricsRefresh.outcomes.first?.error == nil)
+        #expect(metricsRefresh.outcomes.first?.track.statusMessage == nil)
+        #expect(metricsRefresh.notes.first?.contains("Apple Ads is not connected") == true)
     }
 
     @Test
@@ -2574,7 +2574,7 @@ struct OpenASOMCPServiceTests {
     }
 
     @Test
-    func refreshKeywordMetricsWithInjectedServiceFailsGracefullyWhenAppleAdsIsNotConfigured() async throws {
+    func refreshKeywordMetricsSkipsPopularityWithoutAppleAds() async throws {
         let resolver = StubMCPAppResolver(resolvedApps: [
             123: makeResolvedApp(appStoreID: 123, name: "Cal AI")
         ])
@@ -2600,14 +2600,12 @@ struct OpenASOMCPServiceTests {
             platform: "iphone"
         )
 
-        #expect(metricsRefresh.summary.failed == 1)
+        #expect(metricsRefresh.summary.failed == 0)
         #expect(metricsRefresh.summary.refreshed == 0)
+        #expect(metricsRefresh.summary.skipped == 1)
         #expect(metricsRefresh.outcomes.first?.track.popularityScore == nil)
-        #expect(metricsRefresh.outcomes.first?.error?.code == "apple_ads_not_configured")
-        #expect(
-            metricsRefresh.outcomes.first?.error?.message
-                == "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.anyConnectionRequired)"
-        )
+        #expect(metricsRefresh.outcomes.first?.error == nil)
+        #expect(metricsRefresh.notes.first?.contains("Apple Ads is not connected") == true)
     }
 
     @Test
@@ -3675,13 +3673,13 @@ struct OpenASOMCPServiceTests {
                         makeHTTPURLResponse(url: url, statusCode: 200)
                     )
                 }
-                if url.absoluteString == "https://apps.apple.com/us/app/id10" {
+                if url.absoluteString == "https://apps.apple.com/us/app/id10?l=en" {
                     return (
                         Data(visibleHTML.utf8),
                         makeHTTPURLResponse(url: url, statusCode: 200)
                     )
                 }
-                if url.absoluteString == "https://apps.apple.com/gb/app/id10" {
+                if url.absoluteString == "https://apps.apple.com/gb/app/id10?l=en" {
                     return (
                         Data(),
                         makeHTTPURLResponse(url: url, statusCode: 503)
@@ -4776,15 +4774,13 @@ struct RespelledKeywordPairTests {
         let context = try pair()
         let content = try KeywordWorkspaceLoader.load(appStoreID: 123, in: ModelContext(context.container))
         let rows = content.rows.enumerated().map { index, row in
-            KeywordWorkspaceRow(track: row.track, storefront: nil, metrics: nil, history: [
-                KeywordRankingCrawlSummary(id: row.id, rank: index + 1, searchedAt: .now, source: .appStoreWeb, resultCount: 2)
-            ], rankingApps: [])
+            KeywordWorkspaceRow(track: row.track, storefront: nil, metrics: nil, history: Self.checks(ofRank: index + 1), rankingApps: [])
         }
         var options = KeywordWorkspaceOptions()
         options.chartSelection = KeywordChartSelection(places: [rows[0].id])
         let page = KeywordWorkspacePage(RangedKeywords(rows, since: nil, sortOrder: options.sortOrder), options: options)
-        #expect(page.chart.lines.count == 1)
-        #expect(page.summary.chartedCount == 1)
+        #expect(page.chart?.lines.map(\.id) == [ExactText(rows[0].id)])
+        #expect(page.rows.count { $0.chartPlace != nil } == 1)
     }
 }
 
@@ -4829,18 +4825,23 @@ extension RespelledKeywordPairTests {
 }
 
 extension RespelledKeywordPairTests {
-    @Test func chartStopsAtTenKeywords() throws {
-        let terms = ["Caf\u{E9}"] + (2...10).map { "keyword \($0)" } + ["Cafe\u{301}"]
+    /// Checks of two days, because one day makes no line.
+    private static func checks(ofRank rank: Int) -> [KeywordRankingCrawlSummary] {
+        [(Date.now.addingTimeInterval(-86_400), 50), (.now, rank)].map { date, rank in
+            KeywordRankingCrawlSummary(id: UUID().uuidString, rank: rank, searchedAt: date, source: .appStoreWeb, resultCount: 60)
+        }
+    }
+
+    @Test func chartStartsWithFiveKeywords() throws {
+        let terms = ["Caf\u{E9}", "Cafe\u{301}"] + (3...10).map { "keyword \($0)" }
         let rows = terms.enumerated().map { index, term in
             let track = KeywordTrackSnapshot(identityKey: "123::\(term.lowercased())::us::iphone", appStoreID: 123, queryKey: "\(term.lowercased())::us::iphone", term: term, storefront: "us", platform: .iphone, rankingAppCount: nil, lastRefreshAt: .now, notes: "", statusMessage: nil, createdAt: .now)
-            return KeywordWorkspaceRow(track: track, storefront: nil, metrics: nil, history: [
-                KeywordRankingCrawlSummary(id: track.identityKey, rank: index + 1, searchedAt: .now, source: .appStoreWeb, resultCount: 20)
-            ], rankingApps: [])
+            return KeywordWorkspaceRow(track: track, storefront: nil, metrics: nil, history: Self.checks(ofRank: index + 1), rankingApps: [])
         }
         let options = KeywordWorkspaceOptions()
         let page = KeywordWorkspacePage(RangedKeywords(rows, since: nil, sortOrder: options.sortOrder), options: options)
-        #expect(page.chart.lines.count == 10)
-        #expect(page.summary.chartedCount == 10)
+        #expect(page.chart?.lines.map(\.id) == rows.prefix(5).map { ExactText($0.id) })
+        #expect(page.rows.count { $0.chartPlace != nil } == 5)
     }
 }
 

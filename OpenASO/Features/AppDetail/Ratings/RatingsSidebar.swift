@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RatingsSidebar: View {
+    let appStoreID: Int64
     /// Nil until they were read.
     let ratings: AppRatings?
     let storefront: StorefrontFilter
@@ -16,6 +17,11 @@ struct RatingsSidebar: View {
 
             Divider()
 
+            if let ratings = self.ratings {
+                RatingsCoverageRow(
+                    appStoreID: appStoreID, ratingCounts: ratings.countries.mapValues { $0.latest.count ?? 0 }
+                )
+            }
             RatingsStorefrontList(rows: dashboard.rows)
 
             Divider()

@@ -809,7 +809,8 @@ struct KeywordMetricsServiceTests {
         #expect(requestCount == 1)
         #expect(result.outcomes.count == 3)
         #expect(result.outcomes.filter { $0.disposition == .refreshed }.count == 1)
-        #expect(result.outcomes.filter { $0.disposition == .failed }.count == 2)
+        #expect(result.outcomes.filter { $0.disposition == .skipped }.count == 2)
+        #expect(result.batchErrors == [.appleAdsSessionExpired])
         #expect(storedScores["flight tracker"] == 60)
         #expect(storedScores["voice to text"] == 72)
         #expect(storedScores["meeting notes"] == 61)
@@ -958,7 +959,7 @@ struct KeywordMetricsServiceTests {
             trendSnapshots: [KeywordRankingCrawlSummary](),
             rankingApps: [KeywordRankingAppSummary]()
         )
-        #expect(row.popularityIndicatorState == .unavailable(message: "Popularity unavailable. Apple Ads does not support keyword popularity in Angola."))
+        #expect(row.popularityMessage == "Popularity unavailable. Apple Ads does not support keyword popularity in Angola.")
     }
 
     @Test
@@ -1996,21 +1997,21 @@ struct KeywordMetricsServiceTests {
         let progressUpdates = await progressRecorder.snapshot()
         let requests = requestBodies.snapshot()
 
-        #expect(requests.count == 4)
+        // The second country needs the same sign-in, so each refresh asks once.
+        #expect(requests.count == 2)
         #expect(requests.first?.storefronts == ["CA"])
         #expect(
             requests.first?.terms
                 == expectedFirstRequestTerms.sorted { $0.identityKey < $1.identityKey }.map(\.term)
         )
         #expect(result.outcomes.count == 92)
-        #expect(result.outcomes.allSatisfy { $0.errorMessage != nil && !$0.isSkipped })
-        #expect(result.skippedCount == 0)
-        #expect(result.batchErrors.isEmpty)
-        #expect(result.failureCount == 92)
-        #expect(repeatedResult.skippedCount == 0)
-        #expect(repeatedResult.failureCount == 92)
+        #expect(result.outcomes.allSatisfy { $0.errorMessage == nil && $0.isSkipped })
+        #expect(result.batchErrors == [.appleAdsSessionExpired])
+        #expect(result.failureCount == 1)
+        #expect(repeatedResult.batchErrors == [.appleAdsSessionExpired])
+        #expect(repeatedResult.failureCount == 1)
         #expect(progressUpdates.first == .init(completed: 0, total: 92, failureCount: 0))
-        #expect(progressUpdates.last == .init(completed: 92, total: 92, failureCount: 92))
+        #expect(progressUpdates.last == .init(completed: 92, total: 92, failureCount: 1))
         #expect(storedState.scores == expectedScores.mapValues(Optional.some))
         #expect(storedState.updatedAt == [staleUpdatedAt])
         #expect(storedState.notes == expectedNotes)
@@ -2270,7 +2271,7 @@ struct KeywordMetricsServiceTests {
     }
 
     @Test
-    func backgroundRefreshPreservesMissingCredentialsOutcomes() async throws {
+    func aRefreshWithoutAppleAdsSkipsEveryKeyword() async throws {
         let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
         let modelContext = ModelContext(container)
         let client = MockHTTPClient { request in
@@ -2302,11 +2303,8 @@ struct KeywordMetricsServiceTests {
         let progressUpdates = await progressRecorder.snapshot()
 
         #expect(outcomes.count == tracks.count)
-        #expect(outcomes.allSatisfy {
-            $0.errorMessage?.contains("Connect Apple Ads") == true
-        })
-        #expect(progressUpdates.count == tracks.count + 1)
-        #expect(progressUpdates.last == .init(completed: tracks.count, total: tracks.count, failureCount: tracks.count))
+        #expect(outcomes.allSatisfy { $0.errorMessage == nil && $0.isSkipped })
+        #expect(progressUpdates.last == .init(completed: tracks.count, total: tracks.count, failureCount: 0))
         #expect(freshnessFetchRecorder.snapshot() == [tracks.count])
     }
 
@@ -2398,97 +2396,6 @@ struct KeywordMetricsServiceTests {
         #expect(progressUpdates.count == 3)
         #expect(progressUpdates.last == .init(completed: 2, total: 2, failureCount: 1))
         #expect(freshnessFetchRecorder.snapshot() == [2])
-    }
-
-    @Test
-    func popularityIndicatorStateIsExclusive() throws {
-        let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
-        let modelContext = ModelContext(container)
-        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 5, day: 3, hour: 12)))
-        let trackedApp = TrackedApp(appStoreID: 1, bundleID: nil, name: "App", sellerName: nil, defaultPlatform: .iphone)
-        modelContext.insert(trackedApp)
-
-        let freshRow = makeRow(
-            term: "fresh",
-            trackedApp: trackedApp,
-            modelContext: modelContext,
-            popularityScore: 80,
-            updatedAt: try #require(Calendar.current.date(byAdding: .day, value: -6, to: now)),
-            statusMessage: nil
-        )
-        let staleUpdatedAt = try #require(Calendar.current.date(byAdding: .day, value: -7, to: now))
-        let staleRow = makeRow(
-            term: "stale",
-            trackedApp: trackedApp,
-            modelContext: modelContext,
-            popularityScore: 70,
-            updatedAt: staleUpdatedAt,
-            statusMessage: "Popularity failed to fetch. Apple Ads web session expired. Refresh it in Settings."
-        )
-        let needsSetupRow = makeRow(
-            term: "needs setup",
-            trackedApp: trackedApp,
-            modelContext: modelContext,
-            popularityScore: nil,
-            updatedAt: now,
-            statusMessage: "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)"
-        )
-        let unavailableMessage = "Popularity unavailable. Apple Ads returned no eligible row."
-        let unavailableRow = makeRow(
-            term: "unavailable",
-            trackedApp: trackedApp,
-            modelContext: modelContext,
-            popularityScore: 65,
-            updatedAt: staleUpdatedAt,
-            statusMessage: unavailableMessage
-        )
-
-        #expect(freshRow.popularityIndicatorState(now: now) == .none)
-        #expect(staleRow.popularityIndicatorState(now: now) == .stale(lastUpdatedAt: staleUpdatedAt))
-        #expect(
-            needsSetupRow.popularityIndicatorState(now: now) == .needsSetup(
-                message: "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)"
-            )
-        )
-        #expect(unavailableRow.displayedPopularityScore == nil)
-        #expect(unavailableRow.popularitySortValue == -1)
-        #expect(unavailableRow.popularityIndicatorState(now: now) == .unavailable(message: unavailableMessage))
-    }
-
-    private func makeRow(
-        term: String,
-        trackedApp: TrackedApp,
-        modelContext: ModelContext,
-        popularityScore: Int?,
-        updatedAt: Date,
-        statusMessage: String?
-    ) -> KeywordWorkspaceRow {
-        let query = try! KeywordQuery.fetchOrInsert(term: term, storefront: "us", platform: .iphone, in: modelContext)
-        let track = TrackedAppKeyword(term: term, storefront: "us", platform: .iphone, trackedApp: trackedApp, query: query)
-        track.statusMessage = statusMessage
-        let metrics = KeywordDailyMetric(
-            queryKey: track.queryKey,
-            keyword: track.term,
-            storefront: track.storefront,
-            platform: track.platform,
-            popularityScore: popularityScore,
-            difficultyScore: nil,
-            source: .appleAdsPopularity,
-            updatedAt: updatedAt
-        )
-
-        trackedApp.keywordTracks.append(track)
-        modelContext.insert(track)
-        modelContext.insert(metrics)
-
-        return KeywordWorkspaceRow(
-            track: track,
-            storefront: nil,
-            metrics: metrics,
-            latestSnapshot: Optional<KeywordRankingCrawlSummary>.none,
-            trendSnapshots: [KeywordRankingCrawlSummary](),
-            rankingApps: [KeywordRankingAppSummary]()
-        )
     }
 
     private func makeTrack(

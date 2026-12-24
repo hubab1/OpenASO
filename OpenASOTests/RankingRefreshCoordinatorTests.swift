@@ -2212,7 +2212,7 @@ struct AppDetailRefreshServiceQueueTests {
         let progressStore = AppRefreshProgressStore()
         let recorder = RefreshMetricsRecorder(clock: .appDetailTestConstant)
         let httpClient = ScriptedRatingsHTTPClient(steps: [
-            .failure(.notConnectedToInternet),
+            // Without a connection it does not try the App Store page either.
             .failure(.notConnectedToInternet),
             .success,
         ])
@@ -2234,7 +2234,7 @@ struct AppDetailRefreshServiceQueueTests {
         #expect(!successfulResult.wasCancelled)
         #expect(successfulResult.ratingOutcomes.map(\.storefront) == ["us"])
 
-        #expect(await httpClient.requestCount() == 3)
+        #expect(await httpClient.requestCount() == 2)
         #expect(progressStore.pendingAppRefreshCount == 0)
         #expect(await recorder.activeRunCount() == 0)
 
@@ -2325,7 +2325,8 @@ struct AppDetailRefreshServiceQueueTests {
                     defaults: defaults,
                     keychain: keychain
                 )
-            )
+            ),
+            ratingsDownloadLog: RatingsDownloadLog(defaults: defaults)
         )
 
         let result = await service.refresh(AppDetailRefreshRequest(
@@ -2485,7 +2486,8 @@ struct AppDetailRefreshServiceQueueTests {
                     defaults: defaults,
                     keychain: keychain
                 )
-            )
+            ),
+            ratingsDownloadLog: RatingsDownloadLog(defaults: defaults)
         )
         let result = await service.refresh(AppDetailRefreshRequest(
             app: AppDetailRefreshAppSnapshot(
@@ -2595,6 +2597,7 @@ private func makeAppDetailRefreshQueueFixture(
             httpClient: observedHTTPClient,
             credentialStore: AppStoreConnectCredentialStore(defaults: defaults, keychain: keychain)
         ),
+        ratingsDownloadLog: RatingsDownloadLog(defaults: defaults),
         progressStore: progressStore,
         refreshMetricsRecorder: recorder
     )

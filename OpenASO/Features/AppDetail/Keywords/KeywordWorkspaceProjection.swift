@@ -1,15 +1,6 @@
 import Foundation
 
 enum KeywordWorkspaceProjection {
-    struct Filters: Hashable, Sendable {
-        let searchText: String
-        let popularityRange: ClosedRange<Double>
-        let difficultyRange: ClosedRange<Double>
-        let positionRange: ClosedRange<Double>
-        let changeRange: ClosedRange<Double>
-        let showsOnlyChangedKeywords: Bool
-    }
-
     static func orderedRows(_ rows: [KeywordWorkspaceRow]) -> [KeywordWorkspaceRow] {
         rows.sorted { lhs, rhs in
             switch (lhs.currentRank, rhs.currentRank) {
@@ -34,23 +25,12 @@ enum KeywordWorkspaceProjection {
         }
     }
 
-    static func filteredRows(
-        _ rows: [KeywordWorkspaceRow],
-        filters: Filters
-    ) -> [KeywordWorkspaceRow] {
-        let searchText = filters.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        return rows.filter { row in
-            matchesSearch(row, searchText: searchText)
-                && MetricFilterRange.popularity.matches(row.displayedPopularityScore, in: filters.popularityRange)
-                && MetricFilterRange.difficulty.matches(row.metrics?.difficultyScore, in: filters.difficultyRange)
-                && MetricFilterRange.position.matches(row.currentRank, in: filters.positionRange)
-                && MetricFilterRange.change.matches(row.trendDelta, in: filters.changeRange)
-                && (!filters.showsOnlyChangedKeywords || row.trendDelta.map { $0 != 0 } == true)
-        }
-    }
-
-    private static func matchesSearch(_ row: KeywordWorkspaceRow, searchText: String) -> Bool {
-        searchText.isEmpty || row.track.term.localizedStandardContains(searchText)
+    /// Checks the search and those filters that no number above the table
+    /// stands for. `KeywordFigures` needs the ranks and changes apart from them.
+    static func matches(_ row: KeywordWorkspaceRow, searchText: String, state: KeywordWorkspaceState) -> Bool {
+        state.selectedPlatformFilter.matches(row.track.platform)
+            && state.popularity.contains(row.displayedPopularityScore)
+            && (!state.showsOnlyFailedChecks || KeywordFailedCheck(row) != nil)
+            && (searchText.isEmpty || row.track.term.localizedStandardContains(searchText))
     }
 }

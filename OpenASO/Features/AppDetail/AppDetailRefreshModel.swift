@@ -41,8 +41,10 @@ final class AppDetailRefreshModel {
     // MARK: - Refreshing
 
     /// The page on screen is refreshed first.
+    /// - Parameter storefrontCode: The country on screen, nil for all of them.
     func start(
-        _ scope: AppDetailManualRefreshScope, appStoreID: Int64, workspace: AppDetailWorkspaceView, services: AppServices
+        _ scope: AppDetailManualRefreshScope, appStoreID: Int64, storefrontCode: String? = nil,
+        workspace: AppDetailWorkspaceView, services: AppServices
     ) {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -54,7 +56,9 @@ final class AppDetailRefreshModel {
                 else { throw OpenASOError.providerUnavailable("The background model store is unavailable.") }
 
                 let plans = try await modelStore.read {
-                    try AppDetailManualRefreshPlan.load(scope: scope, appStoreID: appStoreID, in: $0)
+                    try AppDetailManualRefreshPlan.load(
+                        scope: scope, appStoreID: appStoreID, shownStorefront: storefrontCode, in: $0
+                    )
                 }
                 OpenASOLog.appDetail.info(
                     "Refresh started trigger=\(scope.trigger, privacy: .public) appStoreID=\(appStoreID, privacy: .public) view=\(workspace.title, privacy: .public) appCount=\(plans.count, privacy: .public)"
@@ -66,7 +70,9 @@ final class AppDetailRefreshModel {
                         storefronts: plan.storefrontSelection,
                         trackIdentityKeys: plan.trackIdentityKeys,
                         trigger: scope.trigger,
-                        includesRatingsAndReviews: scope.includesRatingsAndReviews
+                        includesRatingsAndReviews: plan.includesRatingsAndReviews,
+                        coversAllApps: plan.isLastOfAllApps,
+                        run: plan.run
                     ), with: refreshService)
                     guard !result.wasCancelled, !Task.isCancelled else { break }
                     if plan.app.appStoreID == appStoreID { finishedCount += 1 }
@@ -98,9 +104,9 @@ final class AppDetailRefreshModel {
         return result
     }
 
-    /// Hides what did not work for an app until the next refresh.
-    func closeProblem(ofApp appStoreID: Int64) {
-        problems[appStoreID] = nil
+    /// Hides what one page says about an app until the next refresh.
+    func closeProblem(ofApp appStoreID: Int64, on page: AppDetailWorkspaceView) {
+        problems[appStoreID] = problems[appStoreID]?.closed(on: page)
     }
 
     func stop() {
@@ -182,7 +188,9 @@ extension AppServices {
         storefronts: AppDetailRefreshStorefrontSelection,
         trackIdentityKeys: [String],
         trigger: String,
-        includesRatingsAndReviews: Bool = true
+        includesRatingsAndReviews: Bool = true,
+        coversAllApps: Bool = false,
+        run: AppDetailRefreshRun? = nil
     ) -> AppDetailRefreshRequest {
         AppDetailRefreshRequest(
             app: app,
@@ -194,10 +202,12 @@ extension AppServices {
             refreshMetrics: hasAppleAdsPopularityConnection,
             refreshRatings: includesRatingsAndReviews,
             refreshReviews: includesRatingsAndReviews,
-            recordsRatingsReviewsRefresh: includesRatingsAndReviews,
+            // The nightly refresh leaves out ratings only when all apps have new ones.
+            recordsRatingsReviewsRefresh: coversAllApps,
             popularityContextAppStoreID: settingsStore.popularityContextAppStoreID,
             appleAdsWebSession: appleAdsWebSessionStore.recoverSessionIfNeeded(),
-            appStoreConnectCredentials: appStoreConnectCredentialStore.credentials
+            appStoreConnectCredentials: appStoreConnectCredentialStore.credentials,
+            run: run
         )
     }
 }

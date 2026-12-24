@@ -1,52 +1,66 @@
 import Foundation
 
-/// What limits the list of reviews besides the country and the search.
+/// What limits the list of reviews, besides the country and the search.
 struct ReviewFilterState: Equatable {
     var period = Period.allTime
-    var rating = ReviewRatingFilter.all
+    var stars = ReviewStars.all
+    /// Only reviews without an answer. This counts for the person's own apps alone.
+    var needsReply = false
+
+    /// The choice in the menu for the stars, in words: "1, 2 Stars" or "Needs Reply".
+    func menuTitle(offersNeedsReply: Bool) -> String {
+        guard offersNeedsReply, needsReply else { return stars.title }
+        return stars == .all ? "Needs Reply" : "\(stars.title), Needs Reply"
+    }
 }
 
-enum ReviewRatingFilter: CaseIterable, Identifiable, Sendable {
-    case all
-    case five
-    case four
-    case three
-    case two
-    case one
+/// The ticked numbers of stars. Without a tick all of them count.
+struct ReviewStars: Hashable, Sendable {
+    static let all = ReviewStars([])
+    static let oneAndTwo = ReviewStars([1, 2])
 
-    var id: Self { self }
+    let levels: Set<Int>
 
-    var title: String {
-        switch self {
-        case .all:
-            return "All Stars"
-        case .five:
-            return "5 Stars"
-        case .four:
-            return "4 Stars"
-        case .three:
-            return "3 Stars"
-        case .two:
-            return "2 Stars"
-        case .one:
-            return "1 Star"
-        }
+    init(_ levels: Set<Int>) {
+        self.levels = levels.isSuperset(of: 1...5) ? [] : levels
     }
 
-    var rating: Int? {
-        switch self {
-        case .all:
-            return nil
-        case .five:
-            return 5
-        case .four:
-            return 4
-        case .three:
-            return 3
-        case .two:
-            return 2
-        case .one:
-            return 1
-        }
+    func toggling(_ level: Int) -> ReviewStars {
+        ReviewStars(levels.symmetricDifference([level]))
+    }
+
+    /// "All Stars", "1 Star" or "1, 2 Stars".
+    var title: String {
+        if levels.isEmpty { return "All Stars" }
+        return levels.sorted().map(String.init).joined(separator: ", ") + (levels == [1] ? " Star" : " Stars")
+    }
+}
+
+/// Which reviews the list shows.
+struct ReviewFilter: Hashable, Sendable {
+    let appStoreID: Int64
+    /// Nil for all countries.
+    var storefrontCode: String?
+    var period = Period.allTime
+    var stars = ReviewStars.all
+    var needsReply = false
+    var searchText = ""
+
+    /// Whether the menus for period and stars leave something out.
+    var hasConditions: Bool { period != .allTime || stars != .all || needsReply }
+}
+
+extension ReviewFilter {
+    /// What the person chose for an app. The list and the exported file follow it.
+    @MainActor
+    init(appStoreID: Int64, storefrontCode: String?, options: AppDetailOptions, canReply: Bool) {
+        self.init(
+            appStoreID: appStoreID,
+            storefrontCode: storefrontCode,
+            period: options.reviewFilters.period,
+            stars: options.reviewFilters.stars,
+            needsReply: options.reviewFilters.needsReply && canReply,
+            searchText: options.reviewSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
     }
 }

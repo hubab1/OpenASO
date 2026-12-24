@@ -1,4 +1,4 @@
-import Observation
+import SwiftData
 import SwiftUI
 
 struct KeywordPricingComparisonApp: Identifiable, Equatable, Hashable, Sendable {
@@ -6,503 +6,122 @@ struct KeywordPricingComparisonApp: Identifiable, Equatable, Hashable, Sendable 
     let rank: Int
     let name: String
     let sellerName: String
+    let iconURLString: String?
+}
 
+extension KeywordPricingComparisonApp {
     init(row: KeywordRankingCatalogRow) {
-        self.id = row.appStoreID
-        self.rank = row.position
-        self.name = row.appName
-        self.sellerName = row.sellerName
+        self.init(
+            id: row.appStoreID,
+            rank: row.position,
+            name: row.appName,
+            sellerName: row.sellerName,
+            iconURLString: row.iconURLString
+        )
     }
 }
 
 /// What the ticked apps and their purchases cost in several countries: the "Prices" view of Apps in Ranking.
 struct AppPricesView: View {
-    private static let maximumStorefrontCount = 5
-
     @Environment(AppServices.self) private var services
 
     let apps: [KeywordPricingComparisonApp]
+    let storefrontCode: String
     let platform: AppPlatform
     let trackedAppStoreID: Int64?
 
-    @State private var selectedStorefrontCodes: [String]
-    @State private var pricingModel = KeywordPricingComparisonModel()
-    @State private var visibleProductModel = VisibleProductPricingModel()
-    @State private var expandedAppStoreID: Int64?
-    @State private var retryToken = 0
-    @State private var visibleProductRetryToken = 0
+    @AppStorage("priceCountries", store: .openASOShared) private var savedCountries = ""
+    @State private var showsKeywordCountry = true
+    @State private var model = AppPricesModel()
+    @State private var trackedIDs: Set<Int64> = []
+    @State private var keywordCounts: [String: Int] = [:]
 
-    init(
-        apps: [KeywordPricingComparisonApp],
-        storefrontCode: String,
-        platform: AppPlatform,
-        trackedAppStoreID: Int64?
-    ) {
-        self.apps = apps
-        self.platform = platform
-        self.trackedAppStoreID = trackedAppStoreID
-        _selectedStorefrontCodes = State(
-            initialValue: [StorefrontCatalog.normalizedStorefrontCode(storefrontCode)]
-        )
-    }
-
-    private var storefronts: [BundledStorefront] {
-        ((try? services.storefrontCatalog.bundledStorefronts()) ?? [])
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private var selectedStorefronts: [BundledStorefront] {
-        selectedStorefrontCodes.compactMap { code in
-            storefronts.first(where: { $0.code == code })
-        }
-    }
-
-    private var requestID: KeywordPricingComparisonModel.RequestID {
-        KeywordPricingComparisonModel.RequestID(
-            appStoreIDs: apps.map(\.id),
-            storefrontCodes: selectedStorefrontCodes,
-            platform: platform,
-            retryToken: retryToken
-        )
-    }
-
-    private var visibleProductRequestID: VisibleProductPricingModel.RequestID? {
-        guard let expandedAppStoreID else { return nil }
-        return VisibleProductPricingModel.RequestID(
-            appStoreID: expandedAppStoreID,
-            storefrontCodes: selectedStorefrontCodes,
-            retryToken: visibleProductRetryToken
+    private var countries: ComparedCountries {
+        ComparedCountries(
+            saved: savedCountries,
+            keywordCountry: storefrontCode,
+            showsKeywordCountry: showsKeywordCountry
         )
     }
 
     var body: some View {
+        let countries = countries
+        let priceRequest = model.nextPriceRequest
+        let page = model.nextPage
+
         VStack(spacing: 0) {
-            storefrontToolbar
+            PriceCountryBar(
+                countries: countries,
+                keywordCounts: keywordCounts,
+                allPurchases: apps.isEmpty ? nil : model.allPurchases,
+                add: { code in change { $0.add(code) } },
+                remove: { code in change { $0.remove(code) } },
+                showAll: model.showAll,
+                hideAll: model.hideAll,
+                stop: model.stop
+            )
             Divider()
-            if let errorMessage = pricingModel.errorMessage {
-                MessageRow(.failed, errorMessage, action: .tryAgain { retryToken &+= 1 })
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 8)
-            }
-            comparisonGrid
-        }
-        .task(id: requestID) {
-            await pricingModel.load(
-                request: requestID,
-                using: services.rankedAppPricingService
-            )
-        }
-        .task(id: visibleProductRequestID) {
-            guard let visibleProductRequestID else { return }
-            await visibleProductModel.load(
-                request: visibleProductRequestID,
-                using: services.visibleProductPricingService
-            )
-        }
-    }
-
-    private var storefrontToolbar: some View {
-        HStack(spacing: 10) {
-            Text("Storefronts")
-                .font(.headline)
-
-            ForEach(selectedStorefronts, id: \.code) { storefront in
-                HStack(spacing: 5) {
-                    Text(storefront.flagEmoji)
-                    Text(storefront.code.uppercased())
-                    if selectedStorefrontCodes.count > 1 {
-                        Button {
-                            removeStorefront(storefront.code)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(storefront.name)")
-                    }
-                }
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(.quaternary, in: Capsule())
-            }
-
-            Menu {
-                ForEach(storefronts, id: \.code) { storefront in
-                    Button {
-                        addStorefront(storefront.code)
-                    } label: {
-                        Text("\(storefront.flagEmoji) \(storefront.name)")
-                    }
-                    .disabled(
-                        selectedStorefrontCodes.contains(storefront.code)
-                            || selectedStorefrontCodes.count >= Self.maximumStorefrontCount
-                    )
-                }
-            } label: {
-                Label("Add Storefront", systemImage: "plus")
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-
-            Spacer()
-
-            Text("Up to \(Self.maximumStorefrontCount)")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 12)
-    }
-
-    private var comparisonGrid: some View {
-        ScrollView([.horizontal, .vertical]) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    Text("Ranked app")
-                        .frame(width: 300, alignment: .leading)
-                    ForEach(selectedStorefronts, id: \.code) { storefront in
-                        Text("\(storefront.flagEmoji) \(storefront.code.uppercased())")
-                            .frame(width: 128, alignment: .trailing)
-                    }
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-
+            if let problem = model.problem {
+                MessageRow(error: problem, action: .tryAgain(model.tryAgain), close: model.closeProblem)
+                    .padding(.horizontal, PriceColumns.margin)
+                    .padding(.vertical, 10)
                 Divider()
-
-                ForEach(apps) { app in
-                    VStack(spacing: 0) {
-                        HStack(spacing: 0) {
-                            comparisonAppCell(app)
-                                .frame(width: 300, alignment: .leading)
-
-                            ForEach(selectedStorefronts, id: \.code) { storefront in
-                                KeywordRankingPriceCell(
-                                    result: pricingModel.price(
-                                        appStoreID: app.id,
-                                        storefrontCode: storefront.code
-                                    ),
-                                    isLoading: pricingModel.isLoading,
-                                    storefrontCode: storefront.code
-                                )
-                                .frame(width: 128, alignment: .trailing)
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            app.id == trackedAppStoreID
-                                ? Color.accentColor.opacity(0.09)
-                                : Color.clear
-                        )
-
-                        Divider()
-
-                        if expandedAppStoreID == app.id {
-                            visibleProductDetails(for: app)
-                            Divider()
-                        }
-                    }
-                }
             }
-        }
-        .defaultScrollAnchor(.topLeading)
-        .background(Color(nsColor: .textBackgroundColor))
-    }
-
-    private func comparisonAppCell(_ app: KeywordPricingComparisonApp) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                withAnimation(.snappy) {
-                    expandedAppStoreID = expandedAppStoreID == app.id ? nil : app.id
-                }
-            } label: {
-                Image(
-                    systemName: expandedAppStoreID == app.id
-                        ? "chevron.down"
-                        : "chevron.right"
+            if apps.isEmpty {
+                ContentUnavailableView(
+                    "No Apps to Compare",
+                    systemImage: "checklist",
+                    description: Text("Tick up to 10 apps in the table first.")
                 )
-                .font(.caption.weight(.semibold))
-                .frame(width: 12)
-            }
-            .buttonStyle(.plain)
-            .help(
-                expandedAppStoreID == app.id
-                    ? "Hide visible purchase prices"
-                    : "Show visible purchase prices"
-            )
-            .accessibilityLabel(
-                expandedAppStoreID == app.id
-                    ? "Hide visible purchases for \(app.name)"
-                    : "Show visible purchases for \(app.name)"
-            )
-            .accessibilityValue(expandedAppStoreID == app.id ? "Expanded" : "Collapsed")
-
-            Text("#\(app.rank)")
-                .font(.callout.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 34, alignment: .leading)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(app.name)
-                        .fontWeight(app.id == trackedAppStoreID ? .semibold : .regular)
-                        .lineLimit(1)
-                    if app.id == trackedAppStoreID {
-                        Text("Tracked")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                }
-                Text(app.sellerName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private func visibleProductDetails(
-        for app: KeywordPricingComparisonApp
-    ) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                Label("Visible purchases", systemImage: "cart")
-                    .font(.caption.weight(.semibold))
-                Text("Apple may show only a subset.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: 300, alignment: .leading)
-
-            ForEach(selectedStorefronts, id: \.code) { storefront in
-                VStack(alignment: .trailing, spacing: 0) {
-                    visibleProductStorefrontColumn(
-                        app: app,
-                        storefront: storefront
-                    )
-                }
-                .frame(width: 128, alignment: .trailing)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(Color.secondary.opacity(0.045))
-    }
-
-    @ViewBuilder
-    private func visibleProductStorefrontColumn(
-        app: KeywordPricingComparisonApp,
-        storefront: BundledStorefront
-    ) -> some View {
-        if visibleProductModel.isLoading,
-           visibleProductModel.resultsByStorefront[storefront.code] == nil,
-           visibleProductModel.errorsByStorefront[storefront.code] == nil {
-            ProgressView()
-                .controlSize(.small)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel(
-                    "Loading visible purchases for \(app.name) in \(storefront.name)"
-                )
-        } else if let result = visibleProductModel.resultsByStorefront[storefront.code] {
-            if result.products.isEmpty {
-                Text("None shown")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(alignment: .trailing, spacing: 8) {
-                    ForEach(result.products, id: \.self) { product in
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(product.name)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.trailing)
-                            Text(product.displayPrice)
-                                .font(.caption.monospacedDigit().weight(.medium))
-                                .lineLimit(1)
-                        }
-                    }
-                    if result.isTruncated {
-                        Text("More may be available")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .tooltip(
-                    "Visible App Store purchases in \(storefront.code.uppercased())"
-                        + " · checked "
-                        + result.observedAt.formatted(
-                            date: .abbreviated,
-                            time: .shortened
-                        )
+                AppPriceList(
+                    apps: apps,
+                    countries: countries.codes,
+                    thisAppID: trackedAppStoreID,
+                    trackedIDs: trackedIDs,
+                    model: model
                 )
             }
-        } else if let errorMessage = visibleProductModel.errorsByStorefront[storefront.code] {
-            VStack(alignment: .trailing, spacing: 4) {
-                Text("Unavailable")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .tooltip(errorMessage)
-                Button("Retry") {
-                    visibleProductRetryToken &+= 1
-                }
-                .font(.caption)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-    }
-
-    private func addStorefront(_ code: String) {
-        guard selectedStorefrontCodes.count < Self.maximumStorefrontCount,
-              !selectedStorefrontCodes.contains(code) else {
-            return
-        }
-        selectedStorefrontCodes.append(code)
-    }
-
-    private func removeStorefront(_ code: String) {
-        guard selectedStorefrontCodes.count > 1 else { return }
-        selectedStorefrontCodes.removeAll { $0 == code }
-    }
-}
-
-@Observable
-@MainActor
-private final class KeywordPricingComparisonModel {
-    struct RequestID: Equatable, Hashable {
-        let appStoreIDs: [Int64]
-        let storefrontCodes: [String]
-        let platform: AppPlatform
-        let retryToken: Int
-    }
-
-    private(set) var pricesByStorefront: [String: [Int64: RankedAppPriceResult]] = [:]
-    private(set) var isLoading = false
-    private(set) var errorMessage: String?
-
-    func price(appStoreID: Int64, storefrontCode: String) -> RankedAppPriceResult? {
-        pricesByStorefront[storefrontCode]?[appStoreID]
-    }
-
-    func load(
-        request: RequestID,
-        using service: RankedAppPricingService
-    ) async {
-        guard !request.appStoreIDs.isEmpty, !request.storefrontCodes.isEmpty else {
-            pricesByStorefront = [:]
-            isLoading = false
-            errorMessage = nil
-            return
-        }
-
-        isLoading = true
-        errorMessage = nil
-
-        do {
-            let loadedPrices = try await withThrowingTaskGroup(
-                of: (String, [RankedAppPriceResult]).self
-            ) { group in
-                for storefrontCode in request.storefrontCodes {
-                    group.addTask {
-                        let prices = try await service.prices(
-                            for: request.appStoreIDs,
-                            storefrontCode: storefrontCode,
-                            platform: request.platform
-                        )
-                        return (storefrontCode, prices)
-                    }
-                }
-
-                var values: [String: [Int64: RankedAppPriceResult]] = [:]
-                for try await (storefrontCode, results) in group {
-                    values[storefrontCode] = Dictionary(
-                        uniqueKeysWithValues: results.map { ($0.appStoreID, $0) }
-                    )
-                }
-                return values
-            }
-            try Task.checkCancellation()
-            pricesByStorefront = loadedPrices
-            isLoading = false
-        } catch is CancellationError {
-            isLoading = false
-        } catch {
-            errorMessage = error.localizedDescription
-            isLoading = false
-        }
-    }
-}
-
-@Observable
-@MainActor
-private final class VisibleProductPricingModel {
-    struct RequestID: Equatable, Hashable {
-        let appStoreID: Int64
-        let storefrontCodes: [String]
-        let retryToken: Int
-    }
-
-    private enum LoadOutcome: Sendable {
-        case success(VisibleProductPriceResult)
-        case failure(String)
-    }
-
-    private(set) var resultsByStorefront: [String: VisibleProductPriceResult] = [:]
-    private(set) var errorsByStorefront: [String: String] = [:]
-    private(set) var isLoading = false
-
-    func load(
-        request: RequestID,
-        using service: VisibleProductPricingService
-    ) async {
-        resultsByStorefront = [:]
-        errorsByStorefront = [:]
-        isLoading = true
-
-        let outcomes = await withTaskGroup(
-            of: (String, LoadOutcome).self
-        ) { group in
-            for storefrontCode in request.storefrontCodes {
-                group.addTask {
-                    do {
-                        let result = try await service.products(
-                            for: request.appStoreID,
-                            storefrontCode: storefrontCode
-                        )
-                        return (storefrontCode, .success(result))
-                    } catch is CancellationError {
-                        return (storefrontCode, .failure("Loading was cancelled."))
-                    } catch {
-                        return (storefrontCode, .failure(error.localizedDescription))
-                    }
-                }
-            }
-
-            var values: [(String, LoadOutcome)] = []
-            for await outcome in group {
-                values.append(outcome)
-            }
-            return values
-        }
-        guard !Task.isCancelled else {
-            isLoading = false
-            return
-        }
-
-        for (storefrontCode, outcome) in outcomes {
-            switch outcome {
-            case .success(let result):
-                resultsByStorefront[storefrontCode] = result
-            case .failure(let message):
-                errorsByStorefront[storefrontCode] = message
+        .onChange(of: apps.map(\.id), initial: true) { updateModel() }
+        .onChange(of: countries.codes) { updateModel() }
+        .task(id: priceRequest) {
+            if let priceRequest {
+                await model.load(priceRequest, using: services.rankedAppPricingService)
             }
         }
-        isLoading = false
+        .task(id: page) {
+            if let page {
+                await model.load(page, using: services.visibleProductPricingService)
+            }
+        }
+        .task(id: services.backgroundModelStoreRevision) { await readTrackedApps() }
+    }
+
+    /// For the "Tracked" tags, and to offer the countries of the open app's keywords first.
+    private func readTrackedApps() async {
+        let openAppID = trackedAppStoreID
+        let result = try? await services.backgroundModelStore?.read { context in
+            let ids = Set(try context.fetch(FetchDescriptor<TrackedApp>()).map(\.appStoreID))
+            guard let openAppID else { return (ids: ids, counts: [String: Int]()) }
+            var keywords = FetchDescriptor<TrackedAppKeyword>(predicate: #Predicate { $0.appStoreID == openAppID })
+            keywords.propertiesToFetch = [\.storefront]
+            let counts = Dictionary(try context.fetch(keywords).map { ($0.storefront, 1) }, uniquingKeysWith: +)
+            return (ids: ids, counts: counts)
+        }
+        trackedIDs = result?.ids ?? []
+        keywordCounts = result?.counts ?? [:]
+    }
+
+    private func updateModel() {
+        model.show(apps.map(\.id), in: countries.codes, on: platform)
+    }
+
+    private func change(_ change: (inout ComparedCountries) -> Void) {
+        var countries = countries
+        change(&countries)
+        savedCountries = countries.saved
+        showsKeywordCountry = countries.showsKeywordCountry
     }
 }

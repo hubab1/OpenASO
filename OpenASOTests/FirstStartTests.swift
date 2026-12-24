@@ -3,32 +3,19 @@ import Foundation
 import Testing
 @testable import OpenASO
 
-struct FirstStepsTests {
+struct FirstStepTests {
     @Test
     func startsWithTheApp() {
-        #expect(states(.start) == [.active, .later, .later])
+        #expect(states(whileDoing: .findApp) == [.active, .later, .later])
     }
 
     @Test
     func anAppWithoutKeywordsNeedsKeywords() {
-        #expect(states(FirstSteps(keywordCount: 0, checkedKeywordCount: 0)) == [.done, .active, .later])
+        #expect(states(whileDoing: .addKeywords) == [.done, .active, .later])
     }
 
-    @Test
-    func newKeywordsNeedRanks() {
-        #expect(states(FirstSteps(keywordCount: 36, checkedKeywordCount: 0)) == [.done, .done, .active])
-    }
-
-    @Test
-    func theFirstCheckedKeywordFinishesTheSteps() {
-        let steps = FirstSteps(keywordCount: 36, checkedKeywordCount: 1)
-
-        #expect(steps.active == nil)
-        #expect(states(steps) == [.done, .done, .done])
-    }
-
-    private func states(_ steps: FirstSteps) -> [FirstSteps.State] {
-        FirstSteps.Step.allCases.map(steps.state(of:))
+    private func states(whileDoing active: FirstStep) -> [FirstStep.State] {
+        FirstStep.allCases.map { $0.state(whileDoing: active) }
     }
 }
 

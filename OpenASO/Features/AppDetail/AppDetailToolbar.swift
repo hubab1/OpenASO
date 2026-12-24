@@ -26,7 +26,7 @@ struct AppDetailToolbar: ToolbarContent {
             AppDetailToolbarSpacer()
 
             ToolbarItem(placement: .primaryAction) {
-                AppDetailAddKeywordsButton(options: options)
+                AppDetailAddKeywordsButton(app: app, options: options)
             }
         }
     }
@@ -94,7 +94,10 @@ private struct AppDetailRefreshButton: View {
     }
 
     private func start(_ scope: AppDetailManualRefreshScope) {
-        refresh.start(scope, appStoreID: app.appStoreID, workspace: options.workspaceView, services: services)
+        refresh.start(
+            scope, appStoreID: app.appStoreID, storefrontCode: options.storefrontCode,
+            workspace: options.workspaceView, services: services
+        )
     }
 }
 
@@ -117,6 +120,8 @@ private struct AppDetailTransferMenu: View {
                     .disabled(transfer.isImporting)
             case .ratings:
                 Button("Export Ratings by Country…") { export(.ratings) }
+                Button("Export Rating History…") { export(.ratingHistory) }
+                Button("Export Reviews…") { export(.reviews) }
             }
         } label: {
             Label("Import and Export", systemImage: "square.and.arrow.up")
@@ -130,12 +135,21 @@ private struct AppDetailTransferMenu: View {
 }
 
 private struct AppDetailAddKeywordsButton: View {
+    @Environment(AppServices.self) private var services
+
+    let app: AppDetailRefreshAppSnapshot
     let options: AppDetailOptions
 
     var body: some View {
-        Button("Add Keywords", systemImage: "plus") { options.isAddingKeywords = true }
+        let button = Button("Add Keywords", systemImage: "plus") { options.isAddingKeywords = true }
             .labelStyle(.titleAndIcon)
-            .buttonStyle(.borderedProminent)
             .help("Add Keywords")
+
+        // Without keywords the page has the same button in its middle.
+        if services.keywordWorkspaces.keywordCounts[app.appStoreID] == 0 {
+            button
+        } else {
+            button.buttonStyle(.borderedProminent)
+        }
     }
 }

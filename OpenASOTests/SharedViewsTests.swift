@@ -38,6 +38,15 @@ struct CountrySectionsTests {
     }
 
     @Test
+    func leavesOutCountriesThatWereChosenBefore() {
+        let sections = CountrySections(counts: ["us": 15, "de": 6], excluded: ["de", "fr"])
+
+        #expect(sections.used.map(\.code) == ["us"])
+        #expect(sections.others.count == StorefrontCatalog.definitions.count - 3)
+        #expect(!sections.others.contains { $0.code == "fr" })
+    }
+
+    @Test
     func unknownCodesStillGetAName() {
         #expect(StorefrontCatalog.country("US").name == "United States")
         #expect(StorefrontCatalog.country("aq").name == Locale.current.localizedString(forRegionCode: "aq"))
@@ -73,6 +82,15 @@ struct DisplayTextTests {
         #expect(DisplayText.age(of: now - TimeInterval(seconds), now: now) == expected)
     }
 
+    @Test(arguments: [
+        (0, "just now"), (60, "1 minute ago"), (23 * 60, "23 minutes ago"), (3600, "1 hour ago"), (3 * 86_400, "3 days ago")
+    ])
+    func voiceOverHearsTheAgeInWords(seconds: Int, expected: String) {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        #expect(DisplayText.spokenAge(of: now - TimeInterval(seconds), now: now) == expected)
+    }
+
     @Test
     func countsUseTheRightForm() {
         #expect(DisplayText.count(1, "keyword") == "1 keyword")
@@ -103,6 +121,31 @@ struct UndoOfferTests {
 
         #expect(restored == 1)
         #expect(offer.message == nil)
+    }
+
+    @Test
+    func aMessageCanLeadToWhatWasDone() {
+        let undoManager = UndoManager()
+        let offer = UndoOffer()
+        var restored = 0
+        offer.show("3 keywords deleted", undoManager: undoManager) { restored += 1 }
+        #expect(offer.actionTitle == "Undo")
+
+        var shown = 0
+        offer.tell("3 keywords copied to Germany", actionTitle: "Show") { shown += 1 }
+        #expect(offer.message == "3 keywords copied to Germany")
+        #expect(offer.actionTitle == "Show")
+        // The undo command has nothing left to do.
+        undoManager.undo()
+        #expect(restored == 0)
+        #expect(shown == 0)
+
+        offer.undo()
+        #expect(shown == 1)
+        #expect(offer.message == nil)
+
+        offer.tell("Nothing copied")
+        #expect(offer.actionTitle == nil)
     }
 
     @Test
@@ -176,6 +219,22 @@ struct MainNavigationTests {
     }
 
     @Test
+    func countsAnAppThatIsAskedForAgain() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.update(apps: [first, second])
+        #expect(navigation.openCount == 1)
+
+        navigation.openApp(withID: 1)
+        navigation.update(apps: [first, second])
+        #expect(navigation.selectedApp === first)
+        #expect(navigation.openCount == 2)
+
+        navigation.update(apps: [first, second])
+        navigation.open(.appleAds)
+        #expect(navigation.openCount == 2)
+    }
+
+    @Test
     func anotherPageKeepsTheApp() {
         let navigation = MainNavigation(defaults: defaults)
         navigation.open(first)
@@ -203,6 +262,32 @@ struct MainNavigationTests {
         navigation.closeKeywordDraft(didAdd: false)
         #expect(navigation.page == .appleAds)
         #expect(navigation.keywordDraft == nil)
+    }
+
+    @Test
+    func theSelectedKeywordsStayWhileAnotherPageIsOpen() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.open(first)
+        navigation.keywordSelection = MainNavigation.KeywordSelection([("meeting notes", "de")])
+
+        navigation.open(.appleAds)
+        navigation.open(first)
+        #expect(navigation.keywordSelection?.keywords == ["meeting notes"])
+
+        navigation.open(second)
+        #expect(navigation.keywordSelection == nil)
+    }
+
+    @Test
+    func selectedKeywordsHaveTheCountryThatMostOfThemHave() {
+        let selection = MainNavigation.KeywordSelection([
+            ("meeting notes", "us"), ("Voice Memo", "de"), ("voice memo", "fr"), ("ai notetaker", "de")
+        ])
+
+        #expect(selection?.keywords == ["meeting notes", "Voice Memo", "ai notetaker"])
+        #expect(selection?.storefrontCode == "de")
+        #expect(MainNavigation.KeywordSelection([("a", "us"), ("b", "de")])?.storefrontCode == "us")
+        #expect(MainNavigation.KeywordSelection([]) == nil)
     }
 
     @Test

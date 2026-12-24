@@ -45,10 +45,10 @@ enum KeywordRankingColumn: String, CaseIterable {
             )
         case .app:
             showsScreenshots
-                ? RowTableColumn(rawValue, sortedBy: Self.name, min: 200, ideal: 240, max: 320)
-                : RowTableColumn(rawValue, sortedBy: Self.name, min: 220, ideal: 360)
+                ? RowTableColumn(rawValue, sortedBy: Self.name, min: 200, ideal: 240, max: 320, fillsWidth: true)
+                : RowTableColumn(rawValue, sortedBy: Self.name, min: 220, ideal: 360, fillsWidth: true)
         case .screenshots:
-            RowTableColumn(rawValue, min: 280, ideal: 480)
+            RowTableColumn(rawValue, min: 280, ideal: 480, fillsWidth: true)
         case .ratings:
             number(\.ratingCount, min: 60, ideal: 66, max: 90, help: "All ratings in this country")
         case .averageRating:

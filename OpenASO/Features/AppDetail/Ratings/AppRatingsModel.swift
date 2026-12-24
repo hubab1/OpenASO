@@ -64,33 +64,44 @@ final class AppRatingsModel {
         }
     }
 
+    /// - Parameter hasKey: Whether Settings has a key for App Store Connect.
+    func appStoreConnectStatus(hasKey: Bool) -> RatingsAppStoreConnectStatus {
+        hasKey ? appStoreConnectStatus ?? .checking : .notConnected
+    }
+
     func checkAppStoreConnect(bundleID: String?, using service: AppStoreConnectReviewService) async {
         guard let bundleID = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !bundleID.isEmpty else {
-            appStoreConnectStatus = .publicOnly("This tracked app has no bundle ID, so ownership cannot be checked.")
+            appStoreConnectStatus = .otherAccount
             return
         }
+        if case .failed = appStoreConnectStatus { appStoreConnectStatus = nil }
         let status: RatingsAppStoreConnectStatus
         do {
             _ = try await service.resolveApp(bundleID: bundleID)
             status = .owned
         } catch OpenASOError.appNotFound {
-            status = .publicOnly("This app is not visible in your App Store Connect account.")
+            status = .otherAccount
         } catch {
-            status = .error(OpenASOError.map(error).localizedDescription)
+            status = .failed(AppStoreConnectFailure(error))
         }
         guard !Task.isCancelled else { return }
         appStoreConnectStatus = status
     }
 }
 
+/// Whether the open app belongs to the connected App Store Connect account.
 enum RatingsAppStoreConnectStatus: Equatable, Sendable {
     case notConnected
     case checking
     case owned
-    case publicOnly(String)
-    case error(String)
+    case otherAccount
+    case failed(AppStoreConnectFailure)
 
-    var usesAppStoreConnectReviews: Bool {
-        self == .owned
+    /// False when it is certain that the person can't answer reviews of the app.
+    var mayBeOwnApp: Bool {
+        switch self {
+        case .owned, .checking, .failed: true
+        case .notConnected, .otherAccount: false
+        }
     }
 }

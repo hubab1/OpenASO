@@ -45,6 +45,7 @@ private struct KeywordRankingSheetContent: View {
     @State private var model: KeywordRankingSheetModel
     @State private var showsPrices = false
     @AppStorage("keywordRankingListShowsScreenshots", store: .openASOShared) private var showsScreenshots = false
+    @State private var idealSize = KeywordRankingSheetSize.fitting(NSApp.mainWindow?.frame.size)
     @State private var width: CGFloat = 0
     @FocusState private var isSearchFocused: Bool
 
@@ -62,7 +63,7 @@ private struct KeywordRankingSheetContent: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
                 KeywordRankingHeader(
-                    model: model, ownAppName: ownAppName, mode: mode, width: width, isSearchFocused: $isSearchFocused
+                    model: model, ownAppName: ownAppName, mode: mode, isSearchFocused: $isSearchFocused
                 )
                 KeywordRankingCheckMessages(model: model)
             }
@@ -84,7 +85,11 @@ private struct KeywordRankingSheetContent: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
         }
-        .frame(minWidth: 940, idealWidth: 1_240, minHeight: 520, idealHeight: 760)
+        .frame(
+            minWidth: KeywordRankingSheetSize.minimum.width, idealWidth: idealSize.width,
+            minHeight: KeywordRankingSheetSize.minimum.height, idealHeight: idealSize.height
+        )
+        .presentationSizing(.fitted)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task(id: services.backgroundModelStoreRevision) { await model.loadChecks() }
         .task(id: listRequest) { await model.loadList(listRequest) }
@@ -116,7 +121,6 @@ private struct KeywordRankingSheetContent: View {
                     .environment(\.isCovered, !showsPrices)
                     .opacity(showsPrices ? 1 : 0)
                     .disabled(!showsPrices)
-                    .accessibilityHidden(!showsPrices)
                 }
                 if model.isLoadingOtherCheck {
                     KeywordRankingLoadingCover()
@@ -213,6 +217,21 @@ private struct KeywordRankingSheetContent: View {
             guard response == .OK, let folder = panel.url else { return }
             model.downloadScreenshots(to: folder)
         }
+    }
+}
+
+/// How large the sheet opens.
+enum KeywordRankingSheetSize {
+    static let minimum = CGSize(width: 940, height: 520)
+    private static let maximum = CGSize(width: 1_400, height: 900)
+
+    /// The list has many rows and columns, so the sheet takes most of the window behind it.
+    static func fitting(_ window: CGSize?) -> CGSize {
+        guard let window else { return CGSize(width: 1_240, height: 760) }
+        return CGSize(
+            width: min(max(window.width - 120, minimum.width), maximum.width),
+            height: min(max(window.height - 100, minimum.height), maximum.height)
+        )
     }
 }
 

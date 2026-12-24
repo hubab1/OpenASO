@@ -4,60 +4,77 @@ import SwiftUI
 struct KeywordFilterBar: View {
     @Environment(AppDetailOptions.self) private var options
 
-    let workspace: KeywordWorkspaceModel
+    /// How many keywords the app has in each country.
+    let countryCounts: [String: Int]
+    let page: KeywordWorkspacePage
 
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         @Bindable var options = options
 
+        // Less room first makes the search shorter, then the age, then the country.
         HStack(spacing: 8) {
             SearchField("Search keywords", text: $options.searchText, isFocused: $isSearchFocused)
                 .frame(minWidth: 140, maxWidth: 230)
+                .layoutPriority(1)
 
-            KeywordCountryPicker(workspace: workspace, code: $options.storefrontCode)
+            CountryPicker(
+                selectionOrAll: $options.storefrontCode,
+                counts: CountryCounts(title: "Keywords", values: countryCounts)
+            )
+            .layoutPriority(3)
 
             PeriodPicker(period: $options.keywordState.period)
 
-            KeywordFilterButton(state: $options.keywordState)
+            KeywordFilterButton(
+                state: $options.keywordState, matchCount: page.rows.count, keywordCount: page.keywordCount
+            )
+            .fixedSize()
+            // It takes the free room, because a spacer would add another gap.
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 8)
-
-            if let checkedAt = workspace.lastCheckedAt {
-                CheckedAgeText(date: checkedAt)
-                    .captionText()
+            if let checkedAt = page.lastCheckedAt {
+                ViewThatFits(in: .horizontal) {
+                    CheckedAgeText(date: checkedAt)
+                    CheckedAgeText(date: checkedAt, prefix: nil)
+                }
+                .lineLimit(1)
+                .captionText()
+                .layoutPriority(2)
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 9)
-        .onChange(of: options.searchRequest) {
+        .onChange(of: options.keywordSearchRequest) {
             isSearchFocused = true
         }
     }
 }
 
-/// The countries with the most keywords come first.
-private struct KeywordCountryPicker: View {
-    let workspace: KeywordWorkspaceModel
-    @Binding var code: String?
-
-    var body: some View {
-        let counts = (workspace.rows ?? []).reduce(into: [:]) { $0[$1.track.storefront, default: 0] += 1 }
-        CountryPicker(selectionOrAll: $code, counts: CountryCounts(title: "Keywords", values: counts))
-    }
-}
-
 private struct KeywordFilterButton: View {
     @Binding var state: KeywordWorkspaceState
+    let matchCount: Int
+    let keywordCount: Int
 
     @State private var isShowingFilters = false
 
     var body: some View {
-        Button("Filters", systemImage: "line.3.horizontal.decrease") { isShowingFilters.toggle() }
-            .tint(state.hasActiveFilters ? .accentColor : nil)
-            .help("Choose Filters")
-            .popover(isPresented: $isShowingFilters, arrowEdge: .bottom) {
-                KeywordFilterPopover(state: $state)
+        Button { isShowingFilters.toggle() } label: {
+            Label {
+                Text("Filters")
+            } icon: {
+                Image(systemName: state.hasActiveFilters
+                    ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                    .foregroundStyle(state.hasActiveFilters ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                    // Both icons take the same room.
+                    .frame(width: 16)
             }
+        }
+        .help("Choose Filters")
+        .accessibilityValue(state.hasActiveFilters ? "On" : "Off")
+        .popover(isPresented: $isShowingFilters, arrowEdge: .bottom) {
+            KeywordFilterPopover(state: $state, matchCount: matchCount, keywordCount: keywordCount)
+        }
     }
 }

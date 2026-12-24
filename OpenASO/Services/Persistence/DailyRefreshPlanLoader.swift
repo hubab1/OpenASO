@@ -7,6 +7,8 @@ struct DailyRefreshPlanConfiguration: Equatable, Sendable {
     let popularityContextAppStoreID: Int64?
     let appleAdsWebSession: AppleAdsWebSession?
     let appStoreConnectCredentials: AppStoreConnectCredentials
+    /// False without a connection to Apple Ads. Then popularity is left out, which is no failure.
+    var refreshPopularity = true
     /// Research projects with "Refresh daily". Some of them may be deleted already.
     var researchProjectIDs: Set<UUID> = []
 }
@@ -86,6 +88,18 @@ final class DailyRefreshPlanLoader: Sendable {
                 grouping: try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>()), by: \.appStoreID
             )
             let fallbackStorefrontCodes = configuration.fallbackStorefrontCodes
+            let run = AppDetailRefreshRun(
+                apps: apps.map(AppDetailRefreshAppSnapshot.init),
+                storefronts: try AllAppsRatingsScope.storefronts(
+                    of: apps, chosen: apps.flatMap { app in
+                        DailyRefreshStorefrontScope.codes(
+                            trackedStorefronts: app.keywordTracks.map(\.storefront),
+                            defaultStorefront: app.storeApp.defaultStorefront,
+                            fallback: fallbackStorefrontCodes
+                        )
+                    }, in: modelContext
+                )
+            )
             let appPlans = try apps.map { app in
                 guard app.storeApp.appStoreID == app.appStoreID else {
                     throw DailyRefreshPlanLoaderError.inconsistentTrackedApp
@@ -144,12 +158,14 @@ final class DailyRefreshPlanLoader: Sendable {
                     storefrontSelection: .all(codes: storefrontCodes),
                     trackIdentityKeys: trackIdentityKeys,
                     trigger: "daily_refresh",
+                    refreshMetrics: configuration.refreshPopularity,
                     refreshRatings: configuration.refreshRatingsAndReviews,
                     refreshReviews: configuration.refreshRatingsAndReviews,
                     recordsRatingsReviewsRefresh: false,
                     popularityContextAppStoreID: configuration.popularityContextAppStoreID,
                     appleAdsWebSession: configuration.appleAdsWebSession,
-                    appStoreConnectCredentials: configuration.appStoreConnectCredentials
+                    appStoreConnectCredentials: configuration.appStoreConnectCredentials,
+                    run: run
                 )
                 return HeadlessRefreshAppPlan(
                     appStoreID: app.appStoreID,
@@ -195,6 +211,24 @@ final class DailyRefreshPlanLoader: Sendable {
                 )
             }
         }
+    }
+}
+
+/// The countries whose ratings a refresh of all apps looks up.
+enum AllAppsRatingsScope {
+    /// Every country where somebody has rated one of the apps, and the chosen
+    /// ones. One lookup brings all apps, so an app more costs nothing.
+    static func storefronts(
+        of apps: [TrackedApp], chosen: [String], in modelContext: ModelContext
+    ) throws -> [String] {
+        let ids = apps.map(\.appStoreID)
+        var descriptor = FetchDescriptor<LatestAppRating>(
+            predicate: #Predicate { ids.contains($0.appStoreID) && ($0.ratingCount ?? 0) > 0 }
+        )
+        descriptor.propertiesToFetch = [\.storefront]
+        let rated = try modelContext.fetch(descriptor).map(\.storefront)
+        // Older versions also stored other spellings of a country, which Apple does not know.
+        return Set(rated).filter { StorefrontCatalog.definitionsByCode[$0] != nil } + chosen
     }
 }
 

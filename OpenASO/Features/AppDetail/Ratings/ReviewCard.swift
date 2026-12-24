@@ -1,175 +1,241 @@
 import SwiftUI
 
-struct ReviewEmptyContent: View {
-    let state: ReviewEmptyState
-
-    var body: some View {
-        switch state {
-        case .noReviews:
-            ContentUnavailableView(
-                "No Reviews",
-                systemImage: "text.bubble",
-                description: Text("Reviews will appear here when they are available.")
-            )
-        case .noMatchingReviews:
-            ContentUnavailableView(
-                "No Matching Reviews",
-                systemImage: "line.3.horizontal.decrease.circle",
-                description: Text("Adjust the time period or rating filter.")
-            )
-        }
-    }
-}
-
-enum ReviewEmptyState {
-    case noReviews
-    case noMatchingReviews
+/// What a person can do with a review.
+struct ReviewCardActions {
+    let translate: () -> Void
+    /// Shows the review as it was written, or its translation again.
+    let showOriginal: (Bool) -> Void
+    let reply: () -> Void
 }
 
 struct ReviewCard: View {
     let review: AppStoreReviewValue
-    let canReply: Bool
-    let canTranslate: Bool
-    let translation: ReviewTranslationState?
-    let translateAction: () -> Void
-    let replyAction: () -> Void
+    let translation: ReviewTranslator.State?
+    let appStoreConnectStatus: RatingsAppStoreConnectStatus
+    let actions: ReviewCardActions
+
+    /// Reviews from the public App Store cannot be answered.
+    private var showsReply: Bool { review.ascReviewID != nil && appStoreConnectStatus.mayBeOwnApp }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(review.title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                ReviewHeader(review: review, showsTranslation: translation == .translated)
+                Menu("Review Actions", systemImage: "ellipsis") { menuItems }
+                    .labelStyle(.iconOnly)
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .iconHitArea()
+                    .fixedSize()
+                    .help("Review Actions")
+                    // Level with the title.
+                    .padding(.top, -4)
+            }
 
-                    ReviewRatingStars(rating: review.rating)
-                }
+            ReviewText(review: review, showsTranslation: translation == .translated)
 
-                Spacer(minLength: 12)
-
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(review.reviewedAt.formatted(.dateTime.month(.twoDigits).day(.twoDigits).year()))
-                        .font(.callout)
-                        .monospacedDigit()
-
-                    Text("\(storefrontFlag) \(review.reviewerName)")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+            if translation == .translated || translation == .original {
+                HStack(spacing: 6) {
+                    if translation == .translated {
+                        Text(translationNote).captionText()
+                    }
+                    Button(translation == .translated ? "Show Original" : "Show Translation") {
+                        actions.showOriginal(translation == .translated)
+                    }
+                    .buttonStyle(.link)
+                    .font(.subheadline)
                 }
             }
 
-            Text(review.content)
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-
-            if let translatedContent = review.translatedContent, !translatedContent.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("English Translation", systemImage: "translate")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        if let translatedAt = review.translatedAt {
-                            Text(translatedAt.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute()))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    if let translatedTitle = review.translatedTitle, !translatedTitle.isEmpty, translatedTitle != review.title {
-                        Text(translatedTitle)
-                            .font(.callout.weight(.semibold))
-                    }
-
-                    Text(translatedContent)
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-                .padding(12)
-                .background(Color.accentColor.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if let reply = review.reply {
+                ReviewReplyBox(review: review, reply: reply)
             }
 
-            if let responseBody = review.developerResponseBody, !responseBody.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("Developer Response", systemImage: "arrowshape.turn.up.left.fill")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        if let state = review.developerResponseState {
-                            Text(state.capitalized)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Text(responseBody)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-                .padding(12)
-                .background(Color(NSColor.controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if case .failed(let error) = translation {
+                MessageRow(error: error, action: .tryAgain(actions.translate))
             }
 
-            if case .failed(let translationError) = translation {
-                Label(translationError, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            HStack {
-                Spacer()
-
-                if canTranslate {
-                    IconButton(
-                        accessibilityLabel: review.translatedContent == nil ? "Translate Review" : "Retranslate Review",
-                        helpText: review.translatedContent == nil ? "Translate" : "Retranslate",
-                        isLoading: translation == .running,
-                        action: translateAction
-                    ) {
-                        Image(systemName: "translate")
-                    }
-                    .disabled(translation == .running || review.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-
-                if canReply {
-                    Button(review.developerResponseBody == nil ? "Reply" : "Edit Reply", action: replyAction)
-                }
+            if showsReply || translation == .offered || translation == .running {
+                buttons
             }
         }
-        .padding(18)
+        .padding(EdgeInsets(top: 16, leading: 18, bottom: 16, trailing: 14))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(NSColor.textBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 14))
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(.quaternary, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14).strokeBorder(.separator)
         }
-        .shadow(color: .black.opacity(0.035), radius: 4, x: 0, y: 1)
+        .contextMenuAboveSelectableText { menuItems }
     }
 
-    private var storefrontFlag: String {
-        StorefrontCatalog.definitionsByCode[review.storefront]?.flagEmoji ?? StorefrontFilter.storefront(
-            code: review.storefront,
-            title: review.storefront.uppercased()
-        ).icon
+    private var translationNote: String {
+        review.languageName.map { "Translated from \($0)." } ?? "Translated."
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            if showsReply {
+                replyButton
+            }
+            if translation == .offered {
+                Button("Translate", action: actions.translate)
+            } else if translation == .running {
+                ProgressView()
+                Text("Translating…").captionText()
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private var replyButton: some View {
+        Button(review.reply == nil ? "Reply…" : "Edit Reply…", action: actions.reply)
+            .disabled(appStoreConnectStatus != .owned)
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        if showsReply {
+            replyButton
+        }
+        switch translation {
+        case .offered, .possible, .failed:
+            Button("Translate", action: actions.translate)
+        case .running:
+            Button("Translate", action: actions.translate).disabled(true)
+        case .translated:
+            Button("Show Original") { actions.showOriginal(true) }
+        case .original:
+            Button("Show Translation") { actions.showOriginal(false) }
+        case nil:
+            EmptyView()
+        }
+        Button("Copy Review") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(
+                review.copyText(showsTranslation: translation == .translated), forType: .string
+            )
+        }
     }
 }
 
-private struct ReviewRatingStars: View {
+/// Title, stars, date, country and reviewer.
+struct ReviewHeader: View {
+    let review: AppStoreReviewValue
+    let showsTranslation: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(review.title(showsTranslation: showsTranslation))
+                    .font(.headline)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(DisplayText.day(review.reviewedAt))
+                    .fixedSize()
+                    .help(DisplayText.moment(review.reviewedAt))
+            }
+
+            // A narrow card has the country and the reviewer in a row of their own.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    rating
+                    Spacer(minLength: 8)
+                    originText
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    rating
+                    originText.fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var rating: some View {
+        HStack(spacing: 8) {
+            ReviewStarsRow(rating: review.rating)
+            if let version = review.version, !version.isEmpty {
+                Text("Version \(version)").captionText()
+            }
+        }
+    }
+
+    private var originText: some View {
+        Text(origin)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(spokenOrigin)
+    }
+
+    private var origin: String {
+        [review.country.map { "\($0.flagEmoji) \($0.name)" }, review.reviewerName].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var spokenOrigin: String {
+        [review.country?.name, review.reviewerName].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// The review itself, complete also when it is long.
+struct ReviewText: View {
+    let review: AppStoreReviewValue
+    let showsTranslation: Bool
+
+    var body: some View {
+        let text = showsTranslation ? review.translatedContent ?? review.content : review.content
+        if !text.isEmpty {
+            Text(text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct ReviewStarsRow: View {
     let rating: Int
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(1...5, id: \.self) { index in
-                Image(systemName: index <= rating ? "star.fill" : "star")
-                    .foregroundStyle(.orange)
+            ForEach(1...5, id: \.self) { level in
+                Image(systemName: level <= rating ? "star.fill" : "star")
             }
         }
-        .font(.callout.weight(.semibold))
+        .foregroundStyle(.star)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(rating) out of 5 stars")
+    }
+}
+
+/// The developer's answer, below the review.
+private struct ReviewReplyBox: View {
+    let review: AppStoreReviewValue
+    let reply: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Label("Developer Response", systemImage: "arrowshape.turn.up.left.fill")
+                    .font(.callout.weight(.semibold))
+                Spacer(minLength: 0)
+                if let date = review.developerResponseModifiedAt {
+                    Text(DisplayText.day(date))
+                        .captionText()
+                        .help(DisplayText.moment(date))
+                }
+            }
+
+            Text(reply)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let state = review.replyStateText {
+                Text(state).captionText()
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quinary, in: .rect(cornerRadius: 8))
     }
 }

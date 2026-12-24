@@ -25,11 +25,14 @@ struct CountrySections: Equatable {
 
     var all: [StorefrontDefinition] { used + others }
 
-    /// - Parameter pinned: Countries that stay on top, also when they don't match the search.
-    init(searchText: String = "", counts: [String: Int] = [:], pinned: Set<String> = []) {
+    /// - Parameters:
+    ///   - pinned: Countries that stay on top, also when they don't match the search.
+    ///   - excluded: Countries that are not in the list.
+    init(searchText: String = "", counts: [String: Int] = [:], pinned: Set<String> = [], excluded: Set<String> = []) {
         let searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let countries = StorefrontCatalog.definitions.filter { country in
-            searchText.isEmpty
+            guard !excluded.contains(country.code) else { return false }
+            return searchText.isEmpty
                 || pinned.contains(country.code)
                 || country.name.localizedStandardContains(searchText)
                 || country.code.localizedCaseInsensitiveCompare(searchText) == .orderedSame
@@ -62,13 +65,15 @@ struct CountryLabel: View {
     let code: String
     /// Shows the code where the name doesn't fit. The name is then in the tooltip.
     var isCompact = false
+    /// How many lines a long name can have.
+    var lineLimit = 1
 
     var body: some View {
         let country = StorefrontCatalog.country(code)
         HStack(spacing: 6) {
             Text(country.flagEmoji)
             Text(isCompact ? country.code.uppercased() : country.name)
-                .lineLimit(1)
+                .lineLimit(lineLimit)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(country.name)
@@ -131,6 +136,8 @@ struct CountryPicker: View {
 struct AddCountryButton: View {
     /// Countries that are in the list already.
     let excluded: Set<String>
+    /// Countries with a number come first.
+    var counts: CountryCounts?
     let add: (String) -> Void
 
     @State private var isPresented = false
@@ -138,7 +145,7 @@ struct AddCountryButton: View {
     var body: some View {
         Button("Add Country", systemImage: "plus") { isPresented.toggle() }
             .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-                CountryPopover(selection: .constant(nil), allowsAll: false, counts: nil, excluded: excluded) {
+                CountryPopover(selection: .constant(nil), allowsAll: false, counts: counts, excluded: excluded) {
                     isPresented = false
                 } choose: { code in
                     if let code { add(code) }
@@ -179,11 +186,11 @@ private struct CountryPopover: View {
     @FocusState private var isSearching: Bool
 
     private var sections: CountrySections {
-        CountrySections(searchText: searchText, counts: counts?.values ?? [:])
+        CountrySections(searchText: searchText, counts: counts?.values ?? [:], excluded: excluded)
     }
 
     private func rows(in sections: CountrySections) -> [Row] {
-        let countries = sections.all.filter { !excluded.contains($0.code) }.map { Row.country($0.code) }
+        let countries = sections.all.map { Row.country($0.code) }
         return allowsAll && searchText.isEmpty ? [.all] + countries : countries
     }
 

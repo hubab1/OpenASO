@@ -39,6 +39,15 @@ struct KeywordMovementTests {
         ])
     }
 
+    @Test func thePlacesAreOnlyKnownBetweenTwoRanks() {
+        #expect(movement(12, 7)?.places == 5)
+        #expect(movement(7, 12)?.places == -5)
+        #expect(movement(7, 7)?.places == 0)
+        #expect(movement(7, nil)?.places == nil)
+        #expect(movement(nil, 7)?.places == nil)
+        #expect(KeywordMovement.up(nil).places == nil)
+    }
+
     private func movement(_ ranks: Int?...) -> KeywordMovement? {
         KeywordMovement(ranks.map { check($0, .appStoreWeb) })
     }

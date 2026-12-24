@@ -166,7 +166,7 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: client)
 
-        let outcomes = await service.refreshRatings(for: storeApp, storefronts: ["US"], in: modelContext)
+        let outcomes = try await service.refreshRatings(for: storeApp, storefronts: ["us"], in: modelContext)
 
         #expect(outcomes.count == 1)
         #expect(outcomes.first?.error == nil)
@@ -183,18 +183,14 @@ struct AppStorefrontRatingServiceTests {
     }
 
     @Test
-    func ratingFetchesUseBoundedConcurrencyAndPreserveStorefrontOrder() async throws {
+    func ratingFetchesUseBoundedConcurrency() async throws {
         let client = ConcurrentRatingHTTPClient()
         let service = AppStorefrontRatingService(httpClient: client)
         let storefronts = ["us", "gb", "ca", "de", "fr", "jp"]
 
-        let outcomes = try await service.fetchRatingOutcomes(
-            appStoreID: 6_448_311_069,
-            appName: "ChatGPT",
-            storefronts: storefronts
-        )
+        let outcomes = try await service.ratings(of: 6_448_311_069, in: storefronts)
 
-        #expect(outcomes.map(\.storefront) == storefronts.sorted())
+        #expect(outcomes.map(\.storefront).sorted() == storefronts.sorted())
         #expect(await client.maximumConcurrentRequests == 4)
     }
 
@@ -223,7 +219,6 @@ struct AppStorefrontRatingServiceTests {
         let expectedHistory = try RatingHistoryStore.fetch(appStoreIDs: [storeApp.appStoreID], in: modelContext)
 
         var requestedURLs: [String] = []
-        let progressRecorder = RatingProgressRecorder()
         let client = MockHTTPClient { request in
             requestedURLs.append(try #require(request.url?.absoluteString))
             let payload = """
@@ -239,13 +234,10 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: client)
 
-        let outcomes = await service.refreshRatings(
+        let outcomes = try await service.refreshRatings(
             for: storeApp,
-            storefronts: ["RU"],
-            in: modelContext,
-            progress: { completed, total, failureCount in
-                await progressRecorder.record(completed: completed, total: total, failureCount: failureCount)
-            }
+            storefronts: ["ru"],
+            in: modelContext
         )
 
         #expect(requestedURLs == ["https://itunes.apple.com/lookup?id=6480417616&country=ru"])
@@ -254,7 +246,6 @@ struct AppStorefrontRatingServiceTests {
         #expect(outcomes.first?.result == nil)
         #expect(outcomes.first?.error == nil)
         #expect(outcomes.first?.unavailabilityReason == "App 6480417616 is not available in RU.")
-        #expect(await progressRecorder.failureCounts == [0, 0])
         #expect(try modelContext.fetchCount(FetchDescriptor<LatestAppRating>()) == 1)
         #expect(try RatingHistoryStore.fetch(appStoreIDs: [storeApp.appStoreID], in: modelContext) == expectedHistory)
         #expect(try modelContext.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 2)
@@ -295,7 +286,7 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: client)
 
-        let outcomes = await service.refreshRatings(for: storeApp, storefronts: ["us"], in: modelContext)
+        let outcomes = try await service.refreshRatings(for: storeApp, storefronts: ["us"], in: modelContext)
 
         #expect(outcomes.count == 1)
         #expect(outcomes.first?.result?.ratingCount == 151)
@@ -359,7 +350,7 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: makeRatingRetryGate(base: client))
 
-        let outcomes = await service.refreshRatings(for: storeApp, storefronts: ["id"], in: modelContext)
+        let outcomes = try await service.refreshRatings(for: storeApp, storefronts: ["id"], in: modelContext)
 
         #expect(attempts == 2)
         #expect(outcomes.count == 1)
@@ -400,7 +391,7 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: makeRatingRetryGate(base: client))
 
-        let outcomes = await service.refreshRatings(for: storeApp, storefronts: ["id"], in: modelContext)
+        let outcomes = try await service.refreshRatings(for: storeApp, storefronts: ["id"], in: modelContext)
 
         #expect(attempts == 4)
         #expect(outcomes.count == 1)
@@ -433,7 +424,7 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: client)
 
-        let outcomes = await service.refreshRatings(for: storeApp, storefronts: ["id"], in: modelContext)
+        let outcomes = try await service.refreshRatings(for: storeApp, storefronts: ["id"], in: modelContext)
 
         #expect(requestedURLs == [
             "https://itunes.apple.com/lookup?id=6497229487&country=id",
@@ -457,11 +448,7 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: client)
 
-        let outcomes = try await service.fetchRatingOutcomes(
-            appStoreID: 6_448_311_069,
-            appName: "ChatGPT",
-            storefronts: ["us"]
-        )
+        let outcomes = try await service.ratings(of: 6_448_311_069, in: ["us"])
 
         #expect(outcomes.first?.error == .rateLimited)
     }
@@ -475,13 +462,9 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: client)
 
-        let outcomes = try await service.fetchRatingOutcomes(
-            appStoreID: 6_448_311_069,
-            appName: "ChatGPT",
-            storefronts: ["US", "gb"]
-        )
+        let outcomes = try await service.ratings(of: 6_448_311_069, in: ["us", "gb"])
 
-        #expect(outcomes.map(\.storefront) == ["gb", "us"])
+        #expect(outcomes.map(\.storefront).sorted() == ["gb", "us"])
         #expect(outcomes.allSatisfy { $0.result == nil && $0.error != nil })
         #expect(requestedURLs.sorted() == [
             "https://itunes.apple.com/lookup?id=6448311069&country=gb",
@@ -553,7 +536,7 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontRatingService(httpClient: client)
 
-        let outcomes = await service.refreshRatings(for: storeApp, storefronts: ["ad"], in: modelContext)
+        let outcomes = try await service.refreshRatings(for: storeApp, storefronts: ["ad"], in: modelContext)
 
         #expect(outcomes.count == 1)
         #expect(outcomes.first?.storefront == "ad")
@@ -665,15 +648,24 @@ private func makeUTCDate(year: Int, month: Int, day: Int, hour: Int, minute: Int
     )) ?? Date(timeIntervalSince1970: 0)
 }
 
-private actor RatingProgressRecorder {
-    private var recordedValues: [(completed: Int, total: Int, failureCount: Int)] = []
-
-    func record(completed: Int, total: Int, failureCount: Int) {
-        recordedValues.append((completed, total, failureCount))
+private extension AppStorefrontRatingService {
+    @MainActor
+    func ratings(of appStoreID: Int64, in storefronts: [String]) async throws -> [AppStorefrontRatingRefreshOutcome] {
+        var outcomes: [AppStorefrontRatingRefreshOutcome] = []
+        try await checkRatings(of: [appStoreID], in: storefronts) { @MainActor country in
+            outcomes += country.outcomes.values
+        }
+        return outcomes
     }
 
-    var failureCounts: [Int] {
-        recordedValues.map(\.failureCount)
+    @MainActor
+    func refreshRatings(
+        for app: StoreApp, storefronts: [String], in modelContext: ModelContext
+    ) async throws -> [AppStorefrontRatingRefreshOutcome] {
+        let outcomes = try await ratings(of: app.appStoreID, in: storefronts)
+        for outcome in outcomes { try persist(outcome, for: app, in: modelContext) }
+        try modelContext.save()
+        return outcomes
     }
 }
 

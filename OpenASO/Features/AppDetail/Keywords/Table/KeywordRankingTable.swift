@@ -54,12 +54,13 @@ struct KeywordRankingTable: View {
         .headerMenu(columnMenu)
         .rowLabel { "Rank \($0.rank), \($0.name)" }
         .scrolls(to: apps.ownAppStoreID)
+        .takingFocus()
         .overlay {
             if apps.rows.isEmpty {
                 ContentUnavailableView {
                     Label("No Matching Apps", systemImage: "magnifyingglass")
                 } description: {
-                    Text("No app name in this list contains “\(apps.searchText)”.")
+                    Text("No app in this list has “\(apps.searchText)” in its name or subtitle.")
                 } actions: {
                     Button("Clear Search") { apps.searchText = "" }
                 }

@@ -43,6 +43,8 @@ struct SettingsView: View {
     }
 
     private func show(_ place: AppleAdsSettingsFocusSection?) {
+        // Before the tab opens. macOS 15 can miss a change that comes while a group of the tab is opening.
+        webAccess.load(from: services)
         guard let place else { return }
         tab = place.tab
         requestedPlace = place

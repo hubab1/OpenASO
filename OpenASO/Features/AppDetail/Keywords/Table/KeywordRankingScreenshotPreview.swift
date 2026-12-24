@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Quartz
 
 /// Opens the screenshots of an app in Quick Look, where the arrow keys go from one to the next.
 @MainActor
@@ -22,8 +23,14 @@ final class KeywordRankingScreenshotPreview {
         task = Task { await load(screenshot, of: row, platform: platform) }
     }
 
-    func cancel() {
+    /// Closes the picture together with the sheet. Quick Look would leave its window open.
+    func close() {
         task?.cancel()
+        guard file != nil else { return }
+        file = nil
+        if QLPreviewPanel.sharedPreviewPanelExists() {
+            QLPreviewPanel.shared().orderOut(nil)
+        }
     }
 
     func closeError() {

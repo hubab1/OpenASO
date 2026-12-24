@@ -8,6 +8,8 @@ final class AppDetailTransfer {
         case keywords
         case rankingHistory = "keyword_history"
         case ratings
+        case ratingHistory = "rating_history"
+        case reviews
     }
 
     struct Message: Identifiable {
@@ -21,6 +23,8 @@ final class AppDetailTransfer {
     private(set) var isImporting = false
     fileprivate var isSaving = false
     fileprivate var message: Message?
+    /// What to say once the file is saved.
+    private var savedMessage: Message?
     fileprivate private(set) var document = CSVDocument(text: "")
     fileprivate private(set) var filename = "keywords.csv"
 
@@ -32,30 +36,57 @@ final class AppDetailTransfer {
         let export = KeywordCSVExport(
             appStoreID: app.appStoreID, appName: app.name, storefront: storefront, searchText: searchText, state: state
         )
+        let ratingsPeriod = options.ratingsPeriod
+        let appStoreConnectStatus = services.ratings.ratings(for: app.appStoreID)
+            .appStoreConnectStatus(hasKey: services.appStoreConnectCredentialStore.hasCompleteCredentials)
+        let reviewFilter = ReviewFilter(
+            appStoreID: app.appStoreID, storefrontCode: options.storefrontCode, options: options,
+            canReply: appStoreConnectStatus.mayBeOwnApp
+        )
         Task {
             do {
                 guard let modelStore = services.backgroundModelStore else { throw Self.unavailable }
-                let csv = try await modelStore.read { modelContext in
+                let csvExport = try await modelStore.read { modelContext in
                     switch file {
                     case .keywords:
-                        try export.keywords(in: modelContext)
+                        CSVExport(csv: try export.keywords(in: modelContext))
                     case .rankingHistory:
-                        try export.rankingHistory(in: modelContext)
+                        CSVExport(csv: try export.rankingHistory(in: modelContext))
                     case .ratings:
-                        try AppDetailRatingsCSVExporter.csv(
+                        try AppDetailRatingsCSVExporter.latest(
                             appStoreID: app.appStoreID, appName: app.name,
-                            selectedStorefrontFilter: storefront, searchText: "", in: modelContext
+                            selectedStorefrontFilter: storefront, in: modelContext
                         )
+                    case .ratingHistory:
+                        try AppDetailRatingsCSVExporter.history(
+                            appStoreID: app.appStoreID, appName: app.name,
+                            storefrontCode: storefront.storefrontCode, period: ratingsPeriod, in: modelContext
+                        )
+                    case .reviews:
+                        try ReviewsCSVExporter.csv(reviewFilter, appName: app.name, in: modelContext)
                     }
                 }
-                document = CSVDocument(text: csv)
-                filename = Self.filename(for: file, appName: app.name, period: state.period)
+                guard !csvExport.isEmpty else {
+                    message = Message(
+                        title: "Nothing to Export",
+                        text: "There is nothing for the country, period and filters that you chose."
+                    )
+                    return
+                }
+                document = CSVDocument(text: csvExport.csv)
+                savedMessage = csvExport.contents.map { Message(title: "Export Complete", text: "\($0) exported.") }
+                let period = file == .ratingHistory ? ratingsPeriod : state.period
+                filename = Self.filename(for: file, appName: app.name, period: period)
                 isSaving = true
                 services.analyticsService.capture(.csvExported(type: file.rawValue))
             } catch {
                 exportFailed(error)
             }
         }
+    }
+
+    fileprivate func exportFinished() {
+        message = savedMessage
     }
 
     fileprivate func exportFailed(_ error: Error) {
@@ -77,6 +108,10 @@ final class AppDetailTransfer {
             "\(app.isEmpty ? "keywords" : app)-ranking-history-\(slug(period.title)).csv"
         case .ratings:
             app.isEmpty ? "ratings.csv" : "\(app)-ratings.csv"
+        case .ratingHistory:
+            "\(app.isEmpty ? "app" : app)-rating-history-\(slug(period.title)).csv"
+        case .reviews:
+            app.isEmpty ? "reviews.csv" : "\(app)-reviews.csv"
         }
     }
 
@@ -157,7 +192,10 @@ private struct AppDetailTransferDialogs: ViewModifier {
                 contentType: .commaSeparatedText,
                 defaultFilename: transfer.filename
             ) { result in
-                if case .failure(let error) = result { transfer.exportFailed(error) }
+                switch result {
+                case .success: transfer.exportFinished()
+                case .failure(let error): transfer.exportFailed(error)
+                }
             }
             .fileImporter(
                 isPresented: $transfer.isChoosingFile,

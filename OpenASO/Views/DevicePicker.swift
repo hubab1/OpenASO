@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Switches between iPhone, iPad and Mac.
+/// Switches between iPhone, iPad and Mac. It is grey, so that the main button is the only purple control.
 struct DevicePicker: View {
     @Binding var selection: AppPlatform
 
@@ -14,5 +14,6 @@ struct DevicePicker: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
+        .tint(Color(white: 0.45))
     }
 }

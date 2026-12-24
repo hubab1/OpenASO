@@ -1,380 +1,210 @@
 import SwiftData
 import SwiftUI
 
+/// Finds an app in the App Store and adds it to the sidebar.
 struct AddAppSheet: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(AppServices.self) private var services
 
-    @Query(sort: [SortDescriptor(\Storefront.name, order: .forward)])
-    private var storefronts: [Storefront]
-
-    @State private var searchTerm = ""
-    @State private var appStoreIDText = ""
-    @State private var storefrontCode = "us"
-    @State private var searchResults: [ResolvedApp] = []
-    @State private var isSearching = false
-    @State private var errorMessage: String?
-
-    init(
-        searchTerm: String = "",
-        appStoreIDText: String = "",
-        storefrontCode: String = "us",
-        searchResults: [ResolvedApp] = []
-    ) {
-        _searchTerm = State(initialValue: searchTerm)
-        _appStoreIDText = State(initialValue: appStoreIDText)
-        _storefrontCode = State(initialValue: storefrontCode)
-        _searchResults = State(initialValue: searchResults)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Add Tracked App")
-                .font(.title2)
-                .bold()
-
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("Country", selection: $storefrontCode) {
-                    ForEach(storefronts) { storefront in
-                        Text(storefront.title)
-                            .tag(storefront.code)
-                    }
-                }
-
-                HStack {
-                    TextField("Search app name", text: $searchTerm)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.large)
-                        .font(.body)
-                        .onSubmit {
-                            performSearch()
-                        }
-
-                    Button("Search") {
-                        performSearch()
-                    }
-                    .controlSize(.large)
-                    .disabled(searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
-                }
-
-                HStack {
-                    TextField("App Store ID or URL", text: $appStoreIDText)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.large)
-                        .font(.body)
-                        .onSubmit {
-                            addDirectly()
-                        }
-
-                    Button("Add Directly", action: addDirectly)
-                        .controlSize(.large)
-                        .disabled(appStoreIDText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
-                }
-
-                Text("Search by name to pick the exact app, or paste its App Store URL or numeric ID for a direct lookup.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let errorMessage {
-                Text(errorMessage)
-                    .foregroundStyle(.red)
-            }
-
-            resultsView
-                .frame(idealHeight: 280, maxHeight: .infinity, alignment: .top)
-                .padding(.horizontal, -AddAppSheetLayout.sheetPadding)
-
-            HStack {
-                Spacer()
-                Button("Close") {
-                    dismiss()
-                }
-            }
-        }
-        .padding(AddAppSheetLayout.sheetPadding)
-        .frame(minWidth: 720, idealHeight: 540)
-        .presentationSizing(.fitted)
-    }
-
-    private var resultsView: some View {
-        ZStack(alignment: .top) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(searchResults) { result in
-                        ResultRow(
-                            result: result,
-                            storefrontCode: storefrontCode,
-                            addAction: {
-                                Task {
-                                    await addResolvedApp(result, source: "search")
-                                }
-                            }
-                        )
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-
-            if isSearching {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Searching")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, searchResults.isEmpty ? 24 : 8)
-            }
-        }
-    }
-
-    private func performSearch() {
-        let trimmedSearchTerm = searchTerm.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedSearchTerm.isEmpty, !isSearching else {
-            return
-        }
-
-        isSearching = true
-        errorMessage = nil
-
-        Task {
-            do {
-                let resolvedApps = try await services.appResolver.searchApps(
-                    named: trimmedSearchTerm,
-                    storefrontCode: storefrontCode,
-                    limit: 25
-                )
-                searchResults = resolvedApps
-
-                if resolvedApps.isEmpty {
-                    errorMessage = OpenASOError.appNotFound.localizedDescription
-                }
-            } catch {
-                errorMessage = OpenASOError.map(error).localizedDescription
-            }
-            isSearching = false
-        }
-    }
-
-    private func addDirectly() {
-        guard !isSearching else {
-            return
-        }
-
-        guard let appStoreID = AppStoreIDInputParser.appStoreID(from: appStoreIDText) else {
-            errorMessage = "Enter a valid numeric App Store ID or apps.apple.com URL."
-            return
-        }
-
-        appStoreIDText = String(appStoreID)
-        isSearching = true
-        errorMessage = nil
-
-        Task {
-            do {
-                let resolvedApp = try await services.appResolver.resolve(appStoreID: appStoreID, storefrontCode: storefrontCode)
-                await addResolvedApp(resolvedApp, source: "manual")
-            } catch {
-                errorMessage = OpenASOError.map(error).localizedDescription
-            }
-            isSearching = false
-        }
-    }
-
-    @MainActor
-    private func addResolvedApp(_ resolvedApp: ResolvedApp, source: String) async {
-        do {
-            guard let modelStore = services.backgroundModelStore else {
-                throw OpenASOError.providerUnavailable("The background model store is unavailable.")
-            }
-            let (catalog, storefrontCode) = (services.appCatalogService, storefrontCode)
-            let added = try await modelStore.write {
-                try catalog.addTrackedApp(resolvedApp, storefrontCode: storefrontCode, in: $0)
-            }
-            if added.isNew {
-                services.analyticsService.capture(.trackedAppAdded(platform: resolvedApp.defaultPlatform, source: source))
-                refreshRatingsAndReviewsForNewApp(added.app)
-            }
-            dismiss()
-        } catch {
-            errorMessage = OpenASOError.map(error).localizedDescription
-        }
-    }
-
-    private func refreshRatingsAndReviewsForNewApp(_ app: AppDetailRefreshAppSnapshot) {
-        guard let refreshService = services.appDetailRefreshService else {
-            return
-        }
-        let storefrontCodes = allStorefrontCodesForRatingsAndReviewsRefresh()
-
-        let request = AppDetailRefreshRequest(
-            app: app,
-            workspace: .ratings,
-            storefrontSelection: .all(codes: storefrontCodes),
-            trackIdentityKeys: [],
-            trigger: "after_add_app",
-            refreshKeywords: false,
-            refreshMetrics: false,
-            refreshRatings: true,
-            refreshReviews: true,
-            recordsRatingsReviewsRefresh: false,
-            popularityContextAppStoreID: services.settingsStore.popularityContextAppStoreID,
-            appleAdsWebSession: services.appleAdsWebSessionStore.recoverSessionIfNeeded(),
-            appStoreConnectCredentials: services.appStoreConnectCredentialStore.credentials
-        )
-
-        Task(priority: .utility) {
-            _ = await refreshService.refresh(request)
-        }
-    }
-
-    private func allStorefrontCodesForRatingsAndReviewsRefresh() -> [String] {
-        let queryCodes = normalizedStorefrontCodes(storefronts.map(\.code))
-        if !queryCodes.isEmpty {
-            return queryCodes
-        }
-
-        if let bundledStorefronts = try? services.storefrontCatalog.bundledStorefronts() {
-            let bundledCodes = normalizedStorefrontCodes(bundledStorefronts.map(\.code))
-            if !bundledCodes.isEmpty {
-                return bundledCodes
-            }
-        }
-
-        return normalizedStorefrontCodes([storefrontCode])
-    }
-
-    private func normalizedStorefrontCodes(_ codes: [String]) -> [String] {
-        Array(Set(codes.map {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        }.filter { !$0.isEmpty })).sorted()
+        AddAppContent(services: services)
     }
 }
 
-private struct ResultRow: View {
-    let result: ResolvedApp
-    let storefrontCode: String
-    let addAction: () -> Void
+private struct AddAppContent: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(MainNavigation.self) private var navigation
+
+    private let services: AppServices
+    private let trackedApps: TrackedAppsReader
+
+    @State private var model: AppSearchModel
+    @State private var keywordCounts: CountryCounts?
+    @State private var isAdding = false
+    @State private var failure: AddFailure?
+    @FocusState private var isSearchFocused: Bool
+
+    /// An app that could not be saved, and the search that found it.
+    private struct AddFailure {
+        let app: ResolvedApp
+        let search: AppSearch
+        let error: ErrorText
+    }
+
+    init(services: AppServices) {
+        self.services = services
+        let trackedApps = TrackedAppsReader(store: services.backgroundModelStore)
+        self.trackedApps = trackedApps
+        _model = State(initialValue: AppSearchModel(resolver: services.appResolver, trackedIDs: trackedApps.appStoreIDs))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                AppIconView(
-                    appStoreID: result.appStoreID,
-                    storefrontCode: storefrontCode,
-                    preferredIconURLString: result.iconURLString,
-                    size: 44,
-                    cornerRadius: 10
-                )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(result.name)
-                        .font(.headline)
-                    Text(result.sellerName ?? "Unknown Seller")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text(verbatim: "App ID \(result.appStoreID)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Button("Add", action: addAction)
-                    .controlSize(.regular)
+            VStack(alignment: .leading, spacing: 16) {
+                SheetHeader("Add App")
+                searchControls
             }
-            .padding(.vertical, 10)
-            .padding(.leading, AddAppSheetLayout.sheetPadding)
-            .padding(.trailing, AddAppSheetLayout.sheetPadding)
+            .padding([.horizontal, .top], AddAppLayout.margin)
+            .padding(.bottom, 20)
 
             Divider()
-                .padding(.leading, AddAppSheetLayout.sheetPadding + 54)
-                .padding(.trailing, AddAppSheetLayout.sheetPadding)
+            if let failure {
+                MessageRow(error: failure.error, action: .tryAgain { add(failure.app, foundBy: failure.search) }) {
+                    self.failure = nil
+                }
+                .padding(.horizontal, AddAppLayout.margin)
+                .padding(.vertical, 12)
+                Divider()
+            }
+            AddAppResultsView(model: model, add: add, show: show)
+                .frame(maxHeight: .infinity)
+            Divider()
+
+            SheetFooter {
+                AddAppButton("Close", shortcut: .cancelAction) { dismiss() }
+            } leading: {
+                if model.status == .finished, let results = model.results, !results.apps.isEmpty {
+                    Text(results.summary).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, AddAppLayout.margin)
+            .frame(height: 60)
+        }
+        .frame(width: AddAppLayout.width, height: 540)
+        .task { keywordCounts = await trackedApps.keywordCounts() }
+        .onAppear { isSearchFocused = true }
+        .onDisappear { model.cancel() }
+        .onChange(of: model.status) { announce(statusText) }
+        .onChange(of: model.highlightedID) { announce(model.highlightedApp?.name) }
+    }
+
+    private var searchControls: some View {
+        VStack(spacing: 12) {
+            HStack {
+                DevicePicker(selection: $model.device)
+                Spacer()
+                CountryPicker(selection: $model.countryCode, counts: keywordCounts)
+            }
+
+            HStack(spacing: 8) {
+                SearchField("App name or App Store link", text: $model.text, isFocused: $isSearchFocused)
+                    .onKeyPress(.downArrow) { move(model.highlightNext) }
+                    .onKeyPress(.upArrow) { move(model.highlightPrevious) }
+                    .onSubmit(submit)
+                AddAppButton(
+                    "Search", shortcut: model.highlightedID == nil ? .defaultAction : nil, isBesideField: true,
+                    action: model.search
+                )
+                .disabled(!model.canSearch)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func move(_ highlight: () -> Bool) -> KeyPress.Result {
+        // Input methods, such as the Japanese one, need the arrow keys while a word is being typed.
+        let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+        return editor?.hasMarkedText() != true && highlight() ? .handled : .ignored
+    }
+
+    /// Return presses the purple button. When the highlighted app is scrolled out of view, the list
+    /// has no button for it, and Return ends up here.
+    private func submit() {
+        if let app = model.highlightedApp, let search = model.results?.search {
+            // An app that is in the sidebar already is only shown.
+            add(app, foundBy: search)
+        } else {
+            model.search()
+        }
+    }
+
+    private func add(_ app: ResolvedApp, foundBy search: AppSearch) {
+        guard !isAdding else { return }
+        isAdding = true
+        Task {
+            defer { isAdding = false }
+            do {
+                try await AppAdder(services: services).add(
+                    app, storefrontCode: search.countryCode, device: search.device(of: app), source: search.source
+                )
+                show(app)
+            } catch {
+                failure = AddFailure(
+                    app: app,
+                    search: search,
+                    error: ErrorText("“\(app.name)” wasn't added. Try again.", details: error.localizedDescription)
+                )
+            }
+        }
+    }
+
+    private func show(_ app: ResolvedApp) {
+        navigation.openApp(withID: app.appStoreID)
+        dismiss()
+    }
+
+    /// What VoiceOver says about a search. An error row speaks for itself.
+    private var statusText: String? {
+        switch model.status {
+        case .searching: "Searching"
+        case .finished: model.results.map { $0.apps.isEmpty ? NoAppsText($0.search).title : $0.summary }
+        case .unsupported(let link): link.message
+        case .idle, .failed: nil
+        }
+    }
+
+    /// Tells VoiceOver what changes in the list, because the focus stays in the search field.
+    private func announce(_ text: String?) {
+        if let text {
+            AccessibilityNotification.Announcement(text).post()
         }
     }
 }
 
-private enum AddAppSheetLayout {
-    static let sheetPadding: CGFloat = 24
+enum AddAppLayout {
+    static let width: CGFloat = 720
+    static let margin: CGFloat = 24
+    static let iconSize: CGFloat = 40
+    static let iconSpacing: CGFloat = 12
 }
 
-#Preview("Add Tracked App") {
-    AddAppSheetPreview()
-}
+/// The buttons of the sheet stand below each other and have the same width. The one that
+/// Return presses is purple: "Search", or the button of the app that the arrow keys lead to.
+struct AddAppButton: View {
+    private let title: String
+    private let shortcut: KeyboardShortcut?
+    private let isBesideField: Bool
+    private let action: () -> Void
 
-private struct AddAppSheetPreview: View {
-    private let previewContainer: OpenASOPreviewContainer<Void>
-
-    init() {
-        self.previewContainer = OpenASOPreviewContainer(seed: Self.seed)
+    /// - Parameter isBesideField: Makes the button as high as the search field.
+    init(
+        _ title: String, shortcut: KeyboardShortcut? = nil, isBesideField: Bool = false, action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.shortcut = shortcut
+        self.isBesideField = isBesideField
+        self.action = action
     }
 
     var body: some View {
-        AddAppSheet(
-            searchTerm: "atten",
-            appStoreIDText: "6448311069",
-            searchResults: Self.previewResults
-        )
-        .openASOPreviewEnvironment(previewContainer)
-        .frame(width: 720, height: 540)
-        .padding(32)
-    }
-
-    private static var previewResults: [ResolvedApp] {
-        [
-            ResolvedApp(
-                appStoreID: 6608976383,
-                bundleID: "com.thirdtech.atten",
-                name: "Atten - App Blocker",
-                sellerName: "Third Tech Ltd",
-                defaultPlatform: .iphone
-            ),
-            ResolvedApp(
-                appStoreID: 1721692932,
-                bundleID: "com.iris.attenix",
-                name: "AttenIX App",
-                sellerName: "iris eliezer",
-                defaultPlatform: .iphone
-            ),
-            ResolvedApp(
-                appStoreID: 1471508186,
-                bundleID: "com.ezmatch.app",
-                name: "EZMatch: 18+ Dating,Meet&Flirt",
-                sellerName: "QUANG VU MINH",
-                defaultPlatform: .iphone
-            ),
-            ResolvedApp(
-                appStoreID: 6467501613,
-                bundleID: "com.impofit.embassy360",
-                name: "Embassy360-Smartcheck_Atten",
-                sellerName: "IMPOF IT SOLUTIONS PRIVATE LIMITED",
-                defaultPlatform: .iphone
-            )
-        ]
-    }
-
-    private static func seed(in modelContext: ModelContext) {
-        [
-            Storefront(code: "us", name: "United States", flagEmoji: "🇺🇸", languageCode: "en-US"),
-            Storefront(code: "gb", name: "United Kingdom", flagEmoji: "🇬🇧", languageCode: "en-GB"),
-            Storefront(code: "ca", name: "Canada", flagEmoji: "🇨🇦", languageCode: "en-CA")
-        ].forEach(modelContext.insert)
-
-        for result in previewResults {
-            modelContext.insert(
-                StoreApp(
-                    appStoreID: result.appStoreID,
-                    bundleID: result.bundleID,
-                    name: result.name,
-                    sellerName: result.sellerName,
-                    iconURLString: result.iconURLString,
-                    defaultPlatform: result.defaultPlatform
-                )
-            )
+        let button = Button(action: action) {
+            Text(title).frame(minWidth: 47, maxHeight: isBesideField ? .infinity : nil)
         }
-
-        try? modelContext.save()
+        .keyboardShortcut(shortcut)
+        .controlSize(isBesideField ? sizeBesideField : .regular)
+        if shortcut == .defaultAction {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
+        }
     }
+
+    /// Before macOS 26 the control size alone decides how high a button is.
+    private var sizeBesideField: ControlSize {
+        if #available(macOS 26, *) { .regular } else { .large }
+    }
+}
+
+#Preview("Add App") {
+    AddAppSheet()
+        .openASOPreviewEnvironment(OpenASOPreviewContainer { _ in })
 }

@@ -5,8 +5,10 @@ import SwiftUI
 @Observable
 final class UndoOffer {
     private(set) var message: String?
+    /// The button next to the message. Nil when there is only a message.
+    private(set) var actionTitle: String?
 
-    @ObservationIgnored private var restore: (() -> Void)?
+    @ObservationIgnored private var action: (() -> Void)?
     @ObservationIgnored private weak var undoManager: UndoManager?
     @ObservationIgnored private var expiry: Task<Void, Never>?
 
@@ -19,23 +21,36 @@ final class UndoOffer {
         undoManager: UndoManager?,
         restore: @escaping () -> Void
     ) {
-        close()
-        self.message = message
-        self.restore = restore
+        tell(message, for: duration, actionTitle: "Undo", action: restore)
         self.undoManager = undoManager
         undoManager?.registerUndo(withTarget: self) { offer in
             MainActor.assumeIsolated { offer.undo() }
         }
+    }
+
+    /// Tells at the same place what was just done, when nobody needs to undo it.
+    /// - Parameter action: Leads to it, for example with a button "Show".
+    func tell(
+        _ message: String,
+        for duration: Duration = .seconds(10),
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        close()
+        self.message = message
+        self.actionTitle = actionTitle
+        self.action = action
         expiry = Task { [weak self] in
             try? await Task.sleep(for: duration)
             if !Task.isCancelled { self?.close() }
         }
     }
 
+    /// What the button does.
     func undo() {
-        let restore = restore
+        let action = action
         close()
-        restore?()
+        action?()
     }
 
     func close() {
@@ -43,7 +58,8 @@ final class UndoOffer {
         expiry = nil
         undoManager?.removeAllActions(withTarget: self)
         undoManager = nil
-        restore = nil
+        action = nil
+        actionTitle = nil
         message = nil
     }
 }
@@ -56,8 +72,10 @@ private struct UndoBar: ViewModifier {
             if let message = offer.message {
                 HStack(spacing: 12) {
                     Text(message)
-                    Button("Undo", action: offer.undo)
-                        .controlSize(.small)
+                    if let actionTitle = offer.actionTitle {
+                        Button(actionTitle, action: offer.undo)
+                            .controlSize(.small)
+                    }
                     Button("Close", systemImage: "xmark", action: offer.close)
                         .labelStyle(.iconOnly)
                         .imageScale(.small)
@@ -76,7 +94,8 @@ private struct UndoBar: ViewModifier {
                 .padding(.bottom, 16 + inset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .onChange(of: message, initial: true) {
-                    AccessibilityNotification.Announcement("\(message). Undo is available for ten seconds.").post()
+                    let button = offer.actionTitle.map { ". \($0) is available for ten seconds." }
+                    AccessibilityNotification.Announcement(message + (button ?? "")).post()
                 }
             }
         }

@@ -8,6 +8,7 @@ struct VisibleProductPrice: Equatable, Hashable, Sendable {
 struct VisibleProductPriceResult: Equatable, Hashable, Sendable {
     let appStoreID: Int64
     let storefrontCode: String
+    /// Empty only when the App Store page says that the app sells no purchases.
     let products: [VisibleProductPrice]
     let observedAt: Date
     let isPotentiallyIncomplete: Bool
@@ -18,19 +19,24 @@ enum VisibleProductPricingError: LocalizedError, Equatable, Sendable {
     case invalidAppStoreID
     case invalidStorefront
     case malformedResponse
+    /// The page says that the app sells purchases, but has no list that can be read.
+    case unreadablePurchases
 
     var errorDescription: String? {
         switch self {
         case .invalidAppStoreID:
             "The App Store ID is invalid."
         case .invalidStorefront:
-            "Choose a supported App Store storefront."
+            "Choose a country with an App Store."
         case .malformedResponse:
-            "The App Store purchase list could not be verified."
+            "OpenASO couldn't read the App Store page. Try again later."
+        case .unreadablePurchases:
+            "OpenASO couldn't read the purchases on the App Store page. Try again later or look at the page."
         }
     }
 }
 
+/// Finds the in-app purchases that Apple lists on public App Store pages.
 actor VisibleProductPricingService {
     static let maximumProductCount = 20
     static let defaultFreshnessInterval: TimeInterval = 6 * 60 * 60
@@ -86,71 +92,29 @@ actor VisibleProductPricingService {
         let data = try await validatedData(for: request, using: httpClient)
         try Task.checkCancellation()
 
-        let result = try Self.parse(
-            data,
+        var seenProducts = Set<VisibleProductPrice>()
+        let products = try AppStorePurchaseReader.purchases(on: data, of: appStoreID)
+            .filter { seenProducts.insert($0).inserted }
+        let result = VisibleProductPriceResult(
             appStoreID: appStoreID,
             storefrontCode: storefront,
-            observedAt: requestDate
+            products: Array(products.prefix(Self.maximumProductCount)),
+            observedAt: requestDate,
+            isPotentiallyIncomplete: true,
+            isTruncated: products.count > Self.maximumProductCount
         )
         cache[key] = CacheEntry(result: result, fetchedAt: requestDate)
         return result
-    }
-
-    static func parse(
-        _ data: Data,
-        appStoreID: Int64,
-        storefrontCode: String,
-        observedAt: Date
-    ) throws -> VisibleProductPriceResult {
-        guard appStoreID > 0 else {
-            throw VisibleProductPricingError.invalidAppStoreID
-        }
-        let storefront = try validatedStorefrontCode(storefrontCode)
-        guard let html = String(data: data, encoding: .utf8),
-              let serializedData = serializedServerData(from: html) else {
-            throw VisibleProductPricingError.malformedResponse
-        }
-
-        let jsonData = Data(htmlDecoded(serializedData).utf8)
-        let json: Any
-        do {
-            json = try JSONSerialization.jsonObject(with: jsonData)
-        } catch {
-            throw VisibleProductPricingError.malformedResponse
-        }
-        guard containsAppLockup(in: json, appStoreID: appStoreID) else {
-            throw VisibleProductPricingError.malformedResponse
-        }
-
-        var candidates: [[String: Any]] = []
-        collectProductAnnotations(in: json, into: &candidates)
-        guard candidates.count <= 1 else {
-            throw VisibleProductPricingError.malformedResponse
-        }
-
-        let allProducts = try candidates.first.map(products(in:)) ?? []
-        var seenProducts = Set<VisibleProductPrice>()
-        let deduplicatedProducts = allProducts.filter {
-            seenProducts.insert($0).inserted
-        }
-        let products = Array(deduplicatedProducts.prefix(maximumProductCount))
-
-        return VisibleProductPriceResult(
-            appStoreID: appStoreID,
-            storefrontCode: storefront,
-            products: products,
-            observedAt: observedAt,
-            isPotentiallyIncomplete: true,
-            isTruncated: deduplicatedProducts.count > maximumProductCount
-        )
     }
 
     private static func request(
         appStoreID: Int64,
         storefrontCode: String
     ) throws -> URLRequest {
+        // Asks for the English page, because a purchase then has the same name in every country.
+        // The prices stay those of the country, written the way Apple writes them there.
         guard let url = URL(
-            string: "https://apps.apple.com/\(storefrontCode)/app/id\(appStoreID)"
+            string: "https://apps.apple.com/\(storefrontCode)/app/id\(appStoreID)?l=en"
         ) else {
             throw VisibleProductPricingError.malformedResponse
         }
@@ -167,144 +131,6 @@ actor VisibleProductPricingService {
             forHTTPHeaderField: "Accept"
         )
         return request
-    }
-
-    private static func products(
-        in annotation: [String: Any]
-    ) throws -> [VisibleProductPrice] {
-        var products: [VisibleProductPrice] = []
-        if let items = annotation["items"] as? [[String: Any]] {
-            for item in items {
-                guard let rawPairs = item["textPairs"] else { continue }
-                guard let pairs = rawPairs as? [Any] else {
-                    throw VisibleProductPricingError.malformedResponse
-                }
-
-                for rawPair in pairs {
-                    guard let pair = rawPair as? [Any],
-                          pair.count == 2,
-                          let name = stringValue(pair[0]),
-                          let displayPrice = stringValue(pair[1]) else {
-                        throw VisibleProductPricingError.malformedResponse
-                    }
-                    products.append(
-                        VisibleProductPrice(
-                            name: name,
-                            displayPrice: displayPrice
-                        )
-                    )
-                }
-            }
-        }
-        if !products.isEmpty {
-            return products
-        }
-
-        for item in annotation["items_V3"] as? [[String: Any]] ?? [] {
-            guard stringValue(item["$kind"]) == "textPair" else { continue }
-            guard let name = stringValue(item["leadingText"]),
-                  let displayPrice = stringValue(item["trailingText"]) else {
-                throw VisibleProductPricingError.malformedResponse
-            }
-            products.append(
-                VisibleProductPrice(
-                    name: name,
-                    displayPrice: displayPrice
-                )
-            )
-        }
-        return products
-    }
-
-    private static func serializedServerData(from html: String) -> String? {
-        let pattern = #"<script[^>]*id=["']serialized-server-data["'][^>]*>(.*?)</script>"#
-        guard let regex = try? NSRegularExpression(
-            pattern: pattern,
-            options: [.dotMatchesLineSeparators]
-        ) else {
-            return nil
-        }
-
-        let range = NSRange(html.startIndex ..< html.endIndex, in: html)
-        guard let match = regex.firstMatch(in: html, range: range),
-              match.numberOfRanges > 1,
-              let captureRange = Range(match.range(at: 1), in: html) else {
-            return nil
-        }
-        return String(html[captureRange])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func collectProductAnnotations(
-        in value: Any,
-        into matches: inout [[String: Any]]
-    ) {
-        guard matches.count < 2 else { return }
-        if let dictionary = value as? [String: Any] {
-            if isProductAnnotation(dictionary) {
-                matches.append(dictionary)
-            }
-            for child in dictionary.values {
-                collectProductAnnotations(in: child, into: &matches)
-                guard matches.count < 2 else { return }
-            }
-        }
-        if let array = value as? [Any] {
-            for child in array {
-                collectProductAnnotations(in: child, into: &matches)
-                guard matches.count < 2 else { return }
-            }
-        }
-    }
-
-    private static func containsAppLockup(
-        in value: Any,
-        appStoreID: Int64
-    ) -> Bool {
-        if let dictionary = value as? [String: Any] {
-            if stringValue(dictionary["$kind"]) == "Lockup",
-               stringValue(dictionary["adamId"]) == String(appStoreID) {
-                return true
-            }
-            return dictionary.values.contains {
-                containsAppLockup(in: $0, appStoreID: appStoreID)
-            }
-        }
-        if let array = value as? [Any] {
-            return array.contains {
-                containsAppLockup(in: $0, appStoreID: appStoreID)
-            }
-        }
-        return false
-    }
-
-    private static func isProductAnnotation(
-        _ dictionary: [String: Any]
-    ) -> Bool {
-        guard stringValue(dictionary["$kind"]) == "Annotation" else {
-            return false
-        }
-        let hasLegacyPairs = (dictionary["items"] as? [[String: Any]])?
-            .contains { $0["textPairs"] is [Any] } == true
-        let hasV3Pairs = (dictionary["items_V3"] as? [[String: Any]])?
-            .contains { stringValue($0["$kind"]) == "textPair" } == true
-        return hasLegacyPairs || hasV3Pairs
-    }
-
-    private static func htmlDecoded(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#34;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&amp;", with: "&")
-    }
-
-    private static func stringValue(_ value: Any?) -> String? {
-        guard let value = value as? String else { return nil }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 
     private static func validatedStorefrontCode(

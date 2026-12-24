@@ -4,6 +4,8 @@ import SwiftUI
 struct PopularityBar: View {
     let value: Int?
     var source = "Apple Ads"
+    /// The tooltip when there is no value.
+    var reason = ""
 
     private let trackWidth: CGFloat = 48
 
@@ -12,6 +14,8 @@ struct PopularityBar: View {
             Text(value.map(String.init) ?? DisplayText.missing)
                 .monospacedDigit()
                 .foregroundStyle(value == nil ? .secondary : .primary)
+                // "100" is a little wider than its place.
+                .fixedSize()
                 .frame(width: 24, alignment: .leading)
 
             if let value {
@@ -28,6 +32,7 @@ struct PopularityBar: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(value.map { "Popularity \($0) out of 100" } ?? "No popularity")
-        .help(value.map { "Popularity \($0) of 100, from \(source)" } ?? "")
+        .accessibilityAddTraits(.isStaticText)
+        .help(value.map { "Popularity \($0) of 100, from \(source)" } ?? reason)
     }
 }

@@ -2,6 +2,7 @@ import AppleAdsClient
 import Foundation
 import HTTPTypes
 import OpenAPIRuntime
+import Synchronization
 
 struct AppleAdsPlatformAccount: Codable, Equatable, Identifiable, Sendable {
     let id: Int64
@@ -35,6 +36,13 @@ struct AppleAdsPlatformCampaignSummary: Codable, Equatable, Identifiable, Sendab
     let displayStatus: String?
     let promotedObjectID: String?
     let modifiedAt: Date?
+}
+
+/// Some of the campaigns of an ad account, and how many it has in total.
+struct AppleAdsPlatformCampaignPage: Equatable, Sendable {
+    let campaigns: [AppleAdsPlatformCampaignSummary]
+    /// Nil when Apple did not say it.
+    let totalCount: Int?
 }
 
 struct AppleAdsSearchTermPopularity: Codable, Equatable, Identifiable, Sendable {
@@ -71,6 +79,12 @@ struct AppleAdsKeywordSuggestion: Codable, Equatable, Sendable {
 struct AppleAdsSearchTermPopularityWindow: Codable, Equatable, Sendable {
     let start: String
     let end: String
+
+    /// The latest weeks that Apple has already published. A week ends on Saturday
+    /// and comes out on the Monday after it, at 07:00 UTC.
+    static func publishedWeeks(asOf date: Date, weekCount: Int) -> AppleAdsSearchTermPopularityWindow {
+        recentCompletedWeeks(asOf: date.addingTimeInterval(-31 * 60 * 60), weekCount: weekCount)
+    }
 
     static func recentCompletedWeeks(
         asOf date: Date,
@@ -154,6 +168,13 @@ protocol AppleAdsPlatformAPI: Sendable {
         limit: Int
     ) async throws -> [AppleAdsPlatformCampaignSummary]
 
+    /// The campaigns after the first `offset` ones, those that changed last first.
+    func campaignPage(
+        using credentials: AppleAdsCredentials,
+        offset: Int,
+        limit: Int
+    ) async throws -> AppleAdsPlatformCampaignPage
+
     func searchTermPopularity(
         for searchTerms: [String],
         countryOrRegion: String,
@@ -171,12 +192,29 @@ protocol AppleAdsPlatformAPI: Sendable {
     ) async throws -> [AppleAdsKeywordSuggestion]
 }
 
+extension AppleAdsPlatformAPI {
+    /// For stand-ins that have all their campaigns at hand.
+    func campaignPage(
+        using credentials: AppleAdsCredentials,
+        offset: Int,
+        limit: Int
+    ) async throws -> AppleAdsPlatformCampaignPage {
+        let campaigns = try await listCampaigns(using: credentials, limit: .max)
+        return AppleAdsPlatformCampaignPage(
+            campaigns: Array(campaigns.dropFirst(offset).prefix(limit)),
+            totalCount: campaigns.count
+        )
+    }
+}
+
 /// Sends generated client requests through the provider pipeline, so Platform API
 /// calls share its pacing, retry, and refresh observation behavior.
 struct AppleAdsHTTPClientTransport: ClientTransport {
     private static let maximumRequestBodyBytes = 5_000_000
 
     let httpClient: any HTTPClient
+    /// Gets every answer that is not a success. The generated client does not pass on its status.
+    var didFail: @Sendable (AppleAdsFailedResponse) -> Void = { _ in }
 
     func send(
         _ request: HTTPRequest,
@@ -191,6 +229,9 @@ struct AppleAdsHTTPClientTransport: ClientTransport {
         let (data, response) = try await httpClient.data(for: urlRequest)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw OpenASOError.unexpectedResponse
+        }
+        if !(200 ..< 300).contains(httpResponse.statusCode) {
+            didFail(AppleAdsFailedResponse(statusCode: httpResponse.statusCode, body: data))
         }
         return (Self.response(from: httpResponse), HTTPBody(data))
     }
@@ -227,6 +268,26 @@ struct AppleAdsHTTPClientTransport: ClientTransport {
             status: HTTPResponse.Status(code: response.statusCode),
             headerFields: headerFields
         )
+    }
+}
+
+/// An answer from Apple Ads that is not a success.
+struct AppleAdsFailedResponse: CustomStringConvertible, Equatable, Sendable {
+    let statusCode: Int
+    /// What Apple writes about it.
+    let message: String?
+
+    init(statusCode: Int, body: Data) {
+        self.statusCode = statusCode
+        let decoder = JSONDecoder()
+        let error = (try? decoder.decode(Components.Schemas.ErrorResponse.self, from: body))?.error
+            ?? (try? decoder.decode(Components.Schemas._Error.self, from: body))
+        let messages = [error?.message] + (error?.details ?? []).map(\.message)
+        message = messages.compactMap { $0?.nilIfEmpty }.joined(separator: " ").nilIfEmpty ?? error?.code
+    }
+
+    var description: String {
+        "HTTP \(statusCode)" + (message.map { ": \($0)" } ?? "")
     }
 }
 
@@ -340,7 +401,7 @@ struct OfficialAppleAdsPlatformAPI: AppleAdsPlatformAPI {
 
             guard !accounts.isEmpty else {
                 throw OpenASOError.providerUnavailable(
-                    "Apple Ads credentials were accepted, but no accessible ad accounts were returned."
+                    "Your key works, but it can't open an ad account. Give its API user a role in Apple Ads."
                 )
             }
 
@@ -371,26 +432,35 @@ struct OfficialAppleAdsPlatformAPI: AppleAdsPlatformAPI {
         }
         let resolvedCredentials = try await credentialsWithAccount(credentials)
         let accountID = try requiredAdAccountID(from: resolvedCredentials)
-        let pageLimit = Int32(max(1, min(limit, 1_000)))
+        let limit = max(1, min(limit, 1_000))
 
         return try await perform(credentials: resolvedCredentials) { client in
-            let output = try await client.searchApps(
-                query: .init(
-                    query: normalizedQuery?.nilIfEmpty,
-                    returnOwnedApps: true,
-                    limit: pageLimit
-                ),
-                headers: .init(xApContext: XApContext(adAccountID: accountID).rawValue)
-            )
-            let payload = try output.ok.body.json
-            return payload.value2.result.map {
-                AppleAdsPromotedApp(
-                    adamId: $0.adamId,
-                    appName: $0.appName,
-                    developerName: $0.developerName,
-                    countryOrRegionCodes: $0.countryOrRegionCodes
+            var apps: [AppleAdsPromotedApp] = []
+            // Apple may send fewer apps at once than asked for.
+            while apps.count < limit {
+                try Task.checkCancellation()
+                let output = try await client.searchApps(
+                    query: .init(
+                        query: normalizedQuery?.nilIfEmpty,
+                        returnOwnedApps: true,
+                        offset: apps.isEmpty ? nil : Int32(apps.count),
+                        limit: Int32(limit - apps.count)
+                    ),
+                    headers: .init(xApContext: XApContext(adAccountID: accountID).rawValue)
                 )
+                let payload = try output.ok.body.json
+                apps += payload.value2.result.map {
+                    AppleAdsPromotedApp(
+                        adamId: $0.adamId,
+                        appName: $0.appName,
+                        developerName: $0.developerName,
+                        countryOrRegionCodes: $0.countryOrRegionCodes
+                    )
+                }
+                let totalCount = payload.value1.pagination?.totalCount ?? Int64(apps.count)
+                if payload.value2.result.isEmpty || apps.count >= totalCount { break }
             }
+            return apps
         }
     }
 
@@ -398,6 +468,14 @@ struct OfficialAppleAdsPlatformAPI: AppleAdsPlatformAPI {
         using credentials: AppleAdsCredentials,
         limit: Int = 100
     ) async throws -> [AppleAdsPlatformCampaignSummary] {
+        try await campaignPage(using: credentials, offset: 0, limit: limit).campaigns
+    }
+
+    func campaignPage(
+        using credentials: AppleAdsCredentials,
+        offset: Int,
+        limit: Int
+    ) async throws -> AppleAdsPlatformCampaignPage {
         let credentials = try await credentialsWithAccount(try validated(credentials))
         let accountID = try requiredAdAccountID(from: credentials)
         let pageSize = Int32(max(1, min(limit, 1_000)))
@@ -407,12 +485,15 @@ struct OfficialAppleAdsPlatformAPI: AppleAdsPlatformAPI {
                 headers: .init(xApContext: XApContext(adAccountID: accountID).rawValue),
                 body: .json(.init(
                     sorting: [.init(field: "modificationTime", order: .desc)],
-                    pagination: .init(pageSize: pageSize, offset: 0, fetchTotalCount: true)
+                    pagination: .init(pageSize: pageSize, offset: Int32(offset), fetchTotalCount: true)
                 ))
             )
             let payload = try output.ok.body.json
             let encodedObjects = try JSONEncoder().encode(payload.value1.result ?? [])
-            return try Self.campaignSummaries(fromEncodedObjects: encodedObjects)
+            return AppleAdsPlatformCampaignPage(
+                campaigns: try Self.campaignSummaries(fromEncodedObjects: encodedObjects),
+                totalCount: payload.value1.pagination?.totalCount.map(Int.init)
+            )
         }
     }
 
@@ -609,10 +690,15 @@ struct OfficialAppleAdsPlatformAPI: AppleAdsPlatformAPI {
             )
         )
 
+        let failedResponse = Mutex<AppleAdsFailedResponse?>(nil)
+        let transport = AppleAdsHTTPClientTransport(httpClient: httpClient) { response in
+            failedResponse.withLock { $0 = response }
+        }
+
         do {
             return try await AppleAdsClient.withClient(
                 configuration: configuration,
-                transport: AppleAdsHTTPClientTransport(httpClient: httpClient),
+                transport: transport,
                 body: operation
             )
         } catch let error as OpenASOError {
@@ -621,11 +707,34 @@ struct OfficialAppleAdsPlatformAPI: AppleAdsPlatformAPI {
             if Task.isCancelled {
                 throw CancellationError()
             }
-            throw OpenASOError.providerUnavailable(
-                "Apple Ads Platform API: \(error.localizedDescription)"
-            )
+            throw Self.openASOError(for: error, failedResponse: failedResponse.withLock { $0 })
         }
     }
+
+    /// Tells an offline Mac and too many requests from everything else, which keeps its technical text.
+    static func openASOError(
+        for error: any Error,
+        failedResponse: AppleAdsFailedResponse? = nil
+    ) -> OpenASOError {
+        let details: String
+        switch (error as? ClientError)?.underlyingError ?? error {
+        case let error as OpenASOError:
+            return error
+        case let error as URLError:
+            return .map(error)
+        case let error as AppleAdsAuthError:
+            // Nobody looked at the key yet when the request for it did not get through.
+            if error.message.hasPrefix("Network error") { return .networkUnavailable }
+            details = error.description
+        case let error:
+            if failedResponse?.statusCode == 429 { return .rateLimited }
+            details = failedResponse?.description ?? error.localizedDescription
+        }
+        return .providerUnavailable("\(technicalErrorPrefix)\(details)")
+    }
+
+    /// Starts the texts that come from Apple's client or server.
+    static let technicalErrorPrefix = "Apple Ads Platform API: "
 
     private static func uniqueSearchTerms(_ searchTerms: [String]) -> [String] {
         var seen: Set<String> = []

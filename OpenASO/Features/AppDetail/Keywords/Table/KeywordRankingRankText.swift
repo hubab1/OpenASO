@@ -34,8 +34,8 @@ enum KeywordRankingRankText: Equatable {
         }
     }
 
+    var full: String { addition.isEmpty ? main : "\(main) \(addition)" }
+
     /// For the menu of the checks.
-    var short: String {
-        self == .notRanked ? main : "\(main) \(addition)".trimmingCharacters(in: .whitespaces)
-    }
+    var short: String { self == .notRanked ? main : full }
 }

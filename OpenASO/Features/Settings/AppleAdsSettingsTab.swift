@@ -10,45 +10,39 @@ struct AppleAdsSettingsTab: View {
 
     @State private var showsWebAccess = false
     @State private var lacksPopularity = false
+    @State private var scrollPosition = ScrollPosition()
 
     static let guideURL = URL(string: "https://openaso.thirdtechapps.com/docs/guides/apple-ads")!
 
-    private enum Place {
-        case top
-        case webAccess
-    }
-
     var body: some View {
-        ScrollViewReader { proxy in
-            SettingsPage {
-                Section {
-                    statusRows
-                    if source == .none {
-                        SettingsStatusRow(AppleAdsSettingsStatus.paymentNote(isConnected: false))
-                    } else if lacksPopularity {
-                        SettingsStatusRow(AppleAdsSettingsStatus.paymentNote(isConnected: true)) { guideLink }
-                    }
+        SettingsPage {
+            Section {
+                statusRows
+                if source == .none {
+                    SettingsStatusRow(AppleAdsSettingsStatus.paymentNote(isConnected: false))
+                } else if lacksPopularity {
+                    SettingsStatusRow(AppleAdsSettingsStatus.paymentNote(isConnected: true)) { guideLink }
                 }
-                .id(Place.top)
-
-                AppleAdsKeySection(key: key, showsSteps: source == .none)
-
-                AppleAdsWebAccessSection(
-                    access: webAccess,
-                    hasKey: source == .key,
-                    showsStatus: source != .webAccess,
-                    isExpanded: $showsWebAccess
-                )
-                .id(Place.webAccess)
             }
-            .onChange(of: requestedPlace, initial: true) {
-                guard let place = requestedPlace, place.tab == .appleAds else { return }
-                requestedPlace = nil
-                // Only a key puts the sign-in below the fold. Without one, both ways or the sign-in come first.
-                let isBelow = place == .webSession && source == .key
-                if isBelow { showsWebAccess = true }
-                withAnimation { proxy.scrollTo(isBelow ? Place.webAccess : .top, anchor: .top) }
-            }
+
+            AppleAdsKeySection(key: key, showsSteps: source == .none)
+
+            AppleAdsWebAccessSection(
+                access: webAccess,
+                hasKey: source == .key,
+                showsStatus: source != .webAccess,
+                isExpanded: $showsWebAccess
+            )
+        }
+        .scrollPosition($scrollPosition)
+        .onChange(of: requestedPlace, initial: true) {
+            guard let place = requestedPlace, place.tab == .appleAds else { return }
+            requestedPlace = nil
+            // Only a key puts the sign-in below the fold. Without one, both ways or the sign-in come first.
+            let isBelow = place == .webSession && source == .key
+            if isBelow { showsWebAccess = true }
+            // Going to an edge respects the toolbar. Going to a view would put it under the toolbar.
+            withAnimation { scrollPosition.scrollTo(edge: isBelow ? .bottom : .top) }
         }
         .onAppear {
             webAccess.load(from: services)

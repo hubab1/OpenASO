@@ -37,10 +37,9 @@ struct KeywordRankingTableRow: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// For the search field above the list.
+    /// For the search field above the list. It only looks at what the row shows, so that every result explains itself.
     func matches(_ searchText: String) -> Bool {
         let searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return searchText.isEmpty
-            || [name, detail, sellerName].contains { $0.localizedStandardContains(searchText) }
+        return searchText.isEmpty || [name, detail].contains { $0.localizedStandardContains(searchText) }
     }
 }

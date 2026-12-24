@@ -7,6 +7,9 @@ struct KeywordResearchCopyKeywordList: View {
     let appName: String
 
     @State private var selectedRows = Set<KeywordResearchProjectCopyItem.ID>()
+    /// Rows are narrower than the list when macOS always shows scroll bars.
+    @State private var rowWidth: CGFloat?
+    @FocusState private var isFocused: Bool
 
     private var showsPopularity: Bool {
         model.preview?.items.contains { $0.popularity != nil } ?? false
@@ -15,6 +18,9 @@ struct KeywordResearchCopyKeywordList: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .frame(width: rowWidth)
+                // Without the 0, the header would widen the list, and the wider rows the header, without end.
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 8)
                 .padding(.trailing, 10)
                 .frame(height: 28)
@@ -28,6 +34,7 @@ struct KeywordResearchCopyKeywordList: View {
                     }) {
                         CopyKeywordRow(item: item, showsPopularity: showsPopularity)
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
                 }
                 if !model.existingKeywords.isEmpty {
                     Text("Already in \(appName)")
@@ -37,16 +44,22 @@ struct KeywordResearchCopyKeywordList: View {
                         .listRowSeparator(.hidden, edges: .top)
                         .selectionDisabled()
                     ForEach(model.existingKeywords) { item in
-                        CopyKeywordRow(item: item, showsPopularity: showsPopularity)
-                            .padding(.leading, CopyKeywordRow.tickBoxWidth + CopyKeywordRow.tickBoxSpacing)
-                            .accessibilityElement(children: .combine)
+                        HStack(alignment: .firstTextBaseline, spacing: CopyKeywordRow.tickBoxSpacing) {
+                            // Takes the place of a tick box. Its width depends on the version of macOS.
+                            Toggle("", isOn: .constant(false)).labelsHidden().hidden()
+                            CopyKeywordRow(item: item, showsPopularity: showsPopularity)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
                     }
                     .selectionDisabled()
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .focused($isFocused)
             .onKeyPress(.space, action: tickSelectedRows)
+            .onAppear { isFocused = true }
         }
         .inputBox()
     }
@@ -93,7 +106,6 @@ struct KeywordResearchCopyKeywordList: View {
 }
 
 private struct CopyKeywordRow: View {
-    static let tickBoxWidth: CGFloat = 16
     static let tickBoxSpacing: CGFloat = 5
     static let spacing: CGFloat = 12
     static let popularityWidth: CGFloat = 84

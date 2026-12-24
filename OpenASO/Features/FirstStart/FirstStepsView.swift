@@ -1,48 +1,29 @@
 import AppKit
 import SwiftUI
 
-/// Leads to the first ranks in three steps. The main window shows it while there is no app. The Keywords page
-/// can show it for an app that has no keywords yet, and until the first ranks are there.
+/// Leads to the first ranks in three steps. The main window shows it while there is no app, the Keywords page while
+/// its app has no keywords.
 struct FirstStepsView: View {
     @Environment(AppServices.self) private var services
     @Environment(MainNavigation.self) private var navigation
     @Environment(\.openSettings) private var openSettings
 
-    private let app: TrackedApp?
-    private let steps: FirstSteps
-    private let check: FirstCheck
-    private let addApp: () -> Void
-    private let addKeywords: () -> Void
-    private let refresh: () -> Void
+    private let app: AppDetailRefreshAppSnapshot?
+    private let active: FirstStep
+    private let perform: () -> Void
 
-    /// While there is no app. Only the first step has a button then.
+    /// While there is no app.
     init(addApp: @escaping () -> Void) {
         app = nil
-        steps = .start
-        check = .notStarted
-        self.addApp = addApp
-        addKeywords = {}
-        refresh = {}
+        active = .findApp
+        perform = addApp
     }
 
-    /// For an app without keywords, or without ranks.
-    ///
-    /// - Parameters:
-    ///   - addKeywords: Opens "Add Keywords".
-    ///   - refresh: Checks the ranks of all keywords.
-    init(
-        app: TrackedApp,
-        steps: FirstSteps,
-        check: FirstCheck,
-        addKeywords: @escaping () -> Void,
-        refresh: @escaping () -> Void
-    ) {
+    /// While the app has no keywords.
+    init(app: AppDetailRefreshAppSnapshot, addKeywords: @escaping () -> Void) {
         self.app = app
-        self.steps = steps
-        self.check = check
-        addApp = {}
-        self.addKeywords = addKeywords
-        self.refresh = refresh
+        active = .addKeywords
+        perform = addKeywords
     }
 
     var body: some View {
@@ -51,7 +32,11 @@ struct FirstStepsView: View {
                 page(isCompact: false)
                 page(isCompact: true)
                 page(isCompact: true, showsIcon: false)
-                ScrollView { page(isCompact: true, showsIcon: false) }
+                ScrollView {
+                    // Without the full width, everything wider than the title is cut off.
+                    page(isCompact: true, showsIcon: false)
+                        .frame(maxWidth: .infinity)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -73,7 +58,7 @@ struct FirstStepsView: View {
             )
 
             VStack(alignment: .leading, spacing: isCompact ? 12 : 24) {
-                FirstStepRow(step: .findApp, state: steps.state(of: .findApp)) {
+                FirstStepRow(step: .findApp, active: active) {
                     if let app {
                         HStack(spacing: 6) {
                             AppIconView(appStoreID: app.appStoreID, size: 18, cornerRadius: 4)
@@ -85,33 +70,23 @@ struct FirstStepsView: View {
                             text: "Search by name or paste an App Store link.",
                             button: "Add App",
                             systemImage: "plus",
-                            perform: addApp
+                            perform: perform
                         )
                     }
                 }
 
-                FirstStepRow(step: .addKeywords, state: steps.state(of: .addKeywords)) {
-                    switch steps.state(of: .addKeywords) {
-                    case .done:
-                        Text(DisplayText.count(steps.keywordCount, "keyword"))
-                            .foregroundStyle(.caption)
-                    case .active:
+                FirstStepRow(step: .addKeywords, active: active) {
+                    if active == .addKeywords {
                         FirstStepAction(
                             text: "Words people type to find apps like yours.",
                             button: "Add Keywords",
                             systemImage: "plus",
-                            perform: addKeywords
+                            perform: perform
                         )
-                    case .later:
-                        EmptyView()
                     }
                 }
 
-                FirstStepRow(step: .seeRanks, state: steps.state(of: .seeRanks)) {
-                    if steps.active == .seeRanks {
-                        FirstCheckView(check: check, refresh: refresh)
-                    }
-                }
+                FirstStepRow(step: .seeRanks, active: active) {}
 
                 hint
                     .padding(.top, isCompact ? 2 : 15)
@@ -175,8 +150,8 @@ private struct FirstStepsTitle: View {
 
 /// A tick or a number, the name of the step, and below it what the step needs or has.
 private struct FirstStepRow<Content: View>: View {
-    let step: FirstSteps.Step
-    let state: FirstSteps.State
+    let step: FirstStep
+    let active: FirstStep
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -200,6 +175,10 @@ private struct FirstStepRow<Content: View>: View {
         }
     }
 
+    private var state: FirstStep.State {
+        step.state(whileDoing: active)
+    }
+
     private var symbol: String {
         switch state {
         case .done: "checkmark.circle.fill"
@@ -217,7 +196,7 @@ private struct FirstStepRow<Content: View>: View {
     }
 
     private var accessibilityLabel: String {
-        let name = "Step \(step.rawValue) of \(FirstSteps.Step.allCases.count), \(step.title)"
+        let name = "Step \(step.rawValue) of \(FirstStep.allCases.count), \(step.title)"
         return switch state {
         case .done: "\(name), done"
         case .active: "\(name), next"
@@ -226,7 +205,7 @@ private struct FirstStepRow<Content: View>: View {
     }
 }
 
-private extension FirstSteps.Step {
+private extension FirstStep {
     var title: String {
         switch self {
         case .findApp: "Find your app"
@@ -236,7 +215,7 @@ private extension FirstSteps.Step {
     }
 }
 
-/// What the active step is about, and the button for it.
+/// What the active step is about, and the one purple button of the page.
 private struct FirstStepAction: View {
     let text: String
     let button: String
@@ -247,52 +226,10 @@ private struct FirstStepAction: View {
         VStack(alignment: .leading, spacing: 11) {
             Text(text)
                 .foregroundStyle(.caption)
-            FirstStepButton(title: button, systemImage: systemImage, perform: perform)
-        }
-    }
-}
-
-/// The one purple button of the page.
-private struct FirstStepButton: View {
-    let title: String
-    let systemImage: String
-    let perform: () -> Void
-
-    var body: some View {
-        Button(title, systemImage: systemImage, action: perform)
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .keyboardShortcut(.defaultAction)
-    }
-}
-
-private struct FirstCheckView: View {
-    let check: FirstCheck
-    let refresh: () -> Void
-
-    var body: some View {
-        switch check {
-        case .notStarted:
-            FirstStepAction(
-                text: "Not checked yet.",
-                button: "Refresh Now",
-                systemImage: "arrow.clockwise",
-                perform: refresh
-            )
-        case .running(let completed, let total):
-            ProgressView(value: Double(completed), total: Double(max(completed, total, 1))) {
-                Text(completed == 0
-                    ? "Checking \(DisplayText.count(total, "keyword"))…"
-                    : "\(completed.formatted()) of \(DisplayText.count(total, "keyword")) checked")
-                    .foregroundStyle(.caption)
-            }
-            .frame(width: 240)
-        case .failed(let error):
-            VStack(alignment: .leading, spacing: 11) {
-                MessageRow(error: error)
-                    .frame(width: 340)
-                FirstStepButton(title: "Try Again", systemImage: "arrow.clockwise", perform: refresh)
-            }
+            Button(button, systemImage: systemImage, action: perform)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
         }
     }
 }
@@ -337,19 +274,13 @@ private struct FirstStepsBackground: View {
 }
 
 #Preview("First Steps of an App") {
-    let container = OpenASOPreviewContainer { context in
-        let app = TrackedApp(
-            appStoreID: 6739429409, bundleID: nil, name: "Granola - AI Meeting Notes", sellerName: nil, defaultPlatform: .iphone)
-        context.insert(app)
-        return app
-    }
     FirstStepsView(
-        app: container.seedData,
-        steps: FirstSteps(keywordCount: 36, checkedKeywordCount: 0),
-        check: .running(completed: 12, total: 36),
-        addKeywords: {},
-        refresh: {}
+        app: AppDetailRefreshAppSnapshot(
+            appStoreID: 6739429409, bundleID: nil, name: "Granola - AI Meeting Notes", subtitle: nil,
+            sellerName: nil, defaultPlatform: .iphone
+        ),
+        addKeywords: {}
     )
-    .openASOPreviewEnvironment(container)
+    .openASOPreviewEnvironment(OpenASOPreviewContainer { _ in })
     .frame(width: 760, height: 720)
 }

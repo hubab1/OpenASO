@@ -488,7 +488,7 @@ struct RefreshObservabilityTests {
     }
 
     @Test
-    func appDetailMissingPlatformCredentialsRecordsPerTrackFailuresWithoutRewritingRankingOutcomes() async throws {
+    func aRefreshWithoutAppleAdsSucceedsWithoutPopularity() async throws {
         let httpClient = RankingAndExpiredAppleAdsHTTPClient()
         let session = AppleAdsWebSession(
             cookieHeader: "cookie=value; XSRF-TOKEN-CM=token",
@@ -518,15 +518,11 @@ struct RefreshObservabilityTests {
 
         #expect(result.keywordOutcomes.count == 3)
         #expect(result.keywordOutcomes.allSatisfy { $0.error == nil })
-        #expect(
-            result.firstError?.localizedDescription
-                == "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.anyConnectionRequired)"
-        )
+        #expect(result.firstError == nil)
         #expect(rankings.attemptedCount == 3)
         #expect(rankings.failureCount == 0)
-        #expect(metrics.attemptedCount == 3)
-        #expect(metrics.failureCount == 3)
-        #expect(summary.result == .partialFailure)
+        #expect(metrics.failureCount == 0)
+        #expect(summary.result == .success)
         // The fixture returns iTunes JSON for both ranking hosts, so every
         // web parse fails safely and falls back to the iTunes provider.
         #expect(await httpClient.rankingRequestCount() == 6)

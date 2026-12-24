@@ -14,39 +14,52 @@ struct MessageRow: View {
 
     struct Action {
         let title: String
+        let isEnabled: Bool
         let perform: () -> Void
 
-        init(_ title: String, perform: @escaping () -> Void) {
+        init(_ title: String, isEnabled: Bool = true, perform: @escaping () -> Void) {
             self.title = title
+            self.isEnabled = isEnabled
             self.perform = perform
         }
 
-        static func tryAgain(_ perform: @escaping () -> Void) -> Action {
-            Action("Try Again", perform: perform)
+        static func tryAgain(isEnabled: Bool = true, _ perform: @escaping () -> Void) -> Action {
+            Action("Try Again", isEnabled: isEnabled, perform: perform)
         }
     }
 
     private let kind: Kind
     private let text: ErrorText
+    private let note: String?
     private let action: Action?
     private let otherAction: Action?
+    private let closeTitle: String
     private let close: (() -> Void)?
 
     @State private var showsDetails = false
 
+    /// - Parameters:
+    ///   - note: A sentence in grey behind the message that says why it is so.
+    ///   - closeTitle: What closing the row means, when it does more than that.
     init(
-        _ kind: Kind, _ message: String, details: String? = nil, action: Action? = nil, otherAction: Action? = nil,
-        close: (() -> Void)? = nil
+        _ kind: Kind, _ message: String, note: String? = nil, details: String? = nil,
+        action: Action? = nil, otherAction: Action? = nil,
+        closeTitle: String = "Close", close: (() -> Void)? = nil
     ) {
         self.kind = kind
         text = ErrorText(message, details: details)
+        self.note = note
         self.action = action
         self.otherAction = otherAction
+        self.closeTitle = closeTitle
         self.close = close
     }
 
-    init(_ kind: Kind = .failed, error: ErrorText, action: Action? = nil, close: (() -> Void)? = nil) {
-        self.init(kind, error.message, details: error.details, action: action, close: close)
+    init(
+        _ kind: Kind = .failed, error: ErrorText, action: Action? = nil,
+        closeTitle: String = "Close", close: (() -> Void)? = nil
+    ) {
+        self.init(kind, error.message, details: error.details, action: action, closeTitle: closeTitle, close: close)
     }
 
     var body: some View {
@@ -57,7 +70,7 @@ struct MessageRow: View {
                 .accessibilityLabel(kind.accessibilityLabel)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(text.message)
+                message
                 if showsDetails, let details = text.details {
                     Text(details).captionText()
                 }
@@ -65,9 +78,7 @@ struct MessageRow: View {
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             // Without it the smallest size of a page has one letter in each line, and the window grows to that height.
-            .frame(minWidth: 200, alignment: .leading)
-
-            Spacer(minLength: 0)
+            .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
 
             if text.details != nil {
                 Button(showsDetails ? "Hide Details" : "Details") { showsDetails.toggle() }
@@ -76,19 +87,21 @@ struct MessageRow: View {
             if let otherAction {
                 Button(otherAction.title, action: otherAction.perform)
                     .controlSize(.small)
+                    .disabled(!otherAction.isEnabled)
             }
             if let action {
                 Button(action.title, action: action.perform)
                     .controlSize(.small)
+                    .disabled(!action.isEnabled)
             }
             if let close {
-                Button("Close", systemImage: "xmark", action: close)
+                Button(closeTitle, systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly)
                     .imageScale(.small)
                     .foregroundStyle(.secondary)
                     .iconHitArea()
                     .buttonStyle(.plain)
-                    .help("Close")
+                    .help(closeTitle)
             }
         }
         .accessibilityElement(children: .contain)
@@ -97,6 +110,11 @@ struct MessageRow: View {
                 AccessibilityNotification.Announcement(text.message).post()
             }
         }
+    }
+
+    private var message: Text {
+        guard let note else { return Text(text.message) }
+        return Text("\(text.message)  \(Text(note).foregroundStyle(.secondary))")
     }
 }
 

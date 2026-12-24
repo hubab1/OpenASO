@@ -228,7 +228,8 @@ final class KeywordMetricsService: Sendable {
             return AppleAdsPopularityResolution(
                 scores: officialScores,
                 sources: officialSources,
-                missingTermErrorMessage: AppleAdsWebSessionExpiredError.message
+                missingTermErrorMessage: AppleAdsWebSessionExpiredError.message,
+                needsNewSignIn: true
             )
         case .unconfigured:
             return AppleAdsPopularityResolution(
@@ -259,7 +260,8 @@ final class KeywordMetricsService: Sendable {
             return AppleAdsPopularityResolution(
                 scores: officialScores,
                 sources: officialSources,
-                missingTermErrorMessage: OpenASOError.map(error).localizedDescription
+                missingTermErrorMessage: OpenASOError.map(error).localizedDescription,
+                needsNewSignIn: error is AppleAdsWebSessionExpiredError
             )
         }
     }
@@ -343,6 +345,16 @@ final class KeywordMetricsService: Sendable {
                 webSession: webSession
             )
         )
+    }
+
+    /// What a refresh without credentials for the Platform API can use.
+    @MainActor
+    private func popularityAccess() -> PopularityAccess {
+        guard let webSession = webSessionStore.recoverSessionIfNeeded(), webSession.isComplete else {
+            return .notConnected
+        }
+        guard !webSessionStore.requiresReconnect(for: webSession) else { return .signInExpired }
+        return settingsStore.popularityContextAppStoreID == nil ? .noAppWithCampaign : .available
     }
 
     /// Applies fetched evidence to shared query metrics without touching
@@ -549,6 +561,8 @@ final class KeywordMetricsService: Sendable {
         )).outcomes
     }
 
+    /// Without a connection to Apple Ads every keyword is skipped. A sign-in
+    /// that has expired is one error of the batch, not one for each keyword.
     func refreshMetricsBatch(
         for trackIdentityKeys: [String],
         using modelStore: BackgroundModelStore,
@@ -613,7 +627,7 @@ final class KeywordMetricsService: Sendable {
         try Task.checkCancellation()
 
         var outcomes: [KeywordMetricsRefreshOutcome] = []
-        let batchErrors: [KeywordMetricsBatchError] = []
+        var batchErrors: [KeywordMetricsBatchError] = []
         var tracksNeedingPopularity: [KeywordMetricsRefreshCandidate] = []
         let totalCount = candidates.count
         var completedCount = 0
@@ -650,9 +664,27 @@ final class KeywordMetricsService: Sendable {
             return KeywordMetricsRefreshBatchResult(outcomes: outcomes, batchErrors: batchErrors)
         }
 
-        for group in storefrontGroups {
+        func skip(_ candidates: some Collection<KeywordMetricsRefreshCandidate>) async throws {
+            outcomes += candidates.map {
+                KeywordMetricsRefreshOutcome(trackID: $0.trackID, errorMessage: nil, disposition: .skipped)
+            }
+            completedCount += candidates.count
+            await progress?(completedCount, totalCount, failureCount + batchErrors.count)
             try Task.checkCancellation()
-            let storefrontTracks = group.tracks
+        }
+
+        let access = credentials == nil ? await popularityAccess() : .available
+        guard access == .available else {
+            if let error = access.batchError { batchErrors.append(error) }
+            try await skip(tracksNeedingPopularity)
+            return KeywordMetricsRefreshBatchResult(
+                outcomes: outcomes, batchErrors: batchErrors, isConnected: access != .notConnected
+            )
+        }
+
+        for (index, group) in storefrontGroups.enumerated() {
+            try Task.checkCancellation()
+            var storefrontTracks = group.tracks
             let storefrontCode = storefrontTracks.first?.storefront ?? "US"
             let payloads: [KeywordMetricsPayload]
             do {
@@ -662,12 +694,25 @@ final class KeywordMetricsService: Sendable {
                     credentials: credentials,
                     asOf: Date()
                 )
+                if resolution.needsNewSignIn {
+                    if batchErrors.isEmpty { batchErrors.append(.appleAdsSessionExpired) }
+                    let hasScore = { (candidate: KeywordMetricsRefreshCandidate) in
+                        resolution.scores[AppleAdsSearchTermPopularity.normalized(candidate.term)] != nil
+                    }
+                    try await skip(storefrontTracks.filter { !hasScore($0) })
+                    storefrontTracks.removeAll { !hasScore($0) }
+                }
                 payloads = storefrontTracks.map { candidate in
                     Self.makeAppleAdsMetrics(popularityResult: Self.popularityResult(
                         forNormalizedTerm: AppleAdsSearchTermPopularity.normalized(candidate.term),
                         resolution: resolution
                     ))
                 }
+            } catch is AppleAdsWebSessionExpiredError {
+                // The other countries need the same sign-in.
+                batchErrors.append(.appleAdsSessionExpired)
+                try await skip(storefrontGroups[index...].flatMap(\.tracks))
+                break
             } catch {
                 try Task.checkCancellation()
                 if Self.isCancellation(error) {
@@ -696,7 +741,7 @@ final class KeywordMetricsService: Sendable {
                     outcomes.append(outcome)
                     if outcome.disposition == .failed { failureCount += 1 }
                     completedCount += 1
-                    await progress?(completedCount, totalCount, failureCount)
+                    await progress?(completedCount, totalCount, failureCount + batchErrors.count)
                     try Task.checkCancellation()
                 }
             }
@@ -1281,6 +1326,7 @@ struct KeywordMetricsRefreshOutcome: Sendable {
 
 enum KeywordMetricsBatchErrorCode: String, Equatable, Sendable {
     case appleAdsSessionExpired = "apple_ads_session_expired"
+    case appleAdsAppMissing = "apple_ads_app_missing"
 }
 
 struct KeywordMetricsBatchError: Equatable, Sendable {
@@ -1291,11 +1337,18 @@ struct KeywordMetricsBatchError: Equatable, Sendable {
         code: .appleAdsSessionExpired,
         message: AppleAdsWebSessionExpiredError.message
     )
+
+    static let appleAdsAppMissing = KeywordMetricsBatchError(
+        code: .appleAdsAppMissing,
+        message: "Apple Ads found no app with a campaign in your account. Popularity needs one."
+    )
 }
 
 struct KeywordMetricsRefreshBatchResult: Sendable {
     let outcomes: [KeywordMetricsRefreshOutcome]
     let batchErrors: [KeywordMetricsBatchError]
+    /// False when nothing was asked because Apple Ads is not connected.
+    var isConnected = true
 
     static let empty = KeywordMetricsRefreshBatchResult(outcomes: [], batchErrors: [])
 
@@ -1347,10 +1400,27 @@ private enum CampaignManagementAccess: Sendable {
     case unconfigured
 }
 
+private enum PopularityAccess: Sendable {
+    case available
+    case notConnected
+    case signInExpired
+    case noAppWithCampaign
+
+    var batchError: KeywordMetricsBatchError? {
+        switch self {
+        case .available, .notConnected: nil
+        case .signInExpired: .appleAdsSessionExpired
+        case .noAppWithCampaign: .appleAdsAppMissing
+        }
+    }
+}
+
 private struct AppleAdsPopularityResolution: Sendable {
     let scores: [String: Int]
     var sources: [String: String] = [:]
     var missingTermErrorMessage: String? = nil
+    /// Whether the terms without a score wait for a new sign-in.
+    var needsNewSignIn = false
 }
 
 struct KeywordPopularityLookup: Sendable {

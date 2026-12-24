@@ -63,32 +63,49 @@ struct KeywordTrendSparklineView: View {
     }
 }
 
-#Preview("Keyword Trend Sparkline") {
+extension KeywordTrendSparklineView {
+    /// The line of a keyword in the chosen period.
+    init(row: KeywordWorkspaceRow) {
+        self.init(
+            checks: row.trendSnapshots.map { CheckedRank(rank: $0.rank, source: $0.source) },
+            color: Self.color(for: row.movement)
+        )
+    }
+
+    /// A lost keyword is red, whatever its ranks did before.
+    static func color(for movement: KeywordMovement?) -> Color {
+        switch movement {
+        case .up, .new: .positive
+        case .down, .droppedOut: .negative
+        case .same, nil: .secondary
+        }
+    }
+}
+
+#Preview("Trend Lines") {
     VStack(alignment: .leading, spacing: 14) {
-        previewRow("Up", ranks: [24, 23, 23, 22, 20, 16, 11], color: .green)
-        previewRow("Down", ranks: [8, 9, 11, 12, 15, 18, 23], color: .red)
-        previewRow("One place", ranks: [2, 2, 3, 2, 2, 2, 2], color: .secondary)
-        previewRow("Unchanged", ranks: [14, 14, 14, 14, 14, 14, 14], color: .secondary)
-        previewRow("Not found", ranks: [18, 17, nil, nil, 19, nil, 15, 14], color: .green)
-        previewRow("90 checks", ranks: (0 ..< 90).map { 40 - $0 / 3 + $0 % 4 }, color: .green)
-        previewRow("No checks", ranks: [], color: .secondary)
+        previewRow("Up", ranks: [24, 23, 23, 22, 20, 16, 11])
+        previewRow("Down", ranks: [8, 9, 11, 12, 15, 18, 23])
+        previewRow("One place", ranks: [2, 2, 3, 2, 2, 2, 2])
+        previewRow("Unchanged", ranks: [14, 14, 14, 14, 14, 14, 14])
+        previewRow("Not found", ranks: [18, 17, nil, nil, 19, nil, 15, 14])
+        previewRow("Dropped out", ranks: [18, 17, 14, 12, nil, nil])
+        previewRow("90 checks", ranks: (0 ..< 90).map { 40 - $0 / 3 + $0 % 4 })
+        previewRow("No checks", ranks: [])
     }
     .padding(20)
     .frame(width: 260)
 }
 
 @MainActor
-private func previewRow(_ title: String, ranks: [Int?], color: Color) -> some View {
+private func previewRow(_ title: String, ranks: [Int?]) -> some View {
     HStack(spacing: 12) {
         Text(title)
             .font(.caption)
             .foregroundStyle(.secondary)
             .frame(width: 86, alignment: .leading)
 
-        KeywordTrendSparklineView(
-            checks: ranks.map { CheckedRank(rank: $0, source: .appStoreWebFirst(11)) },
-            color: color
-        )
-        .frame(width: 58, height: 22)
+        KeywordTrendSparklineView(row: .preview(title, ranks: ranks))
+            .frame(width: 58, height: 22)
     }
 }

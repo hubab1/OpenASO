@@ -81,4 +81,50 @@ struct DefaultAppResolverTests {
         #expect(results.first?.subtitle == "Documents that stand apart")
         #expect(results.first?.iconURLString == "https://example.com/pages-100.png")
     }
+
+    @Test(arguments: [(AppPlatform.iphone, "software"), (.ipad, "iPadSoftware"), (.mac, "macSoftware")])
+    func searchesForOneDevice(platform: AppPlatform, entity: String) async throws {
+        var addresses: [String] = []
+        let client = MockHTTPClient { request in
+            let url = try #require(request.url)
+            addresses.append(url.absoluteString)
+            return (Data(#"{"results": []}"#.utf8), makeHTTPURLResponse(url: url, statusCode: 200))
+        }
+
+        let apps = try await DefaultAppResolver(httpClient: client)
+            .searchApps(named: "pages", storefrontCode: "de", platform: platform, limit: 25)
+
+        #expect(apps.isEmpty)
+        #expect(addresses == ["https://itunes.apple.com/search?term=pages&entity=\(entity)&country=de&limit=25"])
+    }
+
+    @Test(arguments: [("software", AppPlatform.iphone), ("mac-software", .mac)])
+    func knowsMacAppsByTheirKind(kind: String, platform: AppPlatform) async throws {
+        let resolver = resolver(answer: """
+        {"results": [{"wrapperType": "software", "kind": "\(kind)", "trackId": 1289583905, "trackName": "Pixelmator Pro"}]}
+        """)
+
+        let app = try await resolver.resolve(appStoreID: 1_289_583_905, storefrontCode: "us")
+
+        #expect(app.defaultPlatform == platform)
+    }
+
+    @Test(arguments: [
+        #"{"wrapperType": "artist", "artistType": "Software Artist", "artistName": "Apple", "artistId": 284417353}"#,
+        #"{"wrapperType": "collection", "collectionType": "Album", "collectionName": "Album", "collectionId": 1440857781}"#,
+        #"{"wrapperType": "track", "kind": "song", "trackName": "Song", "trackId": 1440857782}"#,
+    ])
+    func anIDOfADeveloperOrAnAlbumIsNoApp(record: String) async throws {
+        let resolver = resolver(answer: #"{"results": [\#(record)]}"#)
+
+        await #expect(throws: OpenASOError.appNotFound) {
+            try await resolver.resolve(appStoreID: 1_440_857_781, storefrontCode: "us")
+        }
+    }
+
+    private func resolver(answer: String) -> DefaultAppResolver {
+        DefaultAppResolver(httpClient: MockHTTPClient { request in
+            (Data(answer.utf8), makeHTTPURLResponse(url: try #require(request.url), statusCode: 200))
+        })
+    }
 }

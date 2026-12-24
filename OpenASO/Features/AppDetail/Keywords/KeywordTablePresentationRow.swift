@@ -7,25 +7,14 @@ struct KeywordTablePresentationRow: Identifiable, Equatable {
     var chartPlace: Int?
 
     var id: String { row.id }
-    var keywordSortValue: String { row.keywordSortValue }
-    var lastUpdatedSortValue: Date { row.lastUpdatedSortValue }
-    var storefrontSortValue: String { row.storefrontSortValue }
-    var platformSortValue: Int { row.track.platform.tableSortValue }
-    var popularitySortValue: Int { row.popularitySortValue }
-    var positionSortValue: Int { row.positionSortValue }
-    var trendSortValue: Int { row.trendSortValue }
-    var chartSelectionSortValue: Int { chartPlace ?? .max }
-}
 
-private extension AppPlatform {
-    var tableSortValue: Int {
-        switch self {
-        case .iphone:
-            return 0
-        case .ipad:
-            return 1
-        case .mac:
-            return 2
-        }
-    }
+    // What the columns are sorted by. Rows without a value come last, see
+    // `MissingLastComparator`.
+    var chartSelectionSortValue: Int { chartPlace ?? .max }
+    var keywordSortValue: String { row.track.term }
+    var countrySortValue: String { row.storefront?.name ?? row.track.storefront }
+    var positionSortValue: Int? { row.currentRank }
+    var changeSortValue: Int? { row.movement?.sortValue }
+    var popularitySortValue: Int? { row.displayedPopularityScore }
+    var checkedSortValue: Date? { row.latestSnapshot?.searchedAt }
 }

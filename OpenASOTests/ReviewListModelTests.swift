@@ -5,43 +5,6 @@ import Testing
 
 @MainActor
 struct ReviewListModelTests {
-    // MARK: - Reading
-
-    @Test
-    func aPageHasTheNewestReviewsThatMatchAndCountsAll() async throws {
-        let modelStore = BackgroundModelStore(modelContainer: try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true))
-        try await modelStore.write { modelContext in
-            for index in 0..<6 {
-                modelContext.insert(makeStoredReview(
-                    index,
-                    storefront: index == 5 ? "gb" : index == 0 ? "usa" : "us",
-                    rating: index == 4 ? 4 : 5,
-                    source: index == 3 ? .iTunesCustomerReviewsRSS : .appStoreConnect
-                ))
-            }
-            // Its reviews are stored next to those of the first app.
-            modelContext.insert(makeStoredReview(7, appStoreID: 1_230))
-        }
-        func load(_ filter: ReviewFilter, count: Int = 25) async throws -> ReviewPage {
-            try await modelStore.read { try ReviewPage.load(filter, count: count, in: $0) }
-        }
-
-        let everything = try await load(ReviewFilter(appStoreID: 123))
-        #expect(everything.reviews.map(\.reviewID) == ["5", "4", "3", "2", "1", "0"])
-        #expect(everything.totalCount == 6)
-
-        let filter = ReviewFilter(appStoreID: 123, storefrontCode: "us", rating: .five, source: .appStoreConnect)
-        let firstTwo = try await load(filter, count: 2)
-        #expect(firstTwo.reviews.map(\.reviewID) == ["2", "1"])
-        #expect(firstTwo.totalCount == 3)
-        #expect(try await load(filter, count: 3).reviews.map(\.reviewID) == ["2", "1", "0"])
-
-        #expect(try await load(ReviewFilter(appStoreID: 123, period: .last7Days)).totalCount == 0)
-        #expect(try await load(ReviewFilter(appStoreID: 12)) == .empty)
-    }
-
-    // MARK: - List
-
     @Test
     func reviewsStayUntilThoseOfTheNextFilterAreThere() async throws {
         let loads = ManualLoads<ReviewPage>()
@@ -58,18 +21,21 @@ struct ReviewListModelTests {
 
         let france = Task { await model.show(ReviewFilter(appStoreID: 1, storefrontCode: "fr")) }
         try await eventually { loads.count == 2 }
-        #expect(model.state == .loading)
+        #expect(model.isOutdated)
         #expect(model.reviews == first.reviews)
         #expect(model.listID == listID)
         loads.finish(1, with: .success(makePage(5..<6)))
         await france.value
         #expect(model.reviews.map(\.reviewID) == ["5"])
         #expect(model.listID != listID)
+        #expect(!model.isOutdated)
 
         // Another app must not be shown with these.
         let otherApp = Task { await model.show(ReviewFilter(appStoreID: 2, storefrontCode: "fr")) }
         try await eventually { loads.count == 3 }
         #expect(model.reviews.isEmpty)
+        #expect(model.summary == ReviewSummary())
+        #expect(model.shownFilter == nil)
         loads.finish(2, with: .success(.empty))
         await otherApp.value
         #expect(model.state == .loaded)
@@ -132,11 +98,12 @@ struct ReviewListModelTests {
 
         try await run(.success(makePage(0..<2))) { await model.show(ReviewFilter(appStoreID: 1)) }
         try await run(failure) { await model.show(ReviewFilter(appStoreID: 1)) }
-        #expect(model.state == .failed)
+        let failed = ReviewListModel.State.failed(ErrorText("The saved reviews could not be read.", details: "No database."))
+        #expect(model.state == failed)
         #expect(model.reviews.count == 2)
 
-        try await run(failure) { await model.show(ReviewFilter(appStoreID: 1, rating: .one)) }
-        #expect(model.state == .failed)
+        try await run(failure) { await model.show(ReviewFilter(appStoreID: 1, stars: .oneAndTwo)) }
+        #expect(model.state == failed)
         #expect(model.reviews.isEmpty)
 
         try await run(.success(makePage(4..<5))) { await model.retry() }
@@ -145,40 +112,117 @@ struct ReviewListModelTests {
     }
 
     @Test
+    func aCancelledLoadIsNoFailure() async throws {
+        let loads = ManualLoads<ReviewPage>()
+        let model = ReviewListModel { _, _ in try await loads.load() }
+        let covered = Task { await model.show(ReviewFilter(appStoreID: 1)) }
+        try await eventually { loads.count == 1 }
+        covered.cancel()
+        loads.finish(0, with: .failure(CancellationError()))
+        await covered.value
+        #expect(model.state == .loading)
+
+        let shownAgain = Task { await model.show(ReviewFilter(appStoreID: 1)) }
+        try await eventually { loads.count == 2 }
+        loads.finish(1, with: .success(makePage(0..<2)))
+        await shownAgain.value
+        #expect(model.state == .loaded)
+        #expect(model.reviews.count == 2)
+    }
+
+    @Test
+    func moreReviewsArriveAlsoWhenTheEndOfTheListLeftTheScreen() async throws {
+        let loads = ManualLoads<ReviewPage>()
+        let model = ReviewListModel { _, _ in
+            let page = try await loads.load()
+            try Task.checkCancellation()
+            return page
+        }
+        let first = Task { await model.show(ReviewFilter(appStoreID: 1)) }
+        try await eventually { loads.count == 1 }
+        loads.finish(0, with: .success(makePage(0..<25, of: 40)))
+        await first.value
+
+        let endOfList = Task { await model.loadMore() }
+        try await eventually { loads.count == 2 }
+        endOfList.cancel()
+        loads.finish(1, with: .success(makePage(0..<40)))
+        await endOfList.value
+        #expect(model.reviews.count == 40)
+    }
+
+    // MARK: - Changed reviews
+
+    @Test
     func aTranslatedReviewTakesThePlaceOfTheOldOne() async {
         let model = ReviewListModel { _, _ in makePage(0..<3) }
         await model.show(ReviewFilter(appStoreID: 1))
-        let translated = makeStoredReview(1, appStoreID: 1)
-        translated.translatedTitle = "Good"
-        model.update(AppStoreReviewValue(translated))
+        let listID = model.listID
+        model.update(translatedReview(1))
         #expect(model.reviews.map(\.translatedTitle) == [nil, "Good", nil])
         #expect(model.reviews.map(\.reviewID) == ["0", "1", "2"])
+        #expect(model.listID == listID)
 
-        model.update(AppStoreReviewValue(makeStoredReview(9, appStoreID: 1)))
+        model.update(translatedReview(9))
         #expect(model.reviews.count == 3)
     }
-}
 
-private func makeStoredReview(
-    _ number: Int, appStoreID: Int64 = 123, storefront: String = "us", rating: Int = 5,
-    source: AppStorefrontReviewSource = .appStoreConnect
-) -> AppStorefrontReview {
-    AppStorefrontReview(
-        appStoreID: appStoreID,
-        storefront: storefront,
-        reviewID: "\(number)",
-        reviewerName: "Reviewer \(number)",
-        title: "Review \(number)",
-        content: "Body \(number)",
-        rating: rating,
-        reviewedAt: Date(timeIntervalSince1970: Double(1_000 + number)),
-        source: source
-    )
-}
+    @Test
+    func aReviewNearTheEndOfALongListChangesInPlace() async {
+        let model = ReviewListModel { _, count in makePage(0..<min(count, 200), of: 200) }
+        await model.show(ReviewFilter(appStoreID: 1))
+        while model.hasMore { await model.loadMore() }
+        let listID = model.listID
 
-private func makePage(_ numbers: Range<Int>, of totalCount: Int? = nil) -> ReviewPage {
-    ReviewPage(
-        reviews: numbers.map { AppStoreReviewValue(makeStoredReview($0, appStoreID: 1)) },
-        totalCount: totalCount ?? numbers.count
-    )
+        model.update(translatedReview(197))
+        #expect(model.reviews.count == 200)
+        #expect(model.reviews[197].translatedTitle == "Good")
+        #expect(model.listID == listID)
+    }
+
+    @Test
+    func aLoadThatBeganBeforeAChangeDoesNotTakeItBack() async throws {
+        let loads = ManualLoads<ReviewPage>()
+        let model = ReviewListModel { _, _ in try await loads.load() }
+        func show(_ result: ReviewPage, during change: () -> Void = {}) async throws {
+            let number = loads.count
+            let load = Task { await model.show(ReviewFilter(appStoreID: 1)) }
+            try await eventually { loads.count == number + 1 }
+            change()
+            loads.finish(number, with: .success(result))
+            await load.value
+        }
+        try await show(makePage(0..<3))
+
+        try await show(makePage(0..<3)) { model.update(translatedReview(1)) }
+        #expect(model.reviews.map(\.translatedTitle) == [nil, "Good", nil])
+
+        // The next load began after the change, so the database is right.
+        try await show(makePage(0..<3))
+        #expect(model.reviews.map(\.translatedTitle) == [nil, nil, nil])
+    }
+
+    @Test
+    func aChangedReviewKeepsItsLanguage() async {
+        let german = makeStoredReview(1, appStoreID: 1)
+        german.assumedLanguageCode = "de"
+        german.assumedLanguageConfidence = 0.9
+        let page = ReviewPage(reviews: [AppStoreReviewValue(german)], summary: ReviewSummary(matchingCount: 1, totalCount: 1))
+        let model = ReviewListModel { _, _ in page }
+        await model.show(ReviewFilter(appStoreID: 1))
+
+        // The database only has the language when a refresh found it out.
+        german.assumedLanguageCode = nil
+        german.assumedLanguageConfidence = nil
+        german.developerResponseBody = "Danke"
+        model.update(AppStoreReviewValue(german))
+        #expect(model.reviews[0].reply == "Danke")
+        #expect(model.reviews[0].languageCode == "de")
+    }
+
+    private func translatedReview(_ number: Int) -> AppStoreReviewValue {
+        let review = makeStoredReview(number, appStoreID: 1)
+        review.translatedTitle = "Good"
+        return AppStoreReviewValue(review)
+    }
 }
