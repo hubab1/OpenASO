@@ -796,6 +796,7 @@
 		F8F648CA28F74B89148BDA7B /* KeyAnswerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 521872F08F106D9E63F5C410 /* KeyAnswerTests.swift */; };
 		D6BE574296D6847EC0C1C4D9 /* AppAdderRankingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */; };
 		CB49A2D5715BA48093E33384 /* AppWithoutSubtitleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */; };
+		C6064D5C062FF34201769342 /* MenuBarShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8C57C27C2FB46420ACEBE96 /* MenuBarShortcuts.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1510,6 +1511,7 @@
 		521872F08F106D9E63F5C410 /* KeyAnswerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyAnswerTests.swift; sourceTree = "<group>"; };
 		9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAdderRankingTests.swift; sourceTree = "<group>"; };
 		B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWithoutSubtitleTests.swift; sourceTree = "<group>"; };
+		C8C57C27C2FB46420ACEBE96 /* MenuBarShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarShortcuts.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1759,6 +1761,7 @@
 				E8BA00000000000000000011 /* BackgroundRefreshAgentController.swift */,
 				E8BA00000000000000000012 /* BackgroundRefreshRuntime.swift */,
 				67DF2C9FD25DB5DC20965B6E /* MainNavigation.swift */,
+				C8C57C27C2FB46420ACEBE96 /* MenuBarShortcuts.swift */,
 				E78A00000000000000000011 /* OpenASOExecutionMode.swift */,
 				88F93BD35C340B950DE2A5A8 /* OpenASOApp.swift */,
 				DA7A00000000000000000001 /* PersistentStoreRecoveryView.swift */,
@@ -2630,6 +2633,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C6064D5C062FF34201769342 /* MenuBarShortcuts.swift in Sources */,
 				096A99462679D4ECE1278029 /* AllAppsContent.swift in Sources */,
 				FEC27D31D86C121338172F38 /* AllAppsView.swift in Sources */,
 				59F32250C93E13D79177C6B2 /* AllAppsFilterBar.swift in Sources */,

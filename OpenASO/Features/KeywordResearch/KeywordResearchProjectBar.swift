@@ -102,7 +102,10 @@ struct KeywordResearchToolbar: ToolbarContent {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .padding(.leading, 10)
-                        Button("Stop", systemImage: "stop.fill", action: model.refresher.stop)
+                            // VoiceOver would call it "Stop", like the button of this toolbar item.
+                            .accessibilityHidden(true)
+                        Button("Stop", systemImage: "xmark", action: model.refresher.stop)
+                            .accessibilityValue(model.refresher.progressText)
                             .help("Stop checking. Everything that is checked already stays.")
                     }
                 } else {

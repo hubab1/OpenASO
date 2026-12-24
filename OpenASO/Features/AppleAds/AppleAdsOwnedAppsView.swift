@@ -18,7 +18,7 @@ struct AppleAdsOwnedAppsView: View {
                     .disabled(model.apps?.isEmpty ?? true)
                 messages
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
             .padding(.vertical, 12)
             Divider()
             content
@@ -65,7 +65,7 @@ struct AppleAdsOwnedAppsView: View {
                 )
             }
         } else if let failure = model.request.failure {
-            AppleAdsFailureView(title: "Couldn't load your apps", failure: failure, tryAgain: model.load)
+            AppleAdsFailureView(title: "Your Apps Could Not Be Loaded", failure: failure, tryAgain: model.load)
         } else {
             DelayedProgressView(title: "Loading your apps…")
         }
@@ -79,7 +79,7 @@ struct AppleAdsOwnedAppsView: View {
             CheckedAgeText(date: model.loadedAt)
         }
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .frame(height: 48)
     }
 

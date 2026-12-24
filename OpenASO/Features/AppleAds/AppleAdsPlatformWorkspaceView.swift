@@ -61,7 +61,7 @@ private struct AppleAdsPage: View {
     private var accountMessage: some View {
         if let failure = model.accountsRequest.failure, model.tabRequest.failure == nil {
             AppleAdsFailureRow(failure: failure, tryAgain: model.loadAccounts)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .padding(.top, 12)
         }
     }

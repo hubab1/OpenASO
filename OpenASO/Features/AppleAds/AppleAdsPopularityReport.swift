@@ -76,9 +76,7 @@ struct AppleAdsPopularityRow: Identifiable, Equatable, Sendable {
         return ([term, popularityText] + ranks.map(\.text)).joined(separator: ", ")
     }
 
-    var popularitySortValue: Int { popularity ?? 0 }
-    var changeSortValue: Int { change ?? .min }
-    var rankSortValue: Int { ranks.first?.rank ?? .max }
+    var bestRank: Int? { ranks.first?.rank }
 }
 
 /// Apple's answer to a query, with one row for each search term.

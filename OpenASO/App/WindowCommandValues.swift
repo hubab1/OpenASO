@@ -68,6 +68,7 @@ private struct MainWindowCommands: ViewModifier {
         content
             .focusedSceneValue(\.mainWindow, hasSheet ? nil : window)
             .readsWindowSheet(into: $hasSheet)
+            .onAppear { MenuBarShortcuts.keepUpToDate() }
     }
 }
 

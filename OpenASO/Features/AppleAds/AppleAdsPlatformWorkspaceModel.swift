@@ -21,15 +21,18 @@ final class AppleAdsPlatformWorkspaceModel {
     let campaigns: AppleAdsCampaignsModel
     let apps: AppleAdsOwnedAppsModel
 
-    /// The ad accounts that the key opens.
-    private(set) var accounts: [AppleAdsPlatformAccount] = []
+    /// The ad accounts that the key opens. Settings shows the same list.
+    var accounts: [AppleAdsPlatformAccount] { credentialStore.adAccounts }
     private(set) var accountsRequest = AppleAdsRequest.idle
 
     @ObservationIgnored private var accountsTask: Task<Void, Never>?
+    /// The saved accounts can be old, so the page asks for them once.
+    @ObservationIgnored private var hasLoadedAccounts = false
     /// The key and the ad account that everything on the page belongs to.
     @ObservationIgnored private var usedCredentials: AppleAdsCredentials?
     private let api: any AppleAdsPlatformAPI
     private let credentialStore: AppleAdsCredentialStore
+    private let now: () -> Date
 
     init(
         api: any AppleAdsPlatformAPI,
@@ -39,6 +42,7 @@ final class AppleAdsPlatformWorkspaceModel {
     ) {
         self.api = api
         self.credentialStore = credentialStore
+        self.now = now
         popularity = AppleAdsPopularityModel(api: api, credentialStore: credentialStore, now: now)
         campaigns = AppleAdsCampaignsModel(api: api, credentialStore: credentialStore, now: now)
         apps = AppleAdsOwnedAppsModel(api: api, credentialStore: credentialStore, appResolver: appResolver, now: now)
@@ -61,7 +65,7 @@ final class AppleAdsPlatformWorkspaceModel {
 
         if !hasSameKey {
             accountsTask?.cancel()
-            accounts = []
+            hasLoadedAccounts = false
             accountsRequest = .idle
         }
         if !hasSameAccount {
@@ -69,7 +73,7 @@ final class AppleAdsPlatformWorkspaceModel {
             apps.reset()
         }
         guard isConnected else { return }
-        if accounts.isEmpty, accountsRequest == .idle { loadAccounts() }
+        if !hasLoadedAccounts, accountsRequest == .idle { loadAccounts() }
         // The new key may be what the last search was missing.
         if !hasSameKey, popularity.request.failure != nil { popularity.repeatSearch() }
         loadTab()
@@ -83,13 +87,7 @@ final class AppleAdsPlatformWorkspaceModel {
 
     func selectAccount(_ id: AppleAdsPlatformAccount.ID) {
         guard id != selectedAccountID else { return }
-        var credentials = credentialStore.apiCredentials
-        credentials.adAccountID = String(id)
-        do {
-            try credentialStore.saveAPICredentials(credentials)
-        } catch {
-            accountsRequest = .failed(AppleAdsFailure(error))
-        }
+        credentialStore.selectAdAccount(id)
         connectionDidChange()
     }
 
@@ -105,10 +103,11 @@ final class AppleAdsPlatformWorkspaceModel {
                 try use(connection, for: credentials)
             } catch {
                 guard !Task.isCancelled else { return }
-                if let check = KeyCheckProblem.appleAds(error).savedCheck(at: .now) {
+                accountsRequest = .failed(AppleAdsFailure(error))
+                // Settings shows a key that Apple refused as well.
+                if let check = KeyCheckProblem.appleAds(error).savedCheck(at: now()) {
                     credentialStore.recordAPICheck(check, of: credentials)
                 }
-                accountsRequest = .failed(AppleAdsFailure(error))
             }
         }
     }
@@ -117,9 +116,9 @@ final class AppleAdsPlatformWorkspaceModel {
         // Settings can change the key while the answer for the old one is on its way.
         let currentCredentials = credentialStore.apiCredentials
         guard currentCredentials.hasSameKey(as: credentials) else { return }
-        accounts = connection.accounts
+        hasLoadedAccounts = true
         credentialStore.saveAdAccounts(connection.accounts)
-        credentialStore.recordAPICheck(SavedKeyCheck(date: .now), of: credentials)
+        credentialStore.recordAPICheck(SavedKeyCheck(date: now()), of: credentials)
         guard currentCredentials == credentials, connection.applying(to: credentials) != credentials else { return }
         try credentialStore.saveAPICredentials(connection.applying(to: credentials))
         connectionDidChange()

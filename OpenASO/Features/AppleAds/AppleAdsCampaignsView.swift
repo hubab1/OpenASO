@@ -18,7 +18,7 @@ struct AppleAdsCampaignsView: View {
                     AppleAdsFailureRow(failure: failure, tryAgain: model.tryAgain)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
             .padding(.vertical, 12)
             Divider()
             content
@@ -57,7 +57,7 @@ struct AppleAdsCampaignsView: View {
             } else if model.request == .running {
                 DelayedProgressView(title: "Searching all campaigns…")
             } else if model.isSearchUnfinished, let failure = model.request.failure {
-                AppleAdsFailureView(title: "Couldn't search all campaigns", failure: failure, tryAgain: model.tryAgain)
+                AppleAdsFailureView(title: "The Campaigns Could Not Be Searched", failure: failure, tryAgain: model.tryAgain)
             } else {
                 ContentUnavailableView {
                     Label("No Matching Campaigns", systemImage: "magnifyingglass")
@@ -68,7 +68,7 @@ struct AppleAdsCampaignsView: View {
                 }
             }
         } else if let failure = model.request.failure {
-            AppleAdsFailureView(title: "Couldn't load campaigns", failure: failure, tryAgain: model.tryAgain)
+            AppleAdsFailureView(title: "The Campaigns Could Not Be Loaded", failure: failure, tryAgain: model.tryAgain)
         } else {
             DelayedProgressView(title: "Loading campaigns…")
         }
@@ -108,7 +108,10 @@ private struct AppleAdsCampaignsTable: View {
             "Campaign", sortedBy: KeyPathComparator(\.name, comparator: .localizedStandard), min: 200, ideal: 250
         ),
         RowTableColumn("Status", sortedBy: KeyPathComparator(\.statusTitle), min: 100, ideal: 100, max: 180),
-        RowTableColumn("Last Changed", sortedBy: KeyPathComparator(\.changedSortValue), min: 105, ideal: 105, max: 180),
+        RowTableColumn(
+            "Last Changed", sortedBy: KeyPathComparator(\.modifiedAt, comparator: MissingLastComparator<Date>()),
+            min: 105, ideal: 105, max: 180
+        ),
         RowTableColumn("Campaign ID", sortedBy: KeyPathComparator(\.id), min: 100, ideal: 100, max: 180)
     ]
 
@@ -165,7 +168,7 @@ private struct AppleAdsCampaignsFooter: View {
             CheckedAgeText(date: model.loadedAt)
         }
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .frame(height: 48)
     }
 }

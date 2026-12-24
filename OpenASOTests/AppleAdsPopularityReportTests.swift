@@ -129,6 +129,17 @@ struct AppleAdsPopularityReportTests {
     }
 
     @Test
+    func termsWithoutARankStayAtTheEnd() {
+        let rows = report(["first", "none", "second"], [
+            value("first", "2026-12-13", 50, rank: 9), value("none", "2026-12-13", 50), value("second", "2026-12-13", 50, rank: 40)
+        ]).rows
+        for (order, terms) in [(SortOrder.forward, ["first", "second", "none"]), (.reverse, ["second", "first", "none"])] {
+            let byRank = KeyPathComparator(\AppleAdsPopularityRow.bestRank, comparator: MissingLastComparator<Int>(), order: order)
+            #expect(rows.sorted(using: byRank).map(\.term) == terms)
+        }
+    }
+
+    @Test
     func anotherSpellingFromAppleIsNotLost() {
         let report = report(["voicerecorder"], [value("voice recorder", weeks[3], 61)])
 

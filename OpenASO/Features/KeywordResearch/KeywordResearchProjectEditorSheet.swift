@@ -53,7 +53,6 @@ struct KeywordResearchProjectEditorSheet: View {
 
     init(
         context: ProjectEditorContext,
-        storefronts _: [BundledStorefront] = [],
         save: @escaping @MainActor (
             _ context: ProjectEditorContext,
             _ draft: KeywordResearchProjectDraft
@@ -124,9 +123,7 @@ struct KeywordResearchProjectEditorSheet: View {
 
             SheetFooter {
                 CancelButton()
-                Button(context.project == nil ? "Create Project" : "Save", action: submit)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                KeywordResearchSaveButton(title: context.project == nil ? "Create Project" : "Save", save: submit)
             }
             .disabled(isSaving)
         }

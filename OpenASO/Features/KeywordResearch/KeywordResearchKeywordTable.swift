@@ -100,6 +100,10 @@ struct KeywordResearchKeywordTable: View {
                     }
                 })
             }
+        } else {
+            // The window that opens helps to add an app.
+            items.append(.separator)
+            items.append(.action("Copy\(count) to App…") { perform(.copyKeywords(ids, appStoreID: nil)) })
         }
         items.append(.separator)
         items.append(.action("Remove\(count)") { perform(.removeKeywords(ids)) })

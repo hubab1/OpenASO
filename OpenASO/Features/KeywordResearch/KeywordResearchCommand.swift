@@ -15,6 +15,7 @@ enum KeywordResearchCommand {
     case refresh(Set<UUID>)
     case refreshFailedKeywords
     case showRankingApps(KeywordResearchKeywordSnapshot)
-    case copyKeywords(Set<UUID>, appStoreID: Int64)
+    /// Without an app, the copy window helps to add one.
+    case copyKeywords(Set<UUID>, appStoreID: Int64?)
     case connectAppleAds
 }

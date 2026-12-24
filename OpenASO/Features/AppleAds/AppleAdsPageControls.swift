@@ -44,7 +44,7 @@ struct AppleAdsAccountRow: View {
                 .labelStyle(.iconOnly)
         }
         .frame(height: 28)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .padding(.top, 12)
     }
 

@@ -66,7 +66,11 @@ struct SearchField: View {
                 .onChange(of: focus.wrappedValue) { prepareLines(placesCursor: true) }
 
             if !text.isEmpty {
-                Button("Clear Search", systemImage: "xmark.circle.fill") { text = "" }
+                Button("Clear Search", systemImage: "xmark.circle.fill") {
+                    text = ""
+                    // The next letters belong in the field, like in the search fields of macOS.
+                    focus.wrappedValue = true
+                }
                     .labelStyle(.iconOnly)
                     .foregroundStyle(.secondary)
                     .buttonStyle(.plain)

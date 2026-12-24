@@ -143,7 +143,7 @@ private struct CopyKeywordsView: View {
             )
         } else if case .loadingFailed(let error) = model.problem {
             ContentUnavailableView {
-                Label("Keywords Couldn't Be Loaded", systemImage: "exclamationmark.triangle")
+                Label("Keywords Could Not Be Loaded", systemImage: "exclamationmark.triangle")
             } description: {
                 Text("Try again. If that doesn't help, quit OpenASO and open it again.")
                 Text(error.details ?? error.message).captionText()

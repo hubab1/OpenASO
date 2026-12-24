@@ -50,18 +50,10 @@ enum KeywordResearchErrorKind: String, Equatable, Hashable, Sendable {
 /// A fixed text about an error, without the words of servers and libraries.
 struct KeywordResearchErrorPresentation: Equatable, Identifiable, Sendable {
     let kind: KeywordResearchErrorKind
-    let title: String
     let message: String
     let recoverySuggestion: String?
 
     var id: String { kind.rawValue }
-
-    var accessibilityLabel: String {
-        [title, message, recoverySuggestion]
-            .compactMap(\.self)
-            .map { $0.last?.isPunctuation == true ? $0 : $0 + "." }
-            .joined(separator: " ")
-    }
 
     static func presenting(_ error: Error) -> Self {
         switch error {
@@ -125,7 +117,6 @@ private extension KeywordResearchErrorPresentation {
         case .projectLimitReached(let maximum):
             Self(
                 kind: .limitReached,
-                title: "Too Many Projects",
                 message: "You already have \(maximum.formatted()) projects, which is the maximum.",
                 recoverySuggestion: "Delete one of them first."
             )
@@ -155,21 +146,18 @@ private extension KeywordResearchErrorPresentation {
         case .networkUnavailable:
             Self(
                 kind: .networkUnavailable,
-                title: "No Internet Connection",
                 message: "Your Mac is offline.",
                 recoverySuggestion: "Connect to the internet and try again."
             )
         case .rateLimited:
             Self(
                 kind: .rateLimited,
-                title: "Too Many Requests",
                 message: "The App Store got too many requests.",
                 recoverySuggestion: "Wait a few minutes and try again."
             )
         default:
             Self(
                 kind: .providerUnavailable,
-                title: "No Results",
                 message: "The App Store didn't send results.",
                 recoverySuggestion: "Try again later."
             )
@@ -177,29 +165,27 @@ private extension KeywordResearchErrorPresentation {
     }
 
     static func validation(_ message: String) -> Self {
-        Self(kind: .validation, title: "Check Your Input", message: message, recoverySuggestion: nil)
+        Self(kind: .validation, message: message, recoverySuggestion: nil)
     }
 
     static func keywordLimit(_ maximum: Int) -> Self {
         Self(
             kind: .limitReached,
-            title: "Too Many Keywords",
             message: "A project can have up to \(maximum.formatted()) keywords.",
             recoverySuggestion: "Remove some, or start another project."
         )
     }
 
     static func notFound(_ message: String) -> Self {
-        Self(kind: .notFound, title: "Not Found", message: message, recoverySuggestion: nil)
+        Self(kind: .notFound, message: message, recoverySuggestion: nil)
     }
 
     static func conflict(_ message: String) -> Self {
-        Self(kind: .conflict, title: "Changed in the Meantime", message: message, recoverySuggestion: "Try again.")
+        Self(kind: .conflict, message: message, recoverySuggestion: "Try again.")
     }
 
     static let unexpected = Self(
         kind: .unexpected,
-        title: "Something Went Wrong",
         message: "This didn't work.",
         recoverySuggestion: "Try again."
     )

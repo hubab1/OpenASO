@@ -149,7 +149,7 @@ private struct AppDetailAddKeywordsButton: View {
         if services.keywordWorkspaces.keywordCounts[app.appStoreID] == 0 {
             button
         } else {
-            button.buttonStyle(.borderedProminent)
+            button.toolbarMainButton()
         }
     }
 }

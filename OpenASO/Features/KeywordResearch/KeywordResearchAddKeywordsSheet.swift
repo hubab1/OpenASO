@@ -113,7 +113,7 @@ struct KeywordResearchAddKeywordsSheet: View {
     }
 
     private func mainButton(_ title: String, save: @escaping @MainActor () async throws -> Void) -> some View {
-        Button(title) {
+        KeywordResearchSaveButton(title: title) {
             isSaving = true
             error = nil
             Task {
@@ -126,7 +126,23 @@ struct KeywordResearchAddKeywordsSheet: View {
                 isSaving = false
             }
         }
-        .buttonStyle(.borderedProminent)
-        .keyboardShortcut(.defaultAction)
+    }
+}
+
+/// The main button of a form with a text box.
+struct KeywordResearchSaveButton: View {
+    let title: String
+    let save: () -> Void
+
+    var body: some View {
+        Button(title, action: save)
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .background {
+                // Return alone starts a new line in the text box.
+                Button(title, action: save)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .hidden()
+            }
     }
 }

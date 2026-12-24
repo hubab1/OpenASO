@@ -31,7 +31,7 @@ struct KeywordResearchWorkspaceView: View {
         case addKeywords(KeywordResearchProjectDetailModel)
         case editKeyword(KeywordResearchKeywordSnapshot, KeywordResearchProjectDetailModel)
         case rankingApps(KeywordResearchKeywordSnapshot, KeywordResearchProjectDetailModel)
-        case copyKeywords(Set<UUID>, appStoreID: Int64, KeywordResearchProjectDetailModel)
+        case copyKeywords(Set<UUID>, appStoreID: Int64?, KeywordResearchProjectDetailModel)
     }
 
     @Environment(AppServices.self) private var services
@@ -39,7 +39,6 @@ struct KeywordResearchWorkspaceView: View {
     @Environment(UndoOffer.self) private var undoOffer
     @Environment(\.undoManager) private var undoManager
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.appearsActive) private var isWindowActive
 
     let projectsModel: KeywordResearchProjectsModel
 
@@ -56,11 +55,8 @@ struct KeywordResearchWorkspaceView: View {
                 }
             }
             .focusedSceneValue(\.pageRefresh, pageRefresh)
-            .task(id: services.backgroundModelStoreRevision) { await load() }
-            .onChange(of: isWindowActive) {
-                // Another window can have changed the projects.
-                if isWindowActive { Task { await load() } }
-            }
+            // Another window, the daily refresh, or an AI assistant can change the projects and the results.
+            .followDatabase(services.backgroundModelStoreRevision, every: .seconds(2)) { _ in await load() }
             .onChange(of: services.hasAppleAdsPopularityConnection) {
                 // Someone has just connected Apple Ads to see popularity.
                 if services.hasAppleAdsPopularityConnection { projectsModel.openProject?.getMissingPopularity() }
@@ -207,11 +203,7 @@ struct KeywordResearchWorkspaceView: View {
     private var sheetContent: some View {
         switch sheet {
         case .project(let context):
-            KeywordResearchProjectEditorSheet(
-                context: context,
-                storefronts: (try? services.storefrontCatalog.bundledStorefronts()) ?? [],
-                save: save
-            )
+            KeywordResearchProjectEditorSheet(context: context, save: save)
         case .addKeywords(let model):
             KeywordResearchAddKeywordsSheet(model: model)
         case .editKeyword(let keyword, let model):

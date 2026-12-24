@@ -43,9 +43,7 @@ struct KeywordResearchEditKeywordSheet: View {
 
             SheetFooter {
                 CancelButton()
-                Button("Save", action: save)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                KeywordResearchSaveButton(title: "Save", save: save)
                     .disabled(!canSave)
             }
         }
