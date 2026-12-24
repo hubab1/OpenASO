@@ -131,19 +131,19 @@ struct RowTableTests {
         table.tableColumns[0].width = table.tableColumns[1].width + 60
         content.hasThirdColumn = true
         try await eventually { table.tableColumns.map(\.title) == ["Number", "Third", "Text"] }
-        // All columns make room for the new one, so the difference stays. The
-        // table itself takes a moment to shrink.
-        #expect(abs(table.tableColumns[0].width - table.tableColumns[2].width - 60) < 2)
+        // AppKit rounds each column to whole pixels on a 1x display. Allow
+        // the boundary values as rounding accumulates across successive fits.
+        #expect(abs(table.tableColumns[0].width - table.tableColumns[2].width - 60) <= 2)
         try await eventually { table.frame.width <= scrollView.contentView.bounds.width }
 
         content.hasThirdColumn = false
         try await eventually { table.tableColumns.map(\.title) == ["Number", "Text"] }
-        #expect(abs(table.tableColumns[0].width - table.tableColumns[1].width - 60) < 2)
+        #expect(abs(table.tableColumns[0].width - table.tableColumns[1].width - 60) <= 2)
         try await eventually { table.frame.width <= scrollView.contentView.bounds.width }
 
         content.hasThirdColumn = true
         try await eventually { table.numberOfColumns == 3 }
-        #expect(abs(table.tableColumns[0].width - table.tableColumns[2].width - 60) < 3)
+        #expect(abs(table.tableColumns[0].width - table.tableColumns[2].width - 60) <= 3)
         try await eventually { table.frame.width <= scrollView.contentView.bounds.width }
     }
 
