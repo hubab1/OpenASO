@@ -79,6 +79,14 @@ struct DisplayTextTests {
         #expect(DisplayText.count(0, "keyword") == "0 keywords")
         #expect(DisplayText.count(2, "country", "countries") == "2 countries")
     }
+
+    @Test(arguments: [
+        ("Granola - AI Meeting Notes", "Granola"), ("Minutes: AI Meeting Note Taker", "Minutes"),
+        ("Notes – Voice: Memos", "Notes"), ("Things 3", "Things 3"), ("1-800 Notes", "1-800 Notes"), (" - Notes", " - Notes"),
+    ])
+    func aShortAppNameEndsBeforeTheDescription(name: String, expected: String) {
+        #expect(DisplayText.shortAppName(name) == expected)
+    }
 }
 
 @MainActor

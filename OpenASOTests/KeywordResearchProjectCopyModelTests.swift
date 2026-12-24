@@ -4,693 +4,458 @@ import Testing
 
 @MainActor
 struct KeywordResearchProjectCopyModelTests {
+    // MARK: The app
+
     @Test
-    func targetPagingRetainsLoadedAppsAcrossContinuationFailureAndExactRetry() async {
+    func theOpenAppComesBeforeTheAppOfTheProjectAndTheOnlyApp() {
+        let apps = [granola, minutes]
+
+        #expect(apps.bestMatch(preferredAppStoreID: 1, bundleID: "com.example.minutes", name: "") == granola)
+        #expect(apps.bestMatch(preferredAppStoreID: 9, bundleID: " COM.example.Minutes ", name: "Granola") == minutes)
+        #expect(apps.bestMatch(preferredAppStoreID: nil, bundleID: "", name: "granola") == granola)
+        #expect(apps.bestMatch(preferredAppStoreID: nil, bundleID: "com.example.other", name: "") == nil)
+        #expect([minutes].bestMatch(preferredAppStoreID: nil, bundleID: "com.example.other", name: "") == minutes)
+        #expect([].bestMatch(preferredAppStoreID: nil, bundleID: "", name: "") == nil)
+    }
+
+    @Test
+    func theOtherAppHasANameOnlyWhenTheBundleIDsDiffer() async {
+        let project = copyProject(bundleID: "com.example.minutes")
+        func otherAppName(
+            apps: [KeywordResearchCopyTargetSnapshot],
+            projectAppName: String = "",
+            compatibility: KeywordResearchBundleCompatibility = .mismatch
+        ) async -> String? {
+            let model = makeModel(project: project, apps: apps, preferredAppStoreID: 1, projectAppName: projectAppName) { target in
+                copyPreview(project: project, target: target, ["notes"], compatibility: compatibility)
+            }
+            await model.loadEverything()
+            return model.otherAppName
+        }
+
+        #expect(await otherAppName(apps: [granola, minutes]) == "Minutes")
+        #expect(await otherAppName(apps: [granola], projectAppName: "Fireflies") == "Fireflies")
+        #expect(await otherAppName(apps: [granola]) == "com.example.minutes")
+        #expect(await otherAppName(apps: [granola], projectAppName: "Granola") == "com.example.minutes")
+        #expect(await otherAppName(apps: [granola, minutes], compatibility: .unavailable) == nil)
+    }
+
+    // MARK: The list
+
+    @Test
+    func allNewKeywordsHaveATickAndTheMostPopularComeFirst() async {
         let project = copyProject()
-        let first = copyTarget(appStoreID: 101, token: "first")
-        let duplicateFirst = copyTarget(
-            appStoreID: 101,
-            token: "first",
-            name: "Updated First"
-        )
-        let second = copyTarget(appStoreID: 102, token: "second")
-        let pages = ControlledOperation<KeywordResearchPage<KeywordResearchCopyTargetSnapshot>>()
-        let calls = Recorder<PageCall>()
-        let model = KeywordResearchProjectCopyModel(
-            project: project,
-            pageSize: 2,
-            dependencies: copyDependencies(
-                project: project,
-                loadTargetsPage: { offset, limit in
-                    await calls.record(PageCall(offset: offset, limit: limit))
-                    return try await pages.call()
-                }
+        let model = makeModel(project: project, apps: [granola]) { target in
+            copyPreview(
+                project: project, target: target, ["standup notes", "meeting notes", "dictation", "ai notes"],
+                existing: ["dictation"], popularity: ["meeting notes": 63, "standup notes": 20, "dictation": 80]
             )
-        )
+        }
+        #expect(model.apps == nil)
 
-        let reload = Task { @MainActor in await model.reloadTargets() }
-        await pages.waitForCallCount(1)
-        await pages.succeed(
-            at: 0,
-            with: KeywordResearchPage(items: [first, first], nextOffset: 2)
-        )
-        await reload.value
-        #expect(model.targets == [first])
-        #expect(model.nextTargetOffset == 2)
+        await model.loadEverything()
 
-        let failedContinuation = Task { @MainActor in await model.loadNextTargetsPage() }
-        await pages.waitForCallCount(2)
-        await pages.fail(at: 0, with: OpenASOError.networkUnavailable)
-        await failedContinuation.value
-        #expect(model.targets == [first])
-        #expect(model.nextTargetOffset == 2)
-        #expect(model.failedTargetLoadOperation == .nextPage)
+        #expect(model.selectedApp == granola)
+        #expect(model.newKeywords.map(\.keyword.term) == ["meeting notes", "standup notes", "ai notes"])
+        #expect(model.existingKeywords.map(\.keyword.term) == ["dictation"])
+        #expect(model.tickedCount == 3)
+        #expect(model.canCopy)
 
-        let retry = Task { @MainActor in await model.retryFailedTargetLoad() }
-        await pages.waitForCallCount(3)
-        await pages.succeed(
-            at: 0,
-            with: KeywordResearchPage(
-                items: [duplicateFirst, second],
-                nextOffset: nil
+        model.setTicked(false, for: model.newKeywords)
+        #expect(model.tickedCount == 0)
+        #expect(!model.canCopy)
+    }
+
+    @Test
+    func keywordsSelectedInTheProjectAreOnTopAndTheOnlyOnesWithATick() async {
+        let project = copyProject()
+        let model = makeModel(project: project, apps: [granola], keywordIDs: [keywordID("ai notes"), keywordID("dictation")]) {
+            copyPreview(
+                project: project, target: $0, ["meeting notes", "ai notes", "dictation"],
+                existing: ["dictation"], popularity: ["meeting notes": 63]
             )
-        )
-        await retry.value
+        }
 
-        #expect(model.targets == [duplicateFirst, second])
-        #expect(model.nextTargetOffset == nil)
-        #expect(await calls.values == [
-            PageCall(offset: 0, limit: 2),
-            PageCall(offset: 2, limit: 2),
-            PageCall(offset: 2, limit: 2),
+        await model.loadEverything()
+
+        #expect(model.newKeywords.map(\.keyword.term) == ["ai notes", "meeting notes"])
+        #expect(model.newKeywords.filter(model.isTicked).map(\.keyword.term) == ["ai notes"])
+        #expect(!model.hasOnlyExistingSelection)
+    }
+
+    @Test
+    func aSelectionThatTheAppHasAlreadyIsPointedOut() async {
+        let project = copyProject()
+        let model = makeModel(project: project, apps: [granola], keywordIDs: [keywordID("dictation")]) {
+            copyPreview(project: project, target: $0, ["meeting notes", "dictation"], existing: ["dictation"])
+        }
+
+        await model.loadEverything()
+
+        #expect(model.hasOnlyExistingSelection)
+        #expect(!model.canCopy)
+    }
+
+    @Test
+    func ticksStayWhenAnotherAppIsChosen() async throws {
+        let project = copyProject()
+        let model = makeModel(project: project, apps: [granola, minutes], preferredAppStoreID: granola.appStoreID) { target in
+            copyPreview(
+                project: project, target: target, ["ai notes", "dictation", "meeting notes"],
+                existing: target == granola ? ["dictation"] : []
+            )
+        }
+        await model.loadEverything()
+        model.setTicked(false, for: [try #require(model.newKeywords.first)])
+
+        model.selectedAppStoreID = minutes.appStoreID
+        #expect(model.newKeywords.isEmpty)
+        await model.load()
+
+        #expect(model.newKeywords.filter(model.isTicked).map(\.keyword.term) == ["dictation", "meeting notes"])
+    }
+
+    @Test
+    func aLateListOfAnotherAppIsIgnored() async {
+        let project = copyProject()
+        let answers = ControlledOperation<KeywordResearchProjectCopyPreview>()
+        let model = makeModel(project: project, apps: [granola, minutes], preferredAppStoreID: granola.appStoreID) { _ in
+            try await answers.call()
+        }
+        await model.load()
+        let first = Task { await model.load() }
+        await answers.waitForCallCount(1)
+        model.selectedAppStoreID = minutes.appStoreID
+        let second = Task { await model.load() }
+        await answers.waitForCallCount(2)
+
+        await answers.succeed(at: 1, with: copyPreview(project: project, target: minutes, ["ai notes"]))
+        await second.value
+        await answers.succeed(at: 0, with: copyPreview(project: project, target: granola, ["dictation"]))
+        await first.value
+
+        #expect(model.preview?.target == minutes)
+        #expect(model.newKeywords.map(\.keyword.term) == ["ai notes"])
+    }
+
+    @Test
+    func aFailedListCanBeLoadedAgain() async {
+        let project = copyProject()
+        let attempts = Recorder<Int64>()
+        let model = makeModel(project: project, apps: [granola]) { target in
+            await attempts.record(target.appStoreID)
+            if await attempts.values.count == 1 { throw SecretTestError(message: "disk error") }
+            return copyPreview(project: project, target: target, ["ai notes"])
+        }
+
+        await model.loadEverything()
+        #expect(model.problem == .loadingFailed(ErrorText("disk error")))
+        #expect(!model.canCopy)
+
+        await model.load()
+        #expect(model.problem == nil)
+        #expect(model.canCopy)
+    }
+
+    @Test
+    func anAppThatWasAddedIsChosenAtOnce() async {
+        let project = copyProject()
+        let sidebar = Recorder<KeywordResearchCopyTargetSnapshot>()
+        let model = KeywordResearchProjectCopyModel(project: project, dependencies: dependencies(
+            loadApps: { await sidebar.values },
+            preview: { target in copyPreview(project: project, target: target, ["ai notes"]) }
+        ))
+        await model.loadEverything()
+        #expect(model.apps == [])
+        #expect(model.selectedApp == nil)
+
+        await sidebar.record(granola)
+        await model.reloadApps()
+
+        #expect(model.selectedApp == granola)
+    }
+
+    // MARK: Copying
+
+    @Test
+    func onlyTickedKeywordsAreCopiedAndTheirRanksChecked() async {
+        let project = copyProject()
+        let copies = Recorder<KeywordResearchProjectCopyPreview>()
+        let check = ControlledOperation<KeywordResearchPostCopyRefreshSummary>()
+        let checks = Recorder<KeywordResearchPostCopyRefreshPlan>()
+        let model = makeModel(project: project, apps: [granola], keywordIDs: [keywordID("ai notes")]) { target in
+            copyPreview(project: project, target: target, ["ai notes", "meeting notes", "dictation"], existing: ["dictation"])
+        } copy: { preview in
+            await copies.record(preview)
+            return copyResult(preview)
+        } refresh: { plan in
+            await checks.record(plan)
+            return try await check.call()
+        }
+        await model.loadEverything()
+
+        await model.copy()
+        await model.copy()
+
+        #expect(await copies.values.map { $0.items.map(\.keyword.term) } == [["ai notes"]])
+        #expect(model.result?.totalKeywordCount == 1)
+        #expect(model.rankCheck == .running)
+        await check.waitForCallCount(1)
+        #expect(await checks.values == [
+            KeywordResearchPostCopyRefreshPlan(target: granola, trackIdentityKeys: ["1-ai notes"], storefronts: ["us"]),
         ])
+
+        await check.succeed(at: 0, with: KeywordResearchPostCopyRefreshSummary())
+        await waitUntil { model.rankCheck == .finished }
     }
 
     @Test
-    func targetSwitchSuppressesLatePreviewAndRejectsReincarnatedTarget() async {
+    func aFailedRankCheckIsRepeatedWithoutCopyingAgain() async {
         let project = copyProject()
-        let first = copyTarget(appStoreID: 201, token: "first")
-        let second = copyTarget(appStoreID: 202, token: "second")
-        let reincarnatedSecond = copyTarget(
-            appStoreID: 202,
-            token: "replacement",
-            name: "Replacement"
-        )
-        let firstPreview = copyPreview(project: project, target: first, additions: 1)
-        let secondPreview = copyPreview(project: project, target: second, additions: 2)
-        let previewOperation = ControlledOperation<KeywordResearchProjectCopyPreview>()
-        let model = KeywordResearchProjectCopyModel(
-            project: project,
-            dependencies: copyDependencies(
-                project: project,
-                loadTargetsPage: { _, _ in
-                    KeywordResearchPage(items: [first, second], nextOffset: nil)
-                },
-                preview: { _, _ in try await previewOperation.call() }
-            )
-        )
-        await model.reloadTargets()
-
-        model.selectTarget(first.generation)
-        let firstReview = Task { @MainActor in await model.reviewSelectedTarget() }
-        await previewOperation.waitForCallCount(1)
-
-        model.selectTarget(second.generation)
-        let secondReview = Task { @MainActor in await model.reviewSelectedTarget() }
-        await previewOperation.waitForCallCount(2)
-        await previewOperation.succeed(at: 1, with: secondPreview)
-        await secondReview.value
-        #expect(model.workflowState == .ready(secondPreview))
-
-        await previewOperation.succeed(at: 0, with: firstPreview)
-        await firstReview.value
-        #expect(model.workflowState == .ready(secondPreview))
-
-        model.selectTarget(nil)
-        model.selectTarget(second.generation)
-        let replacementReview = Task { @MainActor in await model.reviewSelectedTarget() }
-        await previewOperation.waitForCallCount(3)
-        await previewOperation.succeed(
-            at: 0,
-            with: copyPreview(
-                project: project,
-                target: reincarnatedSecond,
-                additions: 1
-            )
-        )
-        await replacementReview.value
-
-        #expect(model.selectedTargetGeneration == nil)
-        #expect(model.targets.last == reincarnatedSecond)
-        guard case .failed(nil, let error) = model.workflowState else {
-            Issue.record("Expected target replacement to invalidate selection")
-            return
+        let copies = Recorder<KeywordResearchProjectCopyPreview>()
+        let check = ControlledOperation<KeywordResearchPostCopyRefreshSummary>()
+        let model = makeModel(project: project, apps: [granola]) { target in
+            copyPreview(project: project, target: target, ["ai notes", "meeting notes"])
+        } copy: { preview in
+            await copies.record(preview)
+            return copyResult(preview)
+        } refresh: { _ in
+            try await check.call()
         }
-        #expect(error.kind == .conflict)
+        await model.loadEverything()
+        await model.copy()
+
+        await check.waitForCallCount(1)
+        await check.succeed(at: 0, with: KeywordResearchPostCopyRefreshSummary(failedCount: 1, error: ErrorText("Offline")))
+        await waitUntil { model.rankCheck == .failed(count: 1, ErrorText("Offline")) }
+
+        model.checkRanks()
+        #expect(model.rankCheck == .running)
+        await check.waitForCallCount(2)
+        await check.fail(at: 0, with: OpenASOError.networkUnavailable)
+        await waitUntil { model.rankCheck == .failed(count: 2, ErrorText(OpenASOError.networkUnavailable)) }
+        #expect(await copies.values.count == 1)
     }
 
-    @Test
-    func bundleAdvisoriesConfirmationAndRefreshPlanKeepExactServiceCounts() {
-        let project = copyProject(bundleID: "com.example.project")
-        let target = copyTarget(
-            appStoreID: 301,
-            token: "target",
-            bundleID: "com.example.target"
-        )
-        let preview = copyPreview(
-            project: project,
-            target: target,
-            additions: 2,
-            duplicates: 1,
-            compatibility: .mismatch,
-            storefronts: ["us", "gb", "us"]
-        )
-        let result = copyResult(
-            preview: preview,
-            insertedIdentityKeys: Array(preview.trackIdentityKeys.prefix(2)),
-            alreadyPresentIdentityKeys: [preview.trackIdentityKeys[2]]
-        )
-
-        let match = KeywordResearchCopyBundleAdvisory(.matches)
-        let mismatch = KeywordResearchCopyBundleAdvisory(.mismatch)
-        let unavailable = KeywordResearchCopyBundleAdvisory(.unavailable)
-        #expect(match.kind == .match)
-        #expect(mismatch.kind == .warning)
-        #expect(unavailable.kind == .unavailable)
-        #expect(mismatch.message.contains("Copying is allowed"))
-
-        let confirmation = KeywordResearchCopyConfirmationPresentation(preview: preview)
-        #expect(confirmation.title.contains("2 new keywords"))
-        #expect(confirmation.message.contains("1 existing keyword"))
-        #expect(confirmation.actionTitle == "Copy Anyway")
-
-        let plan = KeywordResearchPostCopyRefreshPlan(preview: preview, result: result)
-        #expect(plan?.target == target)
-        #expect(plan?.trackIdentityKeys == preview.trackIdentityKeys)
-        #expect(plan?.storefronts == ["gb", "us"])
-
-        let completeRefresh = KeywordResearchPostCopyRefreshSummary(
-            requestedTrackCount: 3,
-            completedTrackCount: 3,
-            failedTrackCount: 0,
-            issue: nil
-        )
-        let popularityIssue = KeywordResearchPostCopyRefreshSummary(
-            requestedTrackCount: 3,
-            completedTrackCount: 3,
-            failedTrackCount: 0,
-            issue: .presenting(OpenASOError.providerUnavailable("Unavailable"))
-        )
-        #expect(completeRefresh.isFullySuccessful)
-        #expect(!popularityIssue.isFullySuccessful)
-    }
-
-    @Test
-    func copyIsSingleFlightRestoresCanceledPreviewAndPublishesCommittedReturn() async {
+    @Test(arguments: [
+        KeywordResearchProjectCopyError.stalePreview,
+        KeywordResearchProjectCopyError.staleTarget(1),
+        KeywordResearchProjectStoreError.staleProjectRevision(UUID()),
+    ] as [any Error])
+    func anOutdatedListIsLoadedAgainAndKeepsItsTicks(error: any Error) async throws {
         let project = copyProject()
-        let target = copyTarget(appStoreID: 401, token: "target")
-        let preview = copyPreview(project: project, target: target, additions: 2)
-        let result = copyResult(
-            preview: preview,
-            insertedIdentityKeys: preview.trackIdentityKeys
-        )
-        let copyOperation = ControlledOperation<KeywordResearchProjectCopyResult>()
-        let model = readyCopyModel(
-            project: project,
-            target: target,
-            preview: preview,
-            copy: { _ in try await copyOperation.call() }
-        )
-        await prepare(model: model, target: target)
-
-        let firstCopy = Task { @MainActor in await model.confirmCopy() }
-        await copyOperation.waitForCallCount(1)
-        #expect(model.blocksDismissal)
-
-        await model.confirmCopy()
-        #expect(await copyOperation.callCount == 1)
-
-        await copyOperation.fail(at: 0, with: CancellationError())
-        await firstCopy.value
-        #expect(model.workflowState == .ready(preview))
-        #expect(!model.blocksDismissal)
-
-        let committedCopy = Task { @MainActor in await model.confirmCopy() }
-        await copyOperation.waitForCallCount(2)
-        committedCopy.cancel()
-        await copyOperation.succeed(at: 0, with: result)
-        await committedCopy.value
-
-        #expect(model.workflowState == .copied(preview, result))
-        #expect(!model.blocksDismissal)
-        #expect(await copyOperation.callCount == 2)
-    }
-
-    @Test
-    func allAlreadyTrackedScopeCanReachOptionalRefreshWithoutClaimingInsertions() async {
-        let project = copyProject()
-        let target = copyTarget(appStoreID: 451, token: "target")
-        let preview = copyPreview(
-            project: project,
-            target: target,
-            additions: 0,
-            duplicates: 2,
-            storefronts: ["gb", "us"]
-        )
-        let result = copyResult(
-            preview: preview,
-            insertedIdentityKeys: [],
-            alreadyPresentIdentityKeys: preview.trackIdentityKeys
-        )
-        let copyCalls = Recorder<KeywordResearchProjectCopyPreview>()
-        let model = readyCopyModel(
-            project: project,
-            target: target,
-            preview: preview,
-            copy: { received in
-                await copyCalls.record(received)
-                return result
-            }
-        )
-        await prepare(model: model, target: target)
-
-        #expect(model.canConfirmCopy)
-        await model.confirmCopy()
-
-        #expect(model.workflowState == .copied(preview, result))
-        #expect(result.insertedCount == 0)
-        #expect(result.alreadyPresentCount == 2)
-        #expect(model.refreshPlan?.trackIdentityKeys == preview.trackIdentityKeys)
-        #expect(model.refreshPlan?.storefronts == ["gb", "us"])
-        #expect(await copyCalls.values == [preview])
-    }
-
-    @Test
-    func inFlightTargetReloadBlocksCopyAndCannotOverwriteCompletion() async {
-        let project = copyProject()
-        let target = copyTarget(appStoreID: 452, token: "target")
-        let preview = copyPreview(project: project, target: target, additions: 1)
-        let result = copyResult(
-            preview: preview,
-            insertedIdentityKeys: preview.trackIdentityKeys
-        )
-        let pages = ControlledOperation<KeywordResearchPage<KeywordResearchCopyTargetSnapshot>>()
-        let copies = ControlledOperation<KeywordResearchProjectCopyResult>()
-        let model = KeywordResearchProjectCopyModel(
-            project: project,
-            dependencies: copyDependencies(
-                project: project,
-                loadTargetsPage: { _, _ in try await pages.call() },
-                preview: { _, _ in preview },
-                copy: { _ in try await copies.call() }
+        let loads = Recorder<Int64>()
+        let model = makeModel(project: project, apps: [granola]) { target in
+            await loads.record(target.appStoreID)
+            let isFirst = await loads.values.count == 1
+            return copyPreview(
+                project: project, target: target,
+                isFirst ? ["ai notes", "meeting notes"] : ["ai notes", "meeting notes", "new idea"]
             )
-        )
-
-        let initialReload = Task { @MainActor in await model.reloadTargets() }
-        await pages.waitForCallCount(1)
-        await pages.succeed(
-            at: 0,
-            with: KeywordResearchPage(items: [target], nextOffset: nil)
-        )
-        await initialReload.value
-        model.selectTarget(target.generation)
-        await model.reviewSelectedTarget()
-
-        let overlappingReload = Task { @MainActor in await model.reloadTargets() }
-        await pages.waitForCallCount(2)
-        #expect(!model.canConfirmCopy)
-        await model.confirmCopy()
-        #expect(await copies.callCount == 0)
-
-        await pages.succeed(
-            at: 0,
-            with: KeywordResearchPage(items: [target], nextOffset: nil)
-        )
-        await overlappingReload.value
-        #expect(model.workflowState == .ready(preview))
-
-        let copy = Task { @MainActor in await model.confirmCopy() }
-        await copies.waitForCallCount(1)
-        #expect(model.blocksDismissal)
-        await model.reloadTargets()
-        #expect(await pages.callCount == 2)
-
-        await copies.succeed(at: 0, with: result)
-        await copy.value
-        await model.reloadTargets()
-
-        #expect(await pages.callCount == 2)
-        #expect(model.workflowState == .copied(preview, result))
-    }
-
-    @Test
-    func staleCopyRequiresExplicitFreshPreviewWithoutRetryingMutation() async {
-        let project = copyProject()
-        let updatedProject = copyProject(
-            id: project.id,
-            incarnationID: project.incarnationID,
-            updatedAt: project.updatedAt.addingTimeInterval(1)
-        )
-        let target = copyTarget(appStoreID: 501, token: "target")
-        let original = copyPreview(project: project, target: target, additions: 2)
-        let refreshed = copyPreview(
-            project: updatedProject,
-            target: target,
-            additions: 1,
-            duplicates: 1
-        )
-        let copyCalls = Recorder<KeywordResearchProjectCopyPreview>()
-        let projectLoads = ControlledOperation<KeywordResearchProjectSnapshot>()
-        let previews = ControlledOperation<KeywordResearchProjectCopyPreview>()
-        let model = KeywordResearchProjectCopyModel(
-            project: project,
-            dependencies: copyDependencies(
-                project: project,
-                loadTargetsPage: { _, _ in
-                    KeywordResearchPage(items: [target], nextOffset: nil)
-                },
-                loadAuthoritativeProject: { _ in try await projectLoads.call() },
-                preview: { _, _ in try await previews.call() },
-                copy: { preview in
-                    await copyCalls.record(preview)
-                    throw KeywordResearchProjectCopyError.stalePreview
-                }
-            )
-        )
-        await model.reloadTargets()
-        model.selectTarget(target.generation)
-
-        let firstReview = Task { @MainActor in await model.reviewSelectedTarget() }
-        await projectLoads.waitForCallCount(1)
-        await projectLoads.succeed(at: 0, with: project)
-        await previews.waitForCallCount(1)
-        await previews.succeed(at: 0, with: original)
-        await firstReview.value
-
-        await model.confirmCopy()
-        #expect(await copyCalls.values == [original])
-        guard case .stale(let stalePreview, let error) = model.workflowState else {
-            Issue.record("Expected stale state")
-            return
+        } copy: { _ in
+            throw error
         }
-        #expect(stalePreview == original)
-        #expect(error.kind == .conflict)
-        #expect(await previews.callCount == 1)
+        await model.loadEverything()
+        model.setTicked(false, for: [try #require(model.newKeywords.first)])
 
-        let refreshReview = Task { @MainActor in await model.reviewSelectedTarget() }
-        await projectLoads.waitForCallCount(2)
-        await projectLoads.succeed(at: 0, with: updatedProject)
-        await previews.waitForCallCount(2)
-        await previews.succeed(at: 0, with: refreshed)
-        await refreshReview.value
+        await model.copy()
 
-        #expect(model.project == updatedProject)
-        #expect(model.workflowState == .ready(refreshed))
-        #expect(await copyCalls.values == [original])
+        #expect(model.problem == .changedMeanwhile)
+        #expect(model.result == nil)
+        #expect(model.newKeywords.map(\.keyword.term) == ["ai notes", "meeting notes", "new idea"])
+        #expect(model.newKeywords.filter(model.isTicked).map(\.keyword.term) == ["meeting notes"])
+        #expect(model.canCopy)
     }
 
     @Test
-    func removedTargetFailureClearsStalePreviewAndOffersReloadRecovery() async {
+    func anOutdatedListIsNotKeptWhenLoadingItAgainFails() async {
         let project = copyProject()
-        let target = copyTarget(appStoreID: 551, token: "target")
-        let preview = copyPreview(project: project, target: target, additions: 1)
-        let model = readyCopyModel(
-            project: project,
-            target: target,
-            preview: preview,
-            copy: { _ in
-                throw KeywordResearchProjectCopyError.targetNotFound(target.appStoreID)
-            }
-        )
-        await prepare(model: model, target: target)
-
-        await model.confirmCopy()
-
-        #expect(model.selectedTargetGeneration == nil)
-        #expect(model.targets.isEmpty)
-        guard case .failed(nil, let error) = model.workflowState else {
-            Issue.record("Expected a target reload recovery state")
-            return
+        let loads = Recorder<Int64>()
+        let model = makeModel(project: project, apps: [granola]) { target in
+            await loads.record(target.appStoreID)
+            if await loads.values.count == 2 { throw SecretTestError(message: "disk error") }
+            return copyPreview(project: project, target: target, ["ai notes"])
+        } copy: { _ in
+            throw KeywordResearchProjectCopyError.stalePreview
         }
-        #expect(error.kind == .notFound)
+        await model.loadEverything()
+
+        await model.copy()
+
+        #expect(model.problem == .loadingFailed(ErrorText("disk error")))
+        #expect(model.newKeywords.isEmpty)
+        #expect(!model.canCopy)
     }
 
     @Test
-    func postCopyRefreshUsesExactScopeAndFailureNeverRepeatsCopy() async throws {
+    func aDeletedAppIsNamedAndAnotherOneCanBeChosen() async {
         let project = copyProject()
-        let target = copyTarget(appStoreID: 601, token: "target")
-        let preview = copyPreview(
-            project: project,
-            target: target,
-            additions: 1,
-            duplicates: 1,
-            storefronts: ["gb", "us"]
-        )
-        let result = copyResult(
-            preview: preview,
-            insertedIdentityKeys: [preview.trackIdentityKeys[0]],
-            alreadyPresentIdentityKeys: [preview.trackIdentityKeys[1]]
-        )
-        let copyCalls = Recorder<KeywordResearchProjectCopyPreview>()
-        let refreshCalls = Recorder<KeywordResearchPostCopyRefreshPlan>()
-        let refreshOperation = ControlledOperation<KeywordResearchPostCopyRefreshSummary>()
-        let model = readyCopyModel(
-            project: project,
-            target: target,
-            preview: preview,
-            copy: { received in
-                await copyCalls.record(received)
-                return result
+        let loads = Recorder<Int>()
+        let model = KeywordResearchProjectCopyModel(project: project, preferredAppStoreID: 1, dependencies: dependencies(
+            loadApps: {
+                await loads.record(1)
+                return await loads.values.count == 1 ? [granola, minutes] : [minutes]
             },
-            refresh: { plan in
-                await refreshCalls.record(plan)
-                return try await refreshOperation.call()
-            }
-        )
-        await prepare(model: model, target: target)
-        await model.confirmCopy()
+            preview: { target in copyPreview(project: project, target: target, ["ai notes"]) },
+            copy: { _ in throw KeywordResearchProjectCopyError.targetNotFound(1) }
+        ))
+        await model.loadEverything()
 
-        let partial = KeywordResearchPostCopyRefreshSummary(
-            requestedTrackCount: 2,
-            completedTrackCount: 2,
-            failedTrackCount: 1,
-            issue: .presenting(OpenASOError.networkUnavailable)
-        )
-        let firstRefresh = Task { @MainActor in await model.refreshCopiedKeywords() }
-        await refreshOperation.waitForCallCount(1)
-        await refreshOperation.succeed(at: 0, with: partial)
-        await firstRefresh.value
+        await model.copy()
 
-        #expect(model.refreshState == .current(partial))
-        let recordedRefreshCalls = await refreshCalls.values
-        let firstPlan = try #require(recordedRefreshCalls.first)
-        #expect(firstPlan.trackIdentityKeys == preview.trackIdentityKeys)
-        #expect(firstPlan.storefronts == ["gb", "us"])
-        #expect(await copyCalls.values == [preview])
-
-        let failedRetry = Task { @MainActor in await model.refreshCopiedKeywords() }
-        await refreshOperation.waitForCallCount(2)
-        await refreshOperation.fail(
-            at: 0,
-            with: SecretTestError(message: "private provider payload")
-        )
-        await failedRetry.value
-
-        guard case .failed(let previous, let error) = model.refreshState else {
-            Issue.record("Expected refresh failure")
-            return
-        }
-        #expect(previous == partial)
-        #expect(error.kind == .unexpected)
-        #expect(!error.accessibilityLabel.contains("private provider payload"))
-        #expect(await copyCalls.values == [preview])
-        #expect(model.workflowState == .copied(preview, result))
+        #expect(model.problem == .appRemoved(name: "Granola"))
+        #expect(model.selectedApp == minutes)
+        await model.load()
+        #expect(model.problem == .appRemoved(name: "Granola"))
+        #expect(model.newKeywords.map(\.keyword.term) == ["ai notes"])
     }
 
     @Test
-    func copyErrorPresentationsRedactIdentifiersAndPrivatePayloads() {
-        let secretQueryKey = "secret-query::us::iphone"
-        let secretAppStoreID: Int64 = 9_999_999_999
-        let errors: [Error] = [
-            KeywordResearchProjectCopyError.invalidOffset,
-            KeywordResearchProjectCopyError.invalidLimit,
-            KeywordResearchProjectCopyError.targetNotFound(secretAppStoreID),
-            KeywordResearchProjectCopyError.staleTarget(secretAppStoreID),
-            KeywordResearchProjectCopyError.stalePreview,
-            KeywordResearchProjectCopyError.projectKeywordLimitExceeded(maximum: 500),
-            KeywordResearchProjectCopyError.sharedQueryNotFound(secretQueryKey),
-            KeywordResearchProjectCopyError.sharedQueryMismatch(secretQueryKey),
-            KeywordResearchProjectCopyError.targetTrackMismatch(secretQueryKey),
-            SecretTestError(message: "private localized payload"),
-        ]
+    func aDeletedProjectAndAFailedCopyAreToldApart() async {
+        let project = copyProject()
+        for (error, problem) in [
+            (KeywordResearchProjectStoreError.projectNotFound(project.id), .projectDeleted),
+            (SecretTestError(message: "disk full"), .copyingFailed(ErrorText("disk full"))),
+        ] as [(any Error, KeywordResearchProjectCopyModel.Problem)] {
+            let model = makeModel(project: project, apps: [granola]) { target in
+                copyPreview(project: project, target: target, ["ai notes"])
+            } copy: { _ in
+                throw error
+            }
+            await model.loadEverything()
 
-        for error in errors {
-            let presentation = KeywordResearchErrorPresentation.presentingCopyWorkflow(error)
-            #expect(!presentation.accessibilityLabel.contains(secretQueryKey))
-            #expect(!presentation.accessibilityLabel.contains(String(secretAppStoreID)))
-            #expect(!presentation.accessibilityLabel.contains("private localized payload"))
+            await model.copy()
+
+            #expect(model.problem == problem)
+            #expect(!model.isCopying)
         }
     }
 }
 
-@MainActor
-private func readyCopyModel(
-    project: KeywordResearchProjectSnapshot,
-    target: KeywordResearchCopyTargetSnapshot,
-    preview: KeywordResearchProjectCopyPreview,
-    copy: @escaping @Sendable (
-        KeywordResearchProjectCopyPreview
-    ) async throws -> KeywordResearchProjectCopyResult,
-    refresh: @escaping @MainActor @Sendable (
-        KeywordResearchPostCopyRefreshPlan
-    ) async throws -> KeywordResearchPostCopyRefreshSummary = { plan in
-        KeywordResearchPostCopyRefreshSummary(
-            requestedTrackCount: plan.trackIdentityKeys.count,
-            completedTrackCount: plan.trackIdentityKeys.count,
-            failedTrackCount: 0,
-            issue: nil
-        )
+private extension KeywordResearchProjectCopyModel {
+    /// Does what the window does when it opens: the apps first, then the list of the chosen app.
+    func loadEverything() async {
+        await load()
+        await load()
     }
+}
+
+@MainActor
+private func waitUntil(_ condition: () -> Bool) async {
+    for _ in 0..<1_000 where !condition() {
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(condition())
+}
+
+private typealias CopyRefresh = @MainActor @Sendable (
+    KeywordResearchPostCopyRefreshPlan
+) async throws -> KeywordResearchPostCopyRefreshSummary
+
+@MainActor
+private func makeModel(
+    project: KeywordResearchProjectSnapshot,
+    apps: [KeywordResearchCopyTargetSnapshot],
+    keywordIDs: Set<UUID>? = nil,
+    preferredAppStoreID: Int64? = nil,
+    projectAppName: String = "",
+    preview: @escaping @Sendable (KeywordResearchCopyTargetSnapshot) async throws -> KeywordResearchProjectCopyPreview,
+    copy: @escaping @Sendable (KeywordResearchProjectCopyPreview) async throws -> KeywordResearchProjectCopyResult = { copyResult($0) },
+    refresh: @escaping CopyRefresh = { _ in KeywordResearchPostCopyRefreshSummary() }
 ) -> KeywordResearchProjectCopyModel {
     KeywordResearchProjectCopyModel(
         project: project,
-        dependencies: copyDependencies(
-            project: project,
-            loadTargetsPage: { _, _ in
-                KeywordResearchPage(items: [target], nextOffset: nil)
-            },
-            preview: { _, _ in preview },
-            copy: copy,
-            refreshCopiedKeywords: refresh
-        )
+        keywordIDs: keywordIDs,
+        preferredAppStoreID: preferredAppStoreID,
+        projectAppName: projectAppName,
+        dependencies: dependencies(loadApps: { apps }, preview: preview, copy: copy, refresh: refresh)
     )
 }
 
-@MainActor
-private func prepare(
-    model: KeywordResearchProjectCopyModel,
-    target: KeywordResearchCopyTargetSnapshot
-) async {
-    await model.reloadTargets()
-    model.selectTarget(target.generation)
-    await model.reviewSelectedTarget()
-}
-
-private func copyDependencies(
-    project: KeywordResearchProjectSnapshot,
-    loadTargetsPage: @escaping @Sendable (
-        Int,
-        Int
-    ) async throws -> KeywordResearchPage<KeywordResearchCopyTargetSnapshot> = { _, _ in
-        KeywordResearchPage(items: [], nextOffset: nil)
-    },
-    loadAuthoritativeProject: (@Sendable (
-        KeywordResearchProjectGeneration
-    ) async throws -> KeywordResearchProjectSnapshot)? = nil,
-    preview: @escaping @Sendable (
-        KeywordResearchProjectRevision,
-        Int64
-    ) async throws -> KeywordResearchProjectCopyPreview = { _, _ in
-        throw SecretTestError(message: "unexpected preview")
-    },
-    copy: @escaping @Sendable (
-        KeywordResearchProjectCopyPreview
-    ) async throws -> KeywordResearchProjectCopyResult = { _ in
-        throw SecretTestError(message: "unexpected copy")
-    },
-    refreshCopiedKeywords: @escaping @MainActor @Sendable (
-        KeywordResearchPostCopyRefreshPlan
-    ) async throws -> KeywordResearchPostCopyRefreshSummary = { plan in
-        KeywordResearchPostCopyRefreshSummary(
-            requestedTrackCount: plan.trackIdentityKeys.count,
-            completedTrackCount: plan.trackIdentityKeys.count,
-            failedTrackCount: 0,
-            issue: nil
-        )
-    }
+private func dependencies(
+    loadApps: @escaping @Sendable () async throws -> [KeywordResearchCopyTargetSnapshot],
+    preview: @escaping @Sendable (KeywordResearchCopyTargetSnapshot) async throws -> KeywordResearchProjectCopyPreview,
+    copy: @escaping @Sendable (KeywordResearchProjectCopyPreview) async throws -> KeywordResearchProjectCopyResult = { copyResult($0) },
+    refresh: @escaping CopyRefresh = { _ in KeywordResearchPostCopyRefreshSummary() }
 ) -> KeywordResearchProjectCopyDependencies {
     KeywordResearchProjectCopyDependencies(
-        loadTargetsPage: loadTargetsPage,
-        loadAuthoritativeProject: loadAuthoritativeProject ?? { _ in project },
-        preview: preview,
+        loadApps: loadApps,
+        loadPreview: { _, appStoreID in
+            try await preview(appStoreID == granola.appStoreID ? granola : minutes)
+        },
         copy: copy,
-        refreshCopiedKeywords: refreshCopiedKeywords
+        refreshCopiedKeywords: refresh
     )
 }
 
-private func copyProject(
-    id: UUID = UUID(),
-    incarnationID: UUID = UUID(),
-    bundleID: String? = nil,
-    updatedAt: Date = testDate
-) -> KeywordResearchProjectSnapshot {
+private let granola = copyTarget(1, name: "Granola - AI Meeting Notes", bundleID: "com.example.granola")
+private let minutes = copyTarget(2, name: "Minutes: AI Meeting Note Taker", bundleID: "com.example.minutes")
+
+private func copyProject(bundleID: String? = nil) -> KeywordResearchProjectSnapshot {
     KeywordResearchProjectSnapshot(
-        id: id,
-        incarnationID: incarnationID,
-        name: "Research",
+        id: UUID(),
+        incarnationID: UUID(),
+        name: "Next release",
         bundleID: bundleID,
         defaultStorefront: "us",
         defaultPlatform: .iphone,
         notes: "",
         createdAt: testDate,
-        updatedAt: updatedAt
+        updatedAt: testDate
     )
 }
 
-private func copyTarget(
-    appStoreID: Int64,
-    token: String,
-    name: String = "Tracked App",
-    bundleID: String? = "com.example.app"
-) -> KeywordResearchCopyTargetSnapshot {
+private func copyTarget(_ appStoreID: Int64, name: String, bundleID: String?) -> KeywordResearchCopyTargetSnapshot {
     KeywordResearchCopyTargetSnapshot(
-        persistentIdentifierToken: Data(token.utf8),
+        persistentIdentifierToken: Data("\(appStoreID)".utf8),
         appStoreID: appStoreID,
         createdAt: testDate,
         name: name,
         bundleID: bundleID,
         subtitle: nil,
-        sellerName: "Seller",
+        sellerName: nil,
         iconURLString: nil,
         defaultPlatform: .iphone
     )
 }
 
+/// The same keyword has the same ID in every list of a test.
+private func keywordID(_ term: String) -> UUID {
+    var bytes = Array(term.utf8.prefix(16))
+    bytes += Array(repeating: 0, count: 16 - bytes.count)
+    return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+}
+
 private func copyPreview(
     project: KeywordResearchProjectSnapshot,
     target: KeywordResearchCopyTargetSnapshot,
-    additions: Int,
-    duplicates: Int = 0,
-    compatibility: KeywordResearchBundleCompatibility = .matches,
-    storefronts: [String]? = nil
+    _ terms: [String],
+    existing: Set<String> = [],
+    popularity: [String: Int] = [:],
+    compatibility: KeywordResearchBundleCompatibility = .matches
 ) -> KeywordResearchProjectCopyPreview {
-    let total = additions + duplicates
-    let scopes = storefronts ?? Array(repeating: "us", count: total)
-    let items = (0..<total).map { index in
-        let term = "keyword \(index)"
-        let storefront = scopes[index]
-        let keyword = KeywordResearchKeywordSnapshot(
-            id: UUID(),
-            incarnationID: UUID(),
-            projectID: project.id,
-            queryKey: KeywordQuery.makeQueryKey(
-                term: term,
-                storefront: storefront,
-                platform: .iphone
-            ),
-            term: term,
-            storefront: storefront,
-            platform: .iphone,
-            notes: "",
-            createdAt: testDate.addingTimeInterval(Double(index)),
-            updatedAt: testDate.addingTimeInterval(Double(index))
-        )
-        return KeywordResearchProjectCopyItem(
-            keyword: keyword,
-            trackIdentityKey: "track-\(index)",
-            disposition: index < additions ? .add : .alreadyPresent
-        )
-    }
-    return KeywordResearchProjectCopyPreview(
+    KeywordResearchProjectCopyPreview(
         project: project,
         target: target,
         bundleCompatibility: compatibility,
-        items: items
+        items: terms.map { term in
+            KeywordResearchProjectCopyItem(
+                keyword: makeKeyword(id: keywordID(term), incarnationID: keywordID(term), project: project, term: term),
+                trackIdentityKey: "\(target.appStoreID)-\(term)",
+                disposition: existing.contains(term) ? .alreadyPresent : .add,
+                popularity: popularity[term]
+            )
+        }
     )
 }
 
-private func copyResult(
-    preview: KeywordResearchProjectCopyPreview,
-    insertedIdentityKeys: [String],
-    alreadyPresentIdentityKeys: [String] = [],
-    converged: Bool = false
-) -> KeywordResearchProjectCopyResult {
+private func copyResult(_ preview: KeywordResearchProjectCopyPreview) -> KeywordResearchProjectCopyResult {
     KeywordResearchProjectCopyResult(
         project: preview.project,
         target: preview.target,
         trackIdentityKeys: preview.trackIdentityKeys,
-        insertedTrackIdentityKeys: insertedIdentityKeys,
-        alreadyPresentTrackIdentityKeys: alreadyPresentIdentityKeys,
-        convergedCompletedCopy: converged
+        insertedTrackIdentityKeys: preview.trackIdentityKeys,
+        alreadyPresentTrackIdentityKeys: [],
+        convergedCompletedCopy: false
     )
 }

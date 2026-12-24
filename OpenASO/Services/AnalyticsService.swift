@@ -21,6 +21,8 @@ struct BackgroundRefreshRunRecord: Codable, Equatable, Sendable {
   let partialFailureAppCount: Int
   let failedAppCount: Int
   let issueMessage: String?
+  /// Keywords of research projects. Nil if there were none.
+  let research: HeadlessRefreshResearchCounts?
 
   init(summary: HeadlessRefreshRunSummary) {
     scheduledFor = summary.scheduledFor
@@ -32,6 +34,7 @@ struct BackgroundRefreshRunRecord: Codable, Equatable, Sendable {
     partialFailureAppCount = summary.partialFailureAppCount
     failedAppCount = summary.failedAppCount
     issueMessage = summary.issue?.message
+    research = summary.research.planned > 0 ? summary.research : nil
   }
 
   init(
@@ -49,6 +52,7 @@ struct BackgroundRefreshRunRecord: Codable, Equatable, Sendable {
     partialFailureAppCount = 0
     failedAppCount = 0
     self.issueMessage = issueMessage
+    research = nil
   }
 }
 

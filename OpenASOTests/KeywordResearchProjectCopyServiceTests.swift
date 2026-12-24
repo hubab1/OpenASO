@@ -10,7 +10,7 @@ struct KeywordResearchProjectCopyServiceTests {
     private let copyDate = Date(timeIntervalSinceReferenceDate: 806_400_200)
 
     @Test
-    func targetPagesValidateBoundsAndPreviewReportsCompatibilityAndDuplicates() async throws {
+    func appsAreListedInOrderAndPreviewReportsCompatibilityAndDuplicates() async throws {
         let fixture = try makeFixture()
         let seeded = try await seedProject(
             in: fixture,
@@ -48,51 +48,31 @@ struct KeywordResearchProjectCopyServiceTests {
             in: fixture.backgroundStore
         )
 
-        let firstPage = try await fixture.service.listTargets(offset: 0, limit: 2)
-        let finalPage = try await fixture.service.listTargets(
-            offset: try #require(firstPage.nextOffset),
-            limit: 2
-        )
-        #expect(firstPage.items.map(\.appStoreID) == [101, 102])
-        #expect(firstPage.nextOffset == 2)
-        #expect(finalPage.items.map(\.appStoreID) == [103])
-        #expect(finalPage.nextOffset == nil)
+        #expect(try await fixture.service.listTargets().map(\.name) == ["Matching", "Mismatch", "Unavailable"])
+        try await pinApp(103, in: fixture.backgroundStore)
+        #expect(try await fixture.service.listTargets().map(\.name) == ["Unavailable", "Matching", "Mismatch"])
 
-        await #expect(throws: KeywordResearchProjectCopyError.invalidOffset) {
-            _ = try await fixture.service.listTargets(offset: -1, limit: 1)
-        }
-        await #expect(throws: KeywordResearchProjectCopyError.invalidOffset) {
-            _ = try await fixture.service.listTargets(offset: Int.max, limit: 1)
-        }
-        for invalidLimit in [0, KeywordResearchProjectCopyService.maximumTargetPageLimit + 1] {
-            await #expect(throws: KeywordResearchProjectCopyError.invalidLimit) {
-                _ = try await fixture.service.listTargets(offset: 0, limit: invalidLimit)
-            }
-        }
         await #expect(throws: KeywordResearchProjectCopyError.targetNotFound(999)) {
             _ = try await fixture.service.preview(
-                projectRevision: seeded.project.revision,
+                project: seeded.project.generation,
                 targetAppStoreID: 999
             )
         }
 
         let matching = try await fixture.service.preview(
-            projectRevision: seeded.project.revision,
+            project: seeded.project.generation,
             targetAppStoreID: 102
         )
         let mismatch = try await fixture.service.preview(
-            projectRevision: seeded.project.revision,
+            project: seeded.project.generation,
             targetAppStoreID: 101
         )
         let unavailable = try await fixture.service.preview(
-            projectRevision: seeded.project.revision,
+            project: seeded.project.generation,
             targetAppStoreID: 103
         )
 
         #expect(matching.bundleCompatibility == .matches)
-        #expect(matching.totalKeywordCount == 2)
-        #expect(matching.additionCount == 1)
-        #expect(matching.duplicateCount == 1)
         #expect(matching.items.map(\.disposition) == [.alreadyPresent, .add])
         #expect(mismatch.bundleCompatibility == .mismatch)
         #expect(unavailable.bundleCompatibility == .unavailable)
@@ -109,22 +89,34 @@ struct KeywordResearchProjectCopyServiceTests {
             return try insertKeyword("Cafe\u{301}", of: app, in: modelContext).identityKey
         }
 
-        let preview = try await fixture.service.preview(projectRevision: seeded.project.revision, targetAppStoreID: 102)
+        let preview = try await fixture.service.preview(project: seeded.project.generation, targetAppStoreID: 102)
         #expect(preview.items.map(\.disposition) == [.alreadyPresent])
         let result = try await fixture.service.copy(preview: preview)
-        let plan = try #require(KeywordResearchPostCopyRefreshPlan(preview: preview, result: result))
-        #expect(plan.trackIdentityKeys.map(ExactText.init) == [ExactText(stored)])
+        #expect(result.trackIdentityKeys.map(ExactText.init) == [ExactText(stored)])
     }
 
+    /// Earlier versions kept both in a project.
     @Test
     func keywordsThatOnlyDifferInTheBytesOfTheirAccentsAreCopiedOnce() async throws {
         let fixture = try makeFixture()
-        let seeded = try await seedProject(
-            in: fixture, keywords: ["Caf\u{E9}", "Cafe\u{301}"].map { KeywordSeed(term: $0) }
-        )
+        let createdAt = projectDate
+        let project = try await fixture.backgroundStore.write { modelContext in
+            let project = KeywordResearchProject(name: "Research", createdAt: createdAt)
+            modelContext.insert(project)
+            for (index, term) in ["Caf\u{E9}", "Cafe\u{301}"].enumerated() {
+                modelContext.insert(KeywordQuery(term: term, storefront: "us", platform: .iphone))
+                let keyword = KeywordResearchKeyword(
+                    term: term, storefront: "us", platform: .iphone, project: project, notes: "",
+                    createdAt: createdAt.addingTimeInterval(Double(index))
+                )
+                modelContext.insert(keyword)
+                project.attachKeyword(keyword)
+            }
+            return project.generation
+        }
         try await seedTarget(appStoreID: 102, createdAt: targetDate, in: fixture.backgroundStore)
 
-        let preview = try await fixture.service.preview(projectRevision: seeded.project.revision, targetAppStoreID: 102)
+        let preview = try await fixture.service.preview(project: project, targetAppStoreID: 102)
         #expect(preview.items.map(\.disposition) == [.add, .alreadyPresent])
         let result = try await fixture.service.copy(preview: preview)
         #expect(result.insertedCount == 1)
@@ -134,6 +126,99 @@ struct KeywordResearchProjectCopyServiceTests {
         let repeated = try await fixture.service.copy(preview: preview)
         #expect(repeated.convergedCompletedCopy)
         #expect(repeated.trackIdentityKeys.map(ExactText.init) == result.trackIdentityKeys.map(ExactText.init))
+    }
+
+    @Test
+    func previewShowsTheSavedPopularity() async throws {
+        let fixture = try makeFixture()
+        let seeded = try await seedProject(
+            in: fixture,
+            keywords: [KeywordSeed(term: "meeting notes"), KeywordSeed(term: "voice memos")]
+        )
+        try await seedTarget(appStoreID: 160, createdAt: targetDate, in: fixture.backgroundStore)
+        let queryKey = seeded.keywords[0].queryKey
+        try await fixture.backgroundStore.write { modelContext in
+            modelContext.insert(KeywordDailyMetric(
+                queryKey: queryKey,
+                keyword: "meeting notes",
+                storefront: "us",
+                platform: .iphone,
+                popularityScore: 63,
+                difficultyScore: nil,
+                source: .appleAdsPopularity
+            ))
+        }
+
+        let preview = try await fixture.service.preview(
+            project: seeded.project.generation,
+            targetAppStoreID: 160
+        )
+
+        #expect(preview.items.map(\.popularity) == [63, nil])
+    }
+
+    @Test
+    func onlyTheChosenNewKeywordsAreCopied() async throws {
+        let fixture = try makeFixture()
+        let seeded = try await seedProject(
+            in: fixture,
+            keywords: [
+                KeywordSeed(term: "existing"), KeywordSeed(term: "strong idea"), KeywordSeed(term: "weak idea"),
+            ]
+        )
+        try await seedTarget(appStoreID: 161, createdAt: targetDate, in: fixture.backgroundStore)
+        let existingIdentity = try await seedExistingTrack(
+            targetAppStoreID: 161,
+            keyword: seeded.keywords[0],
+            createdAt: targetDate,
+            in: fixture.backgroundStore
+        )
+        let preview = try await fixture.service.preview(
+            project: seeded.project.generation,
+            targetAppStoreID: 161
+        )
+
+        let chosenIDs: Set = [seeded.keywords[0].id, seeded.keywords[1].id]
+        let result = try await fixture.service.copy(preview: preview.copyingOnly(chosenIDs))
+
+        let copiedIdentity = preview.items[1].trackIdentityKey
+        #expect(result.trackIdentityKeys == [copiedIdentity])
+        #expect(result.insertedTrackIdentityKeys == [copiedIdentity])
+        #expect(try await trackIdentities(in: fixture.backgroundStore) == [existingIdentity, copiedIdentity].sorted())
+
+        let next = try await fixture.service.preview(
+            project: seeded.project.generation,
+            targetAppStoreID: 161
+        )
+        #expect(next.additions.map(\.keyword.term) == ["weak idea"])
+        #expect(next.duplicates.map(\.keyword.term) == ["existing", "strong idea"])
+    }
+
+    @Test
+    func aChoiceIsRefusedWhenTheProjectChangedMeanwhile() async throws {
+        let fixture = try makeFixture()
+        let seeded = try await seedProject(
+            in: fixture,
+            keywords: [KeywordSeed(term: "strong idea"), KeywordSeed(term: "weak idea")]
+        )
+        try await seedTarget(appStoreID: 162, createdAt: targetDate, in: fixture.backgroundStore)
+        let choice = try await fixture.service.preview(
+            project: seeded.project.generation,
+            targetAppStoreID: 162
+        ).copyingOnly([seeded.keywords[0].id])
+
+        let project = try await fixture.projectStore.removeKeywords(
+            [seeded.keywords[1].generation], from: seeded.project.generation
+        ).project
+        await #expect(throws: KeywordResearchProjectStoreError.staleProjectRevision(project.id)) {
+            _ = try await fixture.service.copy(preview: choice)
+        }
+
+        try await fixture.projectStore.deleteProject(revision: project.revision)
+        await #expect(throws: KeywordResearchProjectStoreError.projectNotFound(project.id)) {
+            _ = try await fixture.service.copy(preview: choice)
+        }
+        #expect(try await trackCount(in: fixture.backgroundStore) == 0)
     }
 
     @Test
@@ -148,15 +233,15 @@ struct KeywordResearchProjectCopyServiceTests {
         )
 
         let preview = try await fixture.service.preview(
-            projectRevision: project.revision,
+            project: project.generation,
             targetAppStoreID: 149
         )
-        #expect(preview.totalKeywordCount == 500)
-        #expect(preview.additionCount == 500)
+        #expect(preview.additions.count == 500)
+        #expect(preview.duplicates.isEmpty)
 
         let result = try await fixture.service.copy(preview: preview)
         #expect(result.insertedCount == 500)
-        #expect(result.alreadyPresentCount == 0)
+        #expect(result.alreadyPresentTrackIdentityKeys.isEmpty)
         #expect(try await trackCount(in: fixture.backgroundStore) == 500)
         #expect(try await targetTrackIdentities(
             appStoreID: 149,
@@ -184,7 +269,7 @@ struct KeywordResearchProjectCopyServiceTests {
             missingSeed.keywords[0].queryKey
         )) {
             _ = try await missingFixture.service.preview(
-                projectRevision: missingSeed.project.revision,
+                project: missingSeed.project.generation,
                 targetAppStoreID: 150
             )
         }
@@ -209,7 +294,7 @@ struct KeywordResearchProjectCopyServiceTests {
             mismatchSeed.keywords[0].queryKey
         )) {
             _ = try await mismatchFixture.service.preview(
-                projectRevision: mismatchSeed.project.revision,
+                project: mismatchSeed.project.generation,
                 targetAppStoreID: 151
             )
         }
@@ -289,14 +374,13 @@ struct KeywordResearchProjectCopyServiceTests {
         let graphBefore = try await trackedState(in: fixture.backgroundStore)
 
         let preview = try await fixture.service.preview(
-            projectRevision: seeded.project.revision,
+            project: seeded.project.generation,
             targetAppStoreID: 200
         )
         let result = try await fixture.service.copy(preview: preview)
 
         #expect(result.totalKeywordCount == 2)
         #expect(result.insertedCount == 1)
-        #expect(result.alreadyPresentCount == 1)
         #expect(result.alreadyPresentTrackIdentityKeys == [existingIdentity])
         #expect(result.convergedCompletedCopy == false)
         #expect(try await fixture.projectStore.loadProject(
@@ -332,7 +416,7 @@ struct KeywordResearchProjectCopyServiceTests {
         )
         try await seedTarget(appStoreID: 300, createdAt: targetDate, in: projectFixture.backgroundStore)
         let projectPreview = try await projectFixture.service.preview(
-            projectRevision: projectSeed.project.revision,
+            project: projectSeed.project.generation,
             targetAppStoreID: 300
         )
         _ = try await projectFixture.projectStore.updateProject(
@@ -355,7 +439,7 @@ struct KeywordResearchProjectCopyServiceTests {
         )
         try await seedTarget(appStoreID: 301, name: "Before", createdAt: targetDate, in: targetFixture.backgroundStore)
         let targetPreview = try await targetFixture.service.preview(
-            projectRevision: targetSeed.project.revision,
+            project: targetSeed.project.generation,
             targetAppStoreID: 301
         )
         try await mutateTargetName(appStoreID: 301, name: "After", in: targetFixture.backgroundStore)
@@ -371,7 +455,7 @@ struct KeywordResearchProjectCopyServiceTests {
         )
         try await seedTarget(appStoreID: 302, createdAt: targetDate, in: destinationFixture.backgroundStore)
         let destinationPreview = try await destinationFixture.service.preview(
-            projectRevision: destinationSeed.project.revision,
+            project: destinationSeed.project.generation,
             targetAppStoreID: 302
         )
         let externalIdentity = try await seedExistingTrack(
@@ -396,7 +480,7 @@ struct KeywordResearchProjectCopyServiceTests {
             in: convergedFixture.backgroundStore
         )
         let convergedPreview = try await convergedFixture.service.preview(
-            projectRevision: convergedSeed.project.revision,
+            project: convergedSeed.project.generation,
             targetAppStoreID: 303
         )
         for keyword in convergedSeed.keywords {
@@ -423,7 +507,7 @@ struct KeywordResearchProjectCopyServiceTests {
             in: reincarnationFixture.backgroundStore
         )
         let reincarnationPreview = try await reincarnationFixture.service.preview(
-            projectRevision: reincarnationSeed.project.revision,
+            project: reincarnationSeed.project.generation,
             targetAppStoreID: 304
         )
         try await reincarnateTarget(
@@ -447,7 +531,7 @@ struct KeywordResearchProjectCopyServiceTests {
             in: metadataFixture.backgroundStore
         )
         let metadataPreview = try await metadataFixture.service.preview(
-            projectRevision: metadataSeed.project.revision,
+            project: metadataSeed.project.generation,
             targetAppStoreID: 305
         )
         try await mutateTargetMetadataTimestamp(
@@ -470,7 +554,7 @@ struct KeywordResearchProjectCopyServiceTests {
         )
         try await seedTarget(appStoreID: 400, createdAt: targetDate, in: rollbackFixture.backgroundStore)
         let rollbackPreview = try await rollbackFixture.service.preview(
-            projectRevision: rollbackSeed.project.revision,
+            project: rollbackSeed.project.generation,
             targetAppStoreID: 400
         )
         await #expect(throws: CopyServiceTestError.injected) {
@@ -501,7 +585,7 @@ struct KeywordResearchProjectCopyServiceTests {
         )
         try await seedTarget(appStoreID: 401, createdAt: targetDate, in: cancellationFixture.backgroundStore)
         let cancellationPreview = try await cancellationFixture.service.preview(
-            projectRevision: cancellationSeed.project.revision,
+            project: cancellationSeed.project.generation,
             targetAppStoreID: 401
         )
         let cancellationService = cancellationFixture.service
@@ -518,7 +602,7 @@ struct KeywordResearchProjectCopyServiceTests {
         )
         try await seedTarget(appStoreID: 402, createdAt: targetDate, in: replayFixture.backgroundStore)
         let replayPreview = try await replayFixture.service.preview(
-            projectRevision: replaySeed.project.revision,
+            project: replaySeed.project.generation,
             targetAppStoreID: 402
         )
         let service = replayFixture.service
@@ -577,7 +661,7 @@ struct KeywordResearchProjectCopyServiceTests {
                 in: backgroundStore
             )
             let preview = try await fixture.service.preview(
-                projectRevision: seeded.project.revision,
+                project: seeded.project.generation,
                 targetAppStoreID: 500
             )
             let first = try await fixture.service.copy(preview: preview)
@@ -597,19 +681,18 @@ struct KeywordResearchProjectCopyServiceTests {
             let replay = try await service.copy(preview: preview)
 
             #expect(replay.insertedCount == 0)
-            #expect(replay.alreadyPresentCount == 1)
+            #expect(replay.alreadyPresentTrackIdentityKeys.count == 1)
             #expect(replay.convergedCompletedCopy)
             #expect(try await trackCount(in: backgroundStore) == 1)
 
             let refreshedPreview = try await service.preview(
-                projectRevision: preview.project.revision,
+                project: preview.project.generation,
                 targetAppStoreID: 500
             )
-            #expect(refreshedPreview.additionCount == 0)
-            #expect(refreshedPreview.duplicateCount == 1)
+            #expect(refreshedPreview.items.map(\.disposition) == [.alreadyPresent])
             let currentNoOp = try await service.copy(preview: refreshedPreview)
             #expect(currentNoOp.insertedCount == 0)
-            #expect(currentNoOp.alreadyPresentCount == 1)
+            #expect(currentNoOp.alreadyPresentTrackIdentityKeys.count == 1)
             #expect(currentNoOp.convergedCompletedCopy == false)
             #expect(try await trackCount(in: backgroundStore) == 1)
         }
@@ -780,6 +863,15 @@ private func seedTarget(
         )
         modelContext.insert(storeApp)
         modelContext.insert(trackedApp)
+    }
+}
+
+private func pinApp(_ appStoreID: Int64, in store: BackgroundModelStore) async throws {
+    try await store.write { modelContext in
+        let apps = try modelContext.fetch(FetchDescriptor<TrackedApp>(
+            predicate: #Predicate { $0.appStoreID == appStoreID }
+        ))
+        apps.first?.isPinned = true
     }
 }
 
@@ -1038,35 +1130,58 @@ private func targetTrackIdentities(
     }
 }
 
-// Two keywords that only differ in the bytes of their accents.
+/// A project from an earlier version with two keywords that only differ in the bytes of their accents.
 extension KeywordResearchProjectCopyServiceTests {
-    @Test func respelledKeywordCountsOnceAsInserted() async throws {
-        let fixture = try makeFixture()
-        let seeded = try await seedProject(
-            in: fixture, keywords: ["Caf\u{E9}", "Cafe\u{301}"].map { KeywordSeed(term: $0) }
-        )
+    private func seedRespelledPair(
+        _ terms: [String], in fixture: CopyFixture
+    ) async throws -> KeywordResearchProjectGeneration {
+        let project = try await fixture.projectStore.createProject(name: "Research", bundleID: nil)
+        for term in terms {
+            try await fixture.backgroundStore.write { modelContext in
+                let stored = try #require(try modelContext.fetch(FetchDescriptor<KeywordResearchProject>()).first)
+                let query = KeywordQuery(term: term, storefront: "us", platform: .iphone)
+                modelContext.insert(query)
+                let keyword = KeywordResearchKeyword(
+                    term: query.term, storefront: "us", platform: .iphone, project: stored,
+                    createdAt: stored.createdAt, updatedAt: stored.createdAt
+                )
+                stored.attachKeyword(keyword)
+                modelContext.insert(keyword)
+            }
+        }
         try await seedTarget(appStoreID: 102, createdAt: targetDate, in: fixture.backgroundStore)
-        let preview = try await fixture.service.preview(projectRevision: seeded.project.revision, targetAppStoreID: 102)
+        return project.generation
+    }
+
+    @Test(arguments: [["Caf\u{E9}", "Cafe\u{301}"], ["Caf\u{E9}", "cafe\u{301}"]])
+    func theAppGetsOneOfTwoRespelledKeywords(terms: [String]) async throws {
+        let fixture = try makeFixture()
+        let project = try await seedRespelledPair(terms, in: fixture)
+        let preview = try await fixture.service.preview(project: project, targetAppStoreID: 102)
+        #expect(preview.items.count == 2)
         let result = try await fixture.service.copy(preview: preview)
         #expect(result.totalKeywordCount == 1)
         #expect(result.insertedCount == 1)
-        #expect(result.alreadyPresentCount == 0)
-        #expect(Set(result.insertedTrackIdentityKeys).isDisjoint(with: result.alreadyPresentTrackIdentityKeys))
+        #expect(result.alreadyPresentTrackIdentityKeys.isEmpty)
     }
-}
 
-extension KeywordResearchProjectCopyServiceTests {
-    @Test func copiesRespelledKeywordsWithDifferentCase() async throws {
+    @Test
+    func respelledKeywordsCanBeRemovedAndRestoredOneByOne() async throws {
         let fixture = try makeFixture()
-        let seeded = try await seedProject(
-            in: fixture, keywords: ["Caf\u{E9}", "cafe\u{301}"].map { KeywordSeed(term: $0) }
-        )
-        #expect(seeded.keywords.count == 2)
-        let queryCount = try await fixture.backgroundStore.read { try $0.fetchCount(FetchDescriptor<KeywordQuery>()) }
-        #expect(queryCount == 2)
-        try await seedTarget(appStoreID: 102, createdAt: targetDate, in: fixture.backgroundStore)
-        let preview = try await fixture.service.preview(projectRevision: seeded.project.revision, targetAppStoreID: 102)
-        let result = try await fixture.service.copy(preview: preview)
-        #expect(result.insertedCount == 1)
+        let project = try await seedRespelledPair(["Caf\u{E9}", "Cafe\u{301}"], in: fixture)
+        let keywords = try await fixture.projectStore.loadContents(of: project).keywords
+        #expect(keywords.count == 2)
+
+        let first = try #require(keywords.first)
+        let removal = try await fixture.projectStore.removeKeywords([first.generation], from: project)
+        #expect(removal.removed.count == 1)
+        let restored = try await fixture.projectStore.restoreKeywords(removal.removed, to: project)
+        #expect(restored.added.map { ExactText($0.queryKey) } == [ExactText(first.queryKey)])
+
+        // The project has this keyword, whichever bytes a person types.
+        let draft = KeywordResearchKeywordDraft(term: "caf\u{E9}", storefront: "us", platform: .iphone, notes: "")
+        let addition = try await fixture.projectStore.addKeywords([draft], to: project)
+        #expect(addition.added.isEmpty)
+        #expect(addition.existing.count == 1)
     }
 }

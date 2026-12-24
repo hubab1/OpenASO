@@ -1,72 +1,25 @@
 import Foundation
 import Observation
 
-struct KeywordResearchCopyTargetGeneration: Equatable, Hashable, Sendable {
-    let persistentIdentifierToken: Data
-    let appStoreID: Int64
-    let createdAt: Date
-
-    init(_ target: KeywordResearchCopyTargetSnapshot) {
-        self.persistentIdentifierToken = target.persistentIdentifierToken
-        self.appStoreID = target.appStoreID
-        self.createdAt = target.createdAt
-    }
-}
-
+/// The copied keywords whose ranks are checked right after copying.
 struct KeywordResearchPostCopyRefreshPlan: Equatable, Sendable {
     let target: KeywordResearchCopyTargetSnapshot
     let trackIdentityKeys: [String]
     let storefronts: [String]
-
-    init?(
-        preview: KeywordResearchProjectCopyPreview,
-        result: KeywordResearchProjectCopyResult
-    ) {
-        guard result.target.generation == preview.target.generation else { return nil }
-        let requestedIdentityKeys = Set(result.trackIdentityKeys)
-        let previewIdentityKeys = Set(preview.trackIdentityKeys)
-        guard !requestedIdentityKeys.isEmpty,
-              requestedIdentityKeys.isSubset(of: previewIdentityKeys)
-        else { return nil }
-
-        target = result.target
-        trackIdentityKeys = result.trackIdentityKeys
-        storefronts = Array(Set(preview.items.compactMap { item in
-            requestedIdentityKeys.contains(item.trackIdentityKey)
-                ? item.keyword.storefront
-                : nil
-        })).sorted()
-    }
 }
 
 struct KeywordResearchPostCopyRefreshSummary: Equatable, Sendable {
-    let requestedTrackCount: Int
-    let completedTrackCount: Int
-    let failedTrackCount: Int
-    let issue: KeywordResearchErrorPresentation?
-
-    var succeededTrackCount: Int {
-        max(0, completedTrackCount - failedTrackCount)
-    }
-
-    var isFullySuccessful: Bool {
-        completedTrackCount == requestedTrackCount
-            && failedTrackCount == 0
-            && issue == nil
-    }
+    /// Keywords whose rank could not be checked.
+    var failedCount = 0
+    /// What went wrong with the first of them.
+    var error: ErrorText?
 }
 
 struct KeywordResearchProjectCopyDependencies: Sendable {
-    let loadTargetsPage: @Sendable (
-        _ offset: Int,
-        _ limit: Int
-    ) async throws -> KeywordResearchPage<KeywordResearchCopyTargetSnapshot>
-    let loadAuthoritativeProject: @Sendable (
-        _ generation: KeywordResearchProjectGeneration
-    ) async throws -> KeywordResearchProjectSnapshot
-    let preview: @Sendable (
-        _ projectRevision: KeywordResearchProjectRevision,
-        _ targetAppStoreID: Int64
+    let loadApps: @Sendable () async throws -> [KeywordResearchCopyTargetSnapshot]
+    let loadPreview: @Sendable (
+        _ project: KeywordResearchProjectGeneration,
+        _ appStoreID: Int64
     ) async throws -> KeywordResearchProjectCopyPreview
     let copy: @Sendable (
         _ preview: KeywordResearchProjectCopyPreview
@@ -76,548 +29,277 @@ struct KeywordResearchProjectCopyDependencies: Sendable {
     ) async throws -> KeywordResearchPostCopyRefreshSummary
 }
 
-enum KeywordResearchCopyTargetLoadOperation: Equatable, Sendable {
-    case reload
-    case nextPage
-}
-
-enum KeywordResearchProjectCopyWorkflowState: Equatable, Sendable {
-    case idle
-    case previewing(KeywordResearchCopyTargetGeneration)
-    case ready(KeywordResearchProjectCopyPreview)
-    case copying(KeywordResearchProjectCopyPreview)
-    case stale(
-        KeywordResearchProjectCopyPreview,
-        KeywordResearchErrorPresentation
-    )
-    case copied(
-        KeywordResearchProjectCopyPreview,
-        KeywordResearchProjectCopyResult
-    )
-    case failed(
-        KeywordResearchProjectCopyPreview?,
-        KeywordResearchErrorPresentation
-    )
-
-    var displayedPreview: KeywordResearchProjectCopyPreview? {
-        switch self {
-        case .ready(let preview), .copying(let preview), .stale(let preview, _),
-             .copied(let preview, _), .failed(let preview?, _):
-            return preview
-        case .idle, .previewing, .failed(nil, _):
-            return nil
-        }
-    }
-
-    var reviewablePreview: KeywordResearchProjectCopyPreview? {
-        guard case .ready(let preview) = self else { return nil }
-        return preview
-    }
-
-    var result: KeywordResearchProjectCopyResult? {
-        guard case .copied(_, let result) = self else { return nil }
-        return result
-    }
-
-    var presentedError: KeywordResearchErrorPresentation? {
-        switch self {
-        case .stale(_, let error), .failed(_, let error):
-            return error
-        case .idle, .previewing, .ready, .copying, .copied:
-            return nil
-        }
-    }
-
-    var isCopying: Bool {
-        if case .copying = self { return true }
-        return false
-    }
-
-    var isComplete: Bool {
-        if case .copied = self { return true }
-        return false
-    }
-}
-
+/// Copies keywords of a research project to an app: which app, which keywords,
+/// and the first check of their ranks afterwards.
 @Observable
 @MainActor
 final class KeywordResearchProjectCopyModel {
+    enum Problem: Equatable {
+        case loadingFailed(ErrorText)
+        case projectDeleted
+        case appRemoved(name: String)
+        /// The project or the app changed after the list was loaded. The list is up to date again.
+        case changedMeanwhile
+        case copyingFailed(ErrorText)
+    }
+
+    enum RankCheck: Equatable {
+        case running
+        case finished
+        case failed(count: Int, ErrorText)
+    }
+
     private(set) var project: KeywordResearchProjectSnapshot
-    private(set) var targets: [KeywordResearchCopyTargetSnapshot] = []
-    private(set) var selectedTargetGeneration: KeywordResearchCopyTargetGeneration?
-    private(set) var nextTargetOffset: Int?
-    private(set) var targetLoadState: KeywordResearchPageLoadState = .idle
-    private(set) var failedTargetLoadOperation: KeywordResearchCopyTargetLoadOperation?
-    private(set) var workflowState: KeywordResearchProjectCopyWorkflowState = .idle
-    private(set) var refreshState: KeywordResearchRefreshState<
-        KeywordResearchPostCopyRefreshSummary
-    > = .idle
+    /// Nil until the apps are loaded.
+    private(set) var apps: [KeywordResearchCopyTargetSnapshot]?
+    /// The app that gets the keywords.
+    var selectedAppStoreID: Int64? {
+        didSet {
+            guard selectedAppStoreID != oldValue else { return }
+            preview = nil
+            problem = nil
+        }
+    }
+    /// Nil until the keywords of the project are compared with those of the app.
+    private(set) var preview: KeywordResearchProjectCopyPreview? {
+        didSet {
+            newKeywords = preview?.additions.sorted(by: isListedBefore) ?? []
+            existingKeywords = preview?.duplicates.sorted(by: isListedBefore) ?? []
+        }
+    }
+    /// Keywords the app doesn't have yet.
+    private(set) var newKeywords: [KeywordResearchProjectCopyItem] = []
+    /// Keywords the app has already.
+    private(set) var existingKeywords: [KeywordResearchProjectCopyItem] = []
+    /// Nil until the first list is loaded. Keywords the app has already keep
+    /// their tick, in case another app is chosen that doesn't have them.
+    private(set) var tickedKeywordIDs: Set<UUID>?
+    private(set) var problem: Problem?
+    private(set) var isCopying = false
+    private(set) var result: KeywordResearchProjectCopyResult?
+    private(set) var rankCheck = RankCheck.running
 
-    /// The keywords to copy. Nil means all keywords of the project.
-    @ObservationIgnored let keywordIDs: Set<UUID>?
-    /// The tracked app that is selected first.
-    @ObservationIgnored let preferredAppStoreID: Int64?
-    @ObservationIgnored private let pageSize: Int
+    /// Keywords that were selected in the project. They are on top.
+    @ObservationIgnored private let selectedKeywordIDs: Set<UUID>
+    @ObservationIgnored private let preferredAppStoreID: Int64?
+    /// The name of the app that the project belongs to, as typed in the project form.
+    @ObservationIgnored private let projectAppName: String
+    @ObservationIgnored private var refreshPlan: KeywordResearchPostCopyRefreshPlan?
     @ObservationIgnored private let dependencies: KeywordResearchProjectCopyDependencies
-    @ObservationIgnored private var targetLoadGeneration = 0
-    @ObservationIgnored private var activeTargetLoadGeneration: Int?
-    @ObservationIgnored private var previewGeneration = 0
-    @ObservationIgnored private var refreshGeneration = 0
 
+    /// - Parameter keywordIDs: The keywords that have a tick at first. Without them, all have one.
     init(
         project: KeywordResearchProjectSnapshot,
         keywordIDs: Set<UUID>? = nil,
         preferredAppStoreID: Int64? = nil,
-        pageSize: Int = 50,
+        projectAppName: String = "",
         dependencies: KeywordResearchProjectCopyDependencies
     ) {
-        precondition(pageSize > 0)
         self.project = project
-        self.keywordIDs = keywordIDs
+        selectedKeywordIDs = keywordIDs ?? []
         self.preferredAppStoreID = preferredAppStoreID
-        self.pageSize = pageSize
+        self.projectAppName = projectAppName
         self.dependencies = dependencies
     }
 
-    var selectedTarget: KeywordResearchCopyTargetSnapshot? {
-        guard let selectedTargetGeneration else { return nil }
-        return targets.first { $0.generation == selectedTargetGeneration }
+    // MARK: What the window shows
+
+    var selectedApp: KeywordResearchCopyTargetSnapshot? {
+        apps?.first { $0.appStoreID == selectedAppStoreID }
     }
 
-    var hasMoreTargets: Bool {
-        nextTargetOffset != nil
+    var tickedCount: Int {
+        newKeywords.count { isTicked($0) }
     }
 
-    var blocksDismissal: Bool {
-        workflowState.isCopying
+    var canCopy: Bool {
+        tickedCount > 0 && !isCopying && result == nil
     }
 
-    var canConfirmCopy: Bool {
-        guard let preview = workflowState.reviewablePreview,
-              preview.totalKeywordCount > 0,
-              !targetLoadState.isLoading,
-              selectedTargetGeneration == preview.target.generation
-        else { return false }
-        return true
+    /// The app that the project belongs to, if that isn't the selected one.
+    var otherAppName: String? {
+        guard let preview, preview.bundleCompatibility == .mismatch, let bundleID = project.bundleID else { return nil }
+        let knownApp = apps?.first { $0.hasBundleID(bundleID) }
+        let name = projectAppName.isEmpty ? knownApp?.shortName : projectAppName
+        return name == preview.target.shortName ? bundleID : name ?? bundleID
     }
 
-    var refreshPlan: KeywordResearchPostCopyRefreshPlan? {
-        guard case .copied(let preview, let result) = workflowState else { return nil }
-        return KeywordResearchPostCopyRefreshPlan(preview: preview, result: result)
+    /// Whether the app has all keywords already that were selected in the project.
+    var hasOnlyExistingSelection: Bool {
+        existingKeywords.contains { selectedKeywordIDs.contains($0.keyword.id) }
+            && !newKeywords.contains { selectedKeywordIDs.contains($0.keyword.id) }
     }
 
-    func reloadTargets() async {
-        guard activeTargetLoadGeneration == nil,
-              !workflowState.isCopying,
-              !workflowState.isComplete
-        else { return }
+    // MARK: Ticks
 
-        targetLoadGeneration &+= 1
-        let generation = targetLoadGeneration
-        activeTargetLoadGeneration = generation
-        targetLoadState = .loading
-        failedTargetLoadOperation = nil
-        defer {
-            if activeTargetLoadGeneration == generation {
-                activeTargetLoadGeneration = nil
-            }
+    func isTicked(_ item: KeywordResearchProjectCopyItem) -> Bool {
+        tickedKeywordIDs?.contains(item.keyword.id) ?? false
+    }
+
+    func setTicked(_ isTicked: Bool, for items: [KeywordResearchProjectCopyItem]) {
+        let keywordIDs = items.map(\.keyword.id)
+        if isTicked {
+            tickedKeywordIDs?.formUnion(keywordIDs)
+        } else {
+            tickedKeywordIDs?.subtract(keywordIDs)
         }
+    }
 
+    // MARK: Loading
+
+    /// Loads what is missing: the apps, or the keywords for the selected app.
+    func load() async {
+        if case .loadingFailed = problem {
+            problem = nil
+        }
         do {
-            let page = try await dependencies.loadTargetsPage(0, pageSize)
-            try Task.checkCancellation()
-            guard generation == targetLoadGeneration else { return }
-
-            let reloadedTargets = Self.deduplicated(page.items)
-            targets = reloadedTargets
-            nextTargetOffset = page.nextOffset
-            targetLoadState = .loaded
-            reconcileSelection()
-        } catch is CancellationError {
-            guard generation == targetLoadGeneration else { return }
-            targetLoadState = targets.isEmpty ? .idle : .loaded
+            if apps == nil {
+                try await loadApps()
+            } else {
+                try await loadPreview()
+            }
         } catch {
-            guard generation == targetLoadGeneration else { return }
-            guard !Task.isCancelled else {
-                targetLoadState = targets.isEmpty ? .idle : .loaded
-                return
-            }
-            failedTargetLoadOperation = .reload
-            targetLoadState = .failed(.presentingCopyWorkflow(error))
+            guard !Task.isCancelled else { return }
+            preview = nil
+            await report(error, as: Problem.loadingFailed)
         }
     }
 
-    func loadNextTargetsPage() async {
-        guard activeTargetLoadGeneration == nil,
-              !workflowState.isCopying,
-              !workflowState.isComplete,
-              let offset = nextTargetOffset
-        else { return }
+    /// Loads the apps again, after one was added or removed.
+    func reloadApps() async {
+        apps = nil
+        await load()
+    }
 
-        targetLoadGeneration &+= 1
-        let generation = targetLoadGeneration
-        activeTargetLoadGeneration = generation
-        targetLoadState = .loadingNextPage
-        failedTargetLoadOperation = nil
-        defer {
-            if activeTargetLoadGeneration == generation {
-                activeTargetLoadGeneration = nil
-            }
+    private func loadApps() async throws {
+        let apps = try await dependencies.loadApps()
+        try Task.checkCancellation()
+        self.apps = apps
+        if selectedApp == nil {
+            selectedAppStoreID = apps.bestMatch(
+                preferredAppStoreID: preferredAppStoreID,
+                bundleID: project.bundleID ?? "",
+                name: projectAppName
+            )?.appStoreID
         }
+    }
+
+    private func loadPreview() async throws {
+        guard let appStoreID = selectedAppStoreID, result == nil else { return }
+        let preview = try await dependencies.loadPreview(project.generation, appStoreID)
+        try Task.checkCancellation()
+        guard appStoreID == selectedAppStoreID else { return }
+
+        project = preview.project
+        if tickedKeywordIDs == nil {
+            tickedKeywordIDs = selectedKeywordIDs.isEmpty
+                ? Set(preview.items.map(\.keyword.id))
+                : selectedKeywordIDs
+        }
+        self.preview = preview
+    }
+
+    /// The selected keywords first, then the most popular ones.
+    private func isListedBefore(
+        _ first: KeywordResearchProjectCopyItem,
+        _ second: KeywordResearchProjectCopyItem
+    ) -> Bool {
+        let isFirstSelected = selectedKeywordIDs.contains(first.keyword.id)
+        if isFirstSelected != selectedKeywordIDs.contains(second.keyword.id) { return isFirstSelected }
+        if first.popularity != second.popularity { return first.popularity ?? -1 > second.popularity ?? -1 }
+        let order = first.keyword.term.localizedStandardCompare(second.keyword.term)
+        return order == .orderedSame ? first.keyword.queryKey < second.keyword.queryKey : order == .orderedAscending
+    }
+
+    // MARK: Copying
+
+    /// Copies the ticked keywords and starts to check their ranks.
+    func copy() async {
+        guard canCopy, let preview = preview?.copyingOnly(tickedKeywordIDs ?? []) else { return }
+        isCopying = true
+        problem = nil
+        defer { isCopying = false }
 
         do {
-            let page = try await dependencies.loadTargetsPage(offset, pageSize)
-            try Task.checkCancellation()
-            guard generation == targetLoadGeneration else { return }
-
-            targets = Self.merging(targets, with: page.items)
-            nextTargetOffset = page.nextOffset
-            targetLoadState = .loaded
-            reconcileSelection()
-        } catch is CancellationError {
-            guard generation == targetLoadGeneration else { return }
-            targetLoadState = targets.isEmpty ? .idle : .loaded
-        } catch {
-            guard generation == targetLoadGeneration else { return }
-            guard !Task.isCancelled else {
-                targetLoadState = targets.isEmpty ? .idle : .loaded
-                return
-            }
-            failedTargetLoadOperation = .nextPage
-            targetLoadState = .failed(.presentingCopyWorkflow(error))
-        }
-    }
-
-    func retryFailedTargetLoad() async {
-        switch failedTargetLoadOperation {
-        case .reload:
-            await reloadTargets()
-        case .nextPage:
-            await loadNextTargetsPage()
-        case nil:
-            break
-        }
-    }
-
-    func selectTarget(_ generation: KeywordResearchCopyTargetGeneration?) {
-        guard !workflowState.isCopying, !workflowState.isComplete else { return }
-        guard generation == nil || targets.contains(where: { $0.generation == generation }) else {
-            return
-        }
-        guard selectedTargetGeneration != generation else { return }
-
-        previewGeneration &+= 1
-        selectedTargetGeneration = generation
-        workflowState = .idle
-        refreshState = .idle
-    }
-
-    func reviewSelectedTarget() async {
-        guard !workflowState.isCopying,
-              !workflowState.isComplete,
-              let selectedTargetGeneration
-        else { return }
-
-        previewGeneration &+= 1
-        let generation = previewGeneration
-        let projectGeneration = project.generation
-        workflowState = .previewing(selectedTargetGeneration)
-
-        do {
-            let authoritativeProject = try await dependencies.loadAuthoritativeProject(
-                projectGeneration
-            )
-            try Task.checkCancellation()
-            guard generation == previewGeneration,
-                  self.selectedTargetGeneration == selectedTargetGeneration
-            else { return }
-            guard authoritativeProject.generation == projectGeneration else {
-                throw KeywordResearchProjectStoreError.staleProjectRevision(project.id)
-            }
-
-            let preview = try await dependencies.preview(
-                authoritativeProject.revision,
-                selectedTargetGeneration.appStoreID
-            )
-            try Task.checkCancellation()
-            guard generation == previewGeneration,
-                  self.selectedTargetGeneration == selectedTargetGeneration
-            else { return }
-            guard preview.project == authoritativeProject else {
-                throw KeywordResearchProjectCopyError.stalePreview
-            }
-            guard preview.target.generation == selectedTargetGeneration else {
-                recordTarget(preview.target)
-                self.selectedTargetGeneration = nil
-                workflowState = .failed(
-                    nil,
-                    .presentingCopyWorkflow(
-                        KeywordResearchProjectCopyError.staleTarget(
-                            selectedTargetGeneration.appStoreID
-                        )
-                    )
-                )
-                return
-            }
-
-            project = authoritativeProject
-            recordTarget(preview.target)
-            workflowState = .ready(preview)
-        } catch is CancellationError {
-            guard generation == previewGeneration else { return }
-            workflowState = .idle
-        } catch {
-            guard generation == previewGeneration else { return }
-            if Self.targetWasRemoved(error) {
-                self.selectedTargetGeneration = nil
-            }
-            workflowState = .failed(nil, .presentingCopyWorkflow(error))
-        }
-    }
-
-    func confirmCopy() async {
-        guard case .ready(let preview) = workflowState,
-              preview.totalKeywordCount > 0,
-              activeTargetLoadGeneration == nil,
-              selectedTargetGeneration == preview.target.generation
-        else { return }
-
-        workflowState = .copying(preview)
-        do {
-            try Task.checkCancellation()
             let result = try await dependencies.copy(preview)
-
-            // A successful dependency return is the persistence commit point.
-            // Publish it even if cancellation arrived while the actor returned.
-            workflowState = .copied(preview, result)
-            refreshState = .idle
-        } catch is CancellationError {
-            workflowState = .ready(preview)
+            refreshPlan = KeywordResearchPostCopyRefreshPlan(
+                target: result.target,
+                trackIdentityKeys: result.trackIdentityKeys,
+                storefronts: Set(preview.items.map(\.keyword.storefront)).sorted()
+            )
+            self.result = result
+            checkRanks()
+        } catch KeywordResearchProjectCopyError.staleTarget,
+                KeywordResearchProjectCopyError.stalePreview,
+                KeywordResearchProjectStoreError.staleProjectRevision {
+            await load()
+            if problem == nil {
+                problem = .changedMeanwhile
+            }
         } catch {
-            let presentation = KeywordResearchErrorPresentation.presentingCopyWorkflow(error)
-            if Self.previewBecameStale(error) {
-                workflowState = .stale(preview, presentation)
-            } else if Self.targetWasRemoved(error) {
-                targets.removeAll { $0.appStoreID == preview.target.appStoreID }
-                selectedTargetGeneration = nil
-                workflowState = .failed(nil, presentation)
-            } else {
-                workflowState = .failed(preview, presentation)
+            await report(error, as: Problem.copyingFailed)
+        }
+    }
+
+    /// Checks the ranks of the copied keywords. The check goes on when the window closes.
+    func checkRanks() {
+        guard let refreshPlan else { return }
+        rankCheck = .running
+        Task {
+            do {
+                let summary = try await dependencies.refreshCopiedKeywords(refreshPlan)
+                rankCheck = summary.failedCount == 0 ? .finished : .failed(
+                    count: summary.failedCount,
+                    summary.error ?? ErrorText(OpenASOError.unexpectedResponse)
+                )
+            } catch {
+                rankCheck = .failed(count: refreshPlan.trackIdentityKeys.count, ErrorText(error))
             }
         }
     }
 
-    func refreshCopiedKeywords() async {
-        guard let plan = refreshPlan, !refreshState.isRefreshing else { return }
-
-        refreshGeneration &+= 1
-        let generation = refreshGeneration
-        let previous = refreshState.value
-        refreshState = .refreshing(previous: previous)
-
-        do {
-            try Task.checkCancellation()
-            let summary = try await dependencies.refreshCopiedKeywords(plan)
-
-            // Refresh may have persisted partial evidence. Do not erase the
-            // returned result merely because cancellation arrived afterward.
-            guard generation == refreshGeneration else { return }
-            refreshState = .current(summary)
-        } catch is CancellationError {
-            guard generation == refreshGeneration else { return }
-            refreshState = previous.map(KeywordResearchRefreshState.current) ?? .idle
-        } catch {
-            guard generation == refreshGeneration else { return }
-            refreshState = .failed(previous: previous, .presentingCopyWorkflow(error))
-        }
-    }
-
-    func cancelTransientOperations() {
-        targetLoadGeneration &+= 1
-        previewGeneration &+= 1
-        activeTargetLoadGeneration = nil
-        if targetLoadState.isLoading {
-            targetLoadState = targets.isEmpty ? .idle : .loaded
-        }
-        if case .previewing = workflowState {
-            workflowState = .idle
-        }
-    }
-
-    private func reconcileSelection() {
-        guard !workflowState.isCopying, !workflowState.isComplete else { return }
-        guard let selectedTargetGeneration else { return }
-        guard targets.contains(where: { $0.generation == selectedTargetGeneration }) else {
-            previewGeneration &+= 1
-            self.selectedTargetGeneration = nil
-            workflowState = .idle
-            return
-        }
-    }
-
-    private func recordTarget(_ target: KeywordResearchCopyTargetSnapshot) {
-        if let index = targets.firstIndex(where: { $0.appStoreID == target.appStoreID }) {
-            targets[index] = target
-        }
-    }
-
-    private static func deduplicated(
-        _ targets: [KeywordResearchCopyTargetSnapshot]
-    ) -> [KeywordResearchCopyTargetSnapshot] {
-        merging([], with: targets)
-    }
-
-    private static func merging(
-        _ existing: [KeywordResearchCopyTargetSnapshot],
-        with additions: [KeywordResearchCopyTargetSnapshot]
-    ) -> [KeywordResearchCopyTargetSnapshot] {
-        var merged = existing
-        for target in additions {
-            if let index = merged.firstIndex(where: { $0.appStoreID == target.appStoreID }) {
-                merged[index] = target
-            } else {
-                merged.append(target)
+    /// - Parameter problem: What it is when the project and the app still exist.
+    private func report(_ error: any Error, as problem: (ErrorText) -> Problem) async {
+        switch error {
+        case KeywordResearchProjectStoreError.projectNotFound:
+            self.problem = .projectDeleted
+        case KeywordResearchProjectCopyError.targetNotFound:
+            let name = selectedApp?.shortName ?? "The app"
+            await reloadApps()
+            if self.problem == nil {
+                self.problem = .appRemoved(name: name)
             }
+        default:
+            self.problem = problem(ErrorText(error))
         }
-        return merged
-    }
-
-    private static func previewBecameStale(_ error: Error) -> Bool {
-        if let error = error as? KeywordResearchProjectCopyError {
-            switch error {
-            case .staleTarget, .stalePreview:
-                return true
-            case .invalidOffset, .invalidLimit, .targetNotFound,
-                 .projectKeywordLimitExceeded, .sharedQueryNotFound,
-                 .sharedQueryMismatch, .targetTrackMismatch:
-                return false
-            }
-        }
-        if let error = error as? KeywordResearchProjectStoreError,
-           case .staleProjectRevision = error {
-            return true
-        }
-        return false
-    }
-
-    private static func targetWasRemoved(_ error: Error) -> Bool {
-        guard let error = error as? KeywordResearchProjectCopyError else { return false }
-        if case .targetNotFound = error { return true }
-        return false
     }
 }
 
 extension KeywordResearchCopyTargetSnapshot {
-    var generation: KeywordResearchCopyTargetGeneration {
-        KeywordResearchCopyTargetGeneration(self)
+    /// "Granola" for "Granola - AI Meeting Notes".
+    var shortName: String { DisplayText.shortAppName(name) }
+
+    fileprivate func hasBundleID(_ other: String) -> Bool {
+        let other = other.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !other.isEmpty && bundleID?.caseInsensitiveCompare(other) == .orderedSame
     }
 
-    var keywordResearchCopyAccessibilityLabel: String {
-        var parts = [
-            name,
-            "App Store ID \(appStoreID)",
-            defaultPlatform.displayName,
-        ]
-        if let bundleID {
-            parts.append("bundle identifier \(bundleID)")
-        }
-        return parts.joined(separator: ", ")
+    fileprivate func hasName(_ other: String) -> Bool {
+        name.localizedCaseInsensitiveCompare(other) == .orderedSame
+            || shortName.localizedCaseInsensitiveCompare(other) == .orderedSame
     }
 }
 
-struct KeywordResearchCopyBundleAdvisory: Equatable, Sendable {
-    enum Kind: Equatable, Sendable {
-        case match
-        case warning
-        case unavailable
-    }
-
-    let kind: Kind
-    let title: String
-    let message: String
-    let systemImage: String
-
-    init(_ compatibility: KeywordResearchBundleCompatibility) {
-        switch compatibility {
-        case .matches:
-            kind = .match
-            title = "Bundle identifiers match"
-            message = "The research project and tracked app identify the same bundle."
-            systemImage = "checkmark.circle"
-        case .mismatch:
-            kind = .warning
-            title = "Bundle identifiers differ"
-            message = "Copying is allowed, but verify this tracked app is the intended destination."
-            systemImage = "exclamationmark.triangle"
-        case .unavailable:
-            kind = .unavailable
-            title = "Bundle match unavailable"
-            message = "One side has no bundle identifier. Verify the destination before copying."
-            systemImage = "questionmark.circle"
-        }
-    }
-}
-
-struct KeywordResearchCopyConfirmationPresentation: Equatable, Sendable {
-    let title: String
-    let message: String
-    let actionTitle: String
-
-    init(preview: KeywordResearchProjectCopyPreview) {
-        let additions = Self.count(preview.additionCount, singular: "new keyword")
-        let duplicates = Self.count(preview.duplicateCount, singular: "existing keyword")
-        title = "Copy \(additions) to \(preview.target.name)?"
-        message = "\(duplicates) will remain unchanged. The research project stays separate "
-            + "and future edits will not synchronize automatically."
-        actionTitle = preview.bundleCompatibility == .mismatch ? "Copy Anyway" : "Copy Keywords"
-    }
-
-    private static func count(_ value: Int, singular: String) -> String {
-        "\(value) \(singular)\(value == 1 ? "" : "s")"
-    }
-}
-
-extension KeywordResearchErrorPresentation {
-    static func presentingCopyWorkflow(_ error: Error) -> Self {
-        if let error = error as? KeywordResearchProjectCopyError {
-            switch error {
-            case .invalidOffset, .invalidLimit:
-                return Self(
-                    kind: .unexpected,
-                    title: "Tracked apps unavailable",
-                    message: "This page of tracked apps could not be loaded.",
-                    recoverySuggestion: "Reload the destination list."
-                )
-            case .targetNotFound:
-                return Self(
-                    kind: .notFound,
-                    title: "Tracked app unavailable",
-                    message: "The selected destination no longer exists.",
-                    recoverySuggestion: "Reload the destination list and choose again."
-                )
-            case .staleTarget, .stalePreview:
-                return Self(
-                    kind: .conflict,
-                    title: "Copy preview changed",
-                    message: "The project or tracked app changed after this preview was created.",
-                    recoverySuggestion: "Refresh the preview and review the new counts before copying."
-                )
-            case .projectKeywordLimitExceeded(let maximum):
-                return Self(
-                    kind: .limitReached,
-                    title: "Project is too large",
-                    message: "Copy supports at most \(maximum) project keywords.",
-                    recoverySuggestion: "Remove project keywords before trying again."
-                )
-            case .sharedQueryNotFound, .sharedQueryMismatch, .targetTrackMismatch:
-                return Self(
-                    kind: .conflict,
-                    title: "Keyword data changed",
-                    message: "The shared keyword data no longer matches this copy preview.",
-                    recoverySuggestion: "Reload the research workspace before trying again."
-                )
-            }
-        }
-        return presenting(error)
+extension [KeywordResearchCopyTargetSnapshot] {
+    /// The app that most likely gets the keywords: the one that was open, else
+    /// the one the project belongs to, else the only one there is.
+    /// - Parameters:
+    ///   - bundleID: The bundle ID in the project, or an empty text.
+    ///   - name: The app name in the project, or an empty text.
+    func bestMatch(preferredAppStoreID: Int64?, bundleID: String, name: String) -> Element? {
+        first { $0.appStoreID == preferredAppStoreID }
+            ?? first { $0.hasBundleID(bundleID) }
+            ?? first { $0.hasName(name) }
+            ?? (count == 1 ? first : nil)
     }
 }

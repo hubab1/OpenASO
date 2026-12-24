@@ -24,130 +24,177 @@ struct ProjectEditorOutcome: Sendable {
     let error: KeywordResearchErrorPresentation?
 }
 
+/// Creates or changes a research project. Its app name and "Refresh daily" are
+/// no part of the project in the database, so the form saves them by itself.
 struct KeywordResearchProjectEditorSheet: View {
+    private enum Field {
+        case name
+        case bundleID
+        case notes
+    }
+
+    @Environment(AppServices.self) private var services
     @Environment(\.dismiss) private var dismiss
 
-    let context: ProjectEditorContext
-    let storefronts: [BundledStorefront]
-    let save: @MainActor (
+    private let context: ProjectEditorContext
+    private let save: @MainActor (
         _ context: ProjectEditorContext,
         _ draft: KeywordResearchProjectDraft
     ) async -> ProjectEditorOutcome
 
     @State private var draft: KeywordResearchProjectDraft
+    @State private var appName = ""
+    @State private var refreshesDaily = false
+    /// Fields show their errors after the first attempt to save.
+    @State private var showsProblems = false
     @State private var isSaving = false
     @State private var error: KeywordResearchErrorPresentation?
+    @FocusState private var focusedField: Field?
 
     init(
         context: ProjectEditorContext,
-        storefronts: [BundledStorefront],
+        storefronts _: [BundledStorefront] = [],
         save: @escaping @MainActor (
             _ context: ProjectEditorContext,
             _ draft: KeywordResearchProjectDraft
         ) async -> ProjectEditorOutcome
     ) {
         self.context = context
-        self.storefronts = storefronts
         self.save = save
         _draft = State(initialValue: context.initialDraft)
     }
 
+    private var problems: KeywordResearchProjectFormProblems? {
+        showsProblems ? KeywordResearchProjectFormProblems(draft) : nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text(context.project == nil ? "New Research Project" : "Edit Research Project")
-                .font(.title2)
-                .fontWeight(.semibold)
+            SheetHeader(
+                context.project == nil ? "New Project" : "Edit Project",
+                subtitle: context.project == nil ? "Collect keywords and compare them before you track them." : nil
+            )
 
-            Form {
-                TextField("Name", text: $draft.name)
-                TextField("Bundle identifier (optional)", text: $draft.bundleID)
-
-                if storefronts.isEmpty {
-                    TextField("Default storefront", text: $draft.defaultStorefront)
-                } else {
-                    Picker("Default storefront", selection: $draft.defaultStorefront) {
-                        ForEach(storefronts, id: \.code) { storefront in
-                            Text("\(storefront.flagEmoji) \(storefront.name)")
-                                .tag(storefront.code.lowercased())
-                        }
-                    }
-                }
-
-                Picker("Default platform", selection: $draft.defaultPlatform) {
-                    ForEach(AppPlatform.allCases) { platform in
-                        Text(platform.displayName).tag(platform)
-                    }
-                }
-
-                TextField("Notes (optional)", text: $draft.notes, axis: .vertical)
-                    .lineLimit(3...8)
+            FormField("Name", error: problems?.name) {
+                TextField("Name", text: $draft.name, prompt: Text("Next release"))
+                    .focused($focusedField, equals: .name)
             }
-            .formStyle(.grouped)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 20) {
+                    FormField("App Name") {
+                        TextField("App Name", text: $appName, prompt: Text("Granola"))
+                    }
+                    FormField("Bundle ID", error: problems?.bundleID) {
+                        TextField("Bundle ID", text: $draft.bundleID, prompt: Text("com.example.app"))
+                            .focused($focusedField, equals: .bundleID)
+                    }
+                }
+                Text("Optional. This app is selected when you copy the keywords.")
+                    .captionText()
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 20) {
+                    FormField("Default Country") {
+                        CountryPicker(selection: $draft.defaultStorefront)
+                            .accessibilityLabel("Default Country")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    FormField("Device") {
+                        DevicePicker(selection: $draft.defaultPlatform)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text("New keywords start with this country and device.")
+                    .captionText()
+            }
+
+            FormField("Notes", error: problems?.notes) {
+                TextBox("Notes", prompt: "What the project is for", text: $draft.notes)
+                    .focused($focusedField, equals: .notes)
+                    .frame(height: 72)
+            }
+
+            RefreshDailySwitch(isOn: $refreshesDaily)
 
             if let error {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(error.title, systemImage: "exclamationmark.triangle")
-                        .fontWeight(.medium)
-                    Text(error.message)
-                    if let recoverySuggestion = error.recoverySuggestion {
-                        Text(recoverySuggestion)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(error.accessibilityLabel)
+                MessageRow(.failed, [error.message, error.recoverySuggestion].compactMap(\.self).joined(separator: " "))
             }
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSaving)
-
-                Button {
-                    submit()
-                } label: {
-                    if isSaving {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                                .accessibilityHidden(true)
-                            Text("Saving…")
-                        }
-                    } else {
-                        Text(context.project == nil ? "Create" : "Save")
-                    }
-                }
-                .accessibilityLabel(
-                    isSaving
-                        ? "Saving Research Project"
-                        : (context.project == nil ? "Create Research Project" : "Save Research Project")
-                )
-                .keyboardShortcut(.defaultAction)
-                .disabled(isSaving || draft.name.trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                ).isEmpty)
+            SheetFooter {
+                CancelButton()
+                Button(context.project == nil ? "Create Project" : "Save", action: submit)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
             }
+            .disabled(isSaving)
         }
-        .padding(24)
-        .frame(minWidth: 520, minHeight: 460)
+        .padding(20)
+        .frame(width: 520)
+        .onAppear {
+            appName = services.keywordResearchProjectSettings.appName(for: context.id)
+            refreshesDaily = services.keywordResearchProjectSettings.dailyRefreshProjectIDs.contains(context.id)
+            focusedField = .name
+        }
         .interactiveDismissDisabled(isSaving)
     }
 
     private func submit() {
         guard !isSaving else { return }
-        isSaving = true
+        showsProblems = true
         error = nil
+        if let problems, !problems.isEmpty {
+            focusedField = problems.name != nil ? .name : problems.bundleID != nil ? .bundleID : .notes
+            return
+        }
 
+        isSaving = true
         Task {
             let outcome = await save(context, draft)
             isSaving = false
-            if outcome.project != nil {
+            if let project = outcome.project {
+                services.keywordResearchProjectSettings.setAppName(appName, for: project.id)
+                services.keywordResearchProjectSettings.setRefreshesDaily(refreshesDaily, for: project.id)
                 dismiss()
             } else {
                 error = outcome.error ?? .presenting(OpenASOError.unexpectedResponse)
+            }
+        }
+    }
+}
+
+/// Lets the daily refresh check the keywords of the project, too.
+private struct RefreshDailySwitch: View {
+    @Binding var isOn: Bool
+
+    @Environment(AppServices.self) private var services
+    @Environment(\.openSettings) private var openSettings
+
+    private let help = "Checks the ranks and popularity of all its keywords once a day."
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $isOn) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Refresh daily")
+                        .fontWeight(.medium)
+                    Text(help)
+                        .captionText()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityHidden(true)
+            }
+            .toggleStyle(.switch)
+            .accessibilityLabel("Refresh daily")
+            .accessibilityHint(help)
+
+            if isOn, !services.settingsStore.isAutomaticRefreshEnabled {
+                MessageRow(.needsYou, "The daily refresh is off in Settings.", action: .init("Open Settings…") {
+                    services.settingsStore.requestSettingsFocus(.dailyRefresh)
+                    openSettings()
+                })
             }
         }
     }

@@ -14,6 +14,7 @@ struct KeywordResearchModelFactory {
     private let refreshCopiedKeywords: @MainActor @Sendable (
         KeywordResearchPostCopyRefreshPlan
     ) async throws -> KeywordResearchPostCopyRefreshSummary
+    private let projectAppName: @MainActor (_ projectID: UUID) -> String
     private let markBackgroundStoreChanged: @MainActor @Sendable () -> Void
 
     init?(services: AppServices) {
@@ -53,22 +54,18 @@ struct KeywordResearchModelFactory {
                     refreshReviews: false,
                     recordsRatingsReviewsRefresh: false,
                     popularityContextAppStoreID: services.settingsStore.popularityContextAppStoreID,
-                    appleAdsWebSession: services.appleAdsWebSessionStore.session,
+                    appleAdsWebSession: services.appleAdsWebSessionStore.recoverSessionIfNeeded(),
                     appStoreConnectCredentials: services.appStoreConnectCredentialStore.credentials
                 )
                 let result = await refreshService.refresh(request)
                 services.markBackgroundModelStoreChanged()
+                let checkedCount = result.keywordOutcomes.count { $0.error == nil }
                 return KeywordResearchPostCopyRefreshSummary(
-                    requestedTrackCount: plan.trackIdentityKeys.count,
-                    completedTrackCount: result.keywordOutcomes.count,
-                    failedTrackCount: result.keywordOutcomes.filter {
-                        $0.error != nil
-                    }.count,
-                    issue: result.firstError.map {
-                        KeywordResearchErrorPresentation.presenting($0)
-                    }
+                    failedCount: plan.trackIdentityKeys.count - checkedCount,
+                    error: result.firstError.map { ErrorText($0) }
                 )
             },
+            projectAppName: { services.keywordResearchProjectSettings.appName(for: $0) },
             markBackgroundStoreChanged: {
                 services.markBackgroundModelStoreChanged()
             }
@@ -85,6 +82,7 @@ struct KeywordResearchModelFactory {
         refreshCopiedKeywords: @escaping @MainActor @Sendable (
             KeywordResearchPostCopyRefreshPlan
         ) async throws -> KeywordResearchPostCopyRefreshSummary,
+        projectAppName: @escaping @MainActor (_ projectID: UUID) -> String = { _ in "" },
         markBackgroundStoreChanged: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.projectStore = projectStore
@@ -94,6 +92,7 @@ struct KeywordResearchModelFactory {
         self.isPopularityConnected = isPopularityConnected
         self.findPopularityApp = findPopularityApp
         self.refreshCopiedKeywords = refreshCopiedKeywords
+        self.projectAppName = projectAppName
         self.markBackgroundStoreChanged = markBackgroundStoreChanged
     }
 
@@ -156,10 +155,8 @@ struct KeywordResearchModelFactory {
     func makeProjectCopyModel(
         project: KeywordResearchProjectSnapshot,
         keywordIDs: Set<UUID>? = nil,
-        preferredAppStoreID: Int64? = nil,
-        pageSize: Int = 50
+        preferredAppStoreID: Int64? = nil
     ) -> KeywordResearchProjectCopyModel {
-        let projectStore = projectStore
         let projectCopyService = projectCopyService
         let refreshCopiedKeywords = refreshCopiedKeywords
         let markChanged = markBackgroundStoreChanged
@@ -167,21 +164,15 @@ struct KeywordResearchModelFactory {
             project: project,
             keywordIDs: keywordIDs,
             preferredAppStoreID: preferredAppStoreID,
-            pageSize: pageSize,
+            projectAppName: projectAppName(project.id),
             dependencies: KeywordResearchProjectCopyDependencies(
-                loadTargetsPage: { offset, limit in
-                    try await projectCopyService.listTargets(
-                        offset: offset,
-                        limit: limit
-                    )
+                loadApps: {
+                    try await projectCopyService.listTargets()
                 },
-                loadAuthoritativeProject: { generation in
-                    try await projectStore.loadProject(generation: generation)
-                },
-                preview: { revision, targetAppStoreID in
+                loadPreview: { project, appStoreID in
                     try await projectCopyService.preview(
-                        projectRevision: revision,
-                        targetAppStoreID: targetAppStoreID
+                        project: project,
+                        targetAppStoreID: appStoreID
                     )
                 },
                 copy: { preview in
@@ -191,9 +182,7 @@ struct KeywordResearchModelFactory {
                     }
                     return result
                 },
-                refreshCopiedKeywords: { plan in
-                    try await refreshCopiedKeywords(plan)
-                }
+                refreshCopiedKeywords: refreshCopiedKeywords
             )
         )
     }

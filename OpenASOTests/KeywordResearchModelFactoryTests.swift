@@ -82,14 +82,11 @@ struct KeywordResearchModelFactoryTests {
 
         let revisionBeforeCopy = services.backgroundModelStoreRevision
         let copyModel = factory.makeProjectCopyModel(project: addition.project)
-        await copyModel.reloadTargets()
+        await copyModel.load()
+        #expect(copyModel.selectedAppStoreID == targetAppStoreID)
+        await copyModel.load()
 
-        let target = try #require(copyModel.targets.first)
-        #expect(target.appStoreID == targetAppStoreID)
-        copyModel.selectTarget(target.generation)
-        await copyModel.reviewSelectedTarget()
-
-        let preview = try #require(copyModel.workflowState.reviewablePreview)
+        let preview = try #require(copyModel.preview)
         let expectedIdentityKey = TrackedAppKeyword.makeIdentityKey(
             appStoreID: targetAppStoreID,
             term: keyword.term,
@@ -98,15 +95,14 @@ struct KeywordResearchModelFactoryTests {
         )
         #expect(preview.project == addition.project)
         #expect(preview.trackIdentityKeys == [expectedIdentityKey])
-        #expect(preview.additionCount == 1)
+        #expect(preview.additions.count == 1)
         #expect(services.backgroundModelStoreRevision == revisionBeforeCopy)
 
-        await copyModel.confirmCopy()
+        await copyModel.copy()
 
-        let result = try #require(copyModel.workflowState.result)
+        let result = try #require(copyModel.result)
         #expect(result.insertedTrackIdentityKeys == [expectedIdentityKey])
-        #expect(result.insertedCount == 1)
-        #expect(services.backgroundModelStoreRevision == revisionBeforeCopy + 1)
+        #expect(services.backgroundModelStoreRevision > revisionBeforeCopy)
 
         let persistedIdentityKeys = try await backgroundModelStore.read { modelContext in
             try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>())
@@ -115,7 +111,10 @@ struct KeywordResearchModelFactoryTests {
         }
         #expect(persistedIdentityKeys == [expectedIdentityKey])
 
-        await copyModel.confirmCopy()
-        #expect(services.backgroundModelStoreRevision == revisionBeforeCopy + 1)
+        // The check of the new keywords starts by itself.
+        while copyModel.rankCheck == .running {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(services.backgroundModelStoreRevision > revisionBeforeCopy + 1)
     }
 }
