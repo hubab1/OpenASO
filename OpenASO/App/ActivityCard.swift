@@ -220,8 +220,10 @@ struct ActivityCardReasons: Equatable {
     init(_ reasons: [String], details: String?) {
         var length = 0
         let shown = reasons.prefix { reason in
+            // Without its first reason a card would not say what is wrong.
+            let isFirst = length == 0
             length += reason.count
-            return length <= Self.maximumLength
+            return isFirst || length <= Self.maximumLength
         }
         self.shown = Array(shown)
         let texts = reasons.dropFirst(shown.count) + [details].compactMap(\.self)

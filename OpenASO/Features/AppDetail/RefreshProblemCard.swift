@@ -74,6 +74,8 @@ struct RefreshProblemCard: Equatable {
     private static func reasons(_ apps: [(name: String, message: String)]) -> [String] {
         var messages: [String] = []
         for app in apps where !messages.contains(app.message) { messages.append(app.message) }
+        // The title counts them, and names would only push the reason off the card. The details have them all.
+        if messages.count == 1, apps.count > 3 { return messages }
         return messages.map { message in
             let names = apps.filter { $0.message == message }.map(\.name)
             return "\(LastRefresh.nameList(DisplayText.shortAppNames(names))): \(message)"

@@ -60,6 +60,18 @@ struct RefreshProblemStoreTests {
     }
 
     @Test
+    func theReasonOfManyAppsStandsAlone() throws {
+        for id in Int64(1)...4 {
+            let request = RefreshSample.request(id, name: "Note Taker \(id) - Voice to Text", keywords: 2)
+            store.keep(RefreshSample.result(of: request, failedKeywords: 2), of: request)
+        }
+        let card = try #require(RefreshProblemCard(problems: store.problems))
+        #expect(card.title == "4 apps could not be updated")
+        #expect(card.reasons == ["Apple is limiting requests. Try again in a few minutes."])
+        #expect(card.details?.contains("Note Taker 4 - Voice to Text: 2 keywords could not be updated.") == true)
+    }
+
+    @Test
     func closingOnePageKeepsTheProblemOfTheOther() {
         let request = RefreshSample.request(keywords: 3, ratings: true)
         store.keep(RefreshSample.result(of: request, failedKeywords: 1, failedCountries: ["us"]), of: request)
@@ -214,5 +226,13 @@ struct ActivityCardReasonsTests {
         let reasons = ActivityCardReasons(["Short.", long], details: "HTTP 429")
         #expect(reasons.shown == ["Short."])
         #expect(reasons.details == "\(long)\nHTTP 429")
+    }
+
+    @Test
+    func theFirstReasonShowsHoweverLongItIs() {
+        let long = String(repeating: "Apple is limiting requests. ", count: 8)
+        let reasons = ActivityCardReasons([long, "Short."], details: "HTTP 429")
+        #expect(reasons.shown == [long])
+        #expect(reasons.details == "Short.\nHTTP 429")
     }
 }
