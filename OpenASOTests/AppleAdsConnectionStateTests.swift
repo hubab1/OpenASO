@@ -42,32 +42,6 @@ struct AppleAdsConnectionStateTests {
         )
     }
 
-    @Test
-    func reconnectRequirementOverridesFreshAndStalePopularityIndicators() {
-        let updatedAt = Date(timeIntervalSince1970: 1_700_000_000)
-        let reconnectState = KeywordPopularityIndicatorState.reconnectRequired(
-            message: KeywordPopularityIndicatorState.reconnectRequiredDetail
-        )
-
-        #expect(
-            KeywordPopularityIndicatorState.none
-                .overridingForAppleAdsReconnectRequirement(true) == reconnectState
-        )
-        #expect(
-            KeywordPopularityIndicatorState.stale(lastUpdatedAt: updatedAt)
-                .overridingForAppleAdsReconnectRequirement(true) == reconnectState
-        )
-        #expect(
-            KeywordPopularityIndicatorState.stale(lastUpdatedAt: updatedAt)
-                .overridingForAppleAdsReconnectRequirement(false) == .stale(lastUpdatedAt: updatedAt)
-        )
-        #expect(
-            KeywordPopularityIndicatorState.unavailable(message: "Popularity unavailable in this storefront.")
-                .overridingForAppleAdsReconnectRequirement(true)
-                == .unavailable(message: "Popularity unavailable in this storefront.")
-        )
-    }
-
     // MARK: Failed attempts
 
     @Test

@@ -333,33 +333,6 @@ struct TrackedKeywordRefreshStatusTests {
     }
 
     @Test
-    func workspaceUsesRankingForGeneralStatusAndPopularityForItsIndicator() throws {
-        let fixture = try makeFixture()
-        let rankingMessage = "Ranking failed to refresh. Network unavailable."
-        let popularityMessage = "Popularity failed to fetch. Connect Apple Ads in Settings."
-        let row = KeywordWorkspaceRow(
-            track: fixture.track,
-            storefront: nil,
-            metrics: Optional<KeywordMetricsSnapshot>.none,
-            refreshStatus: KeywordRefreshStatusSnapshot(
-                rankingMessage: rankingMessage,
-                rankingUpdatedAt: Date(timeIntervalSince1970: 1_000),
-                popularityMessage: popularityMessage,
-                popularityUpdatedAt: Date(timeIntervalSince1970: 2_000)
-            ),
-            latestSnapshot: Optional<KeywordRankingCrawlSummary>.none,
-            trendSnapshots: [],
-            rankingApps: []
-        )
-
-        #expect(row.statusMessage?.contains(rankingMessage) == true)
-        #expect(row.statusMessage?.contains(popularityMessage) == true)
-        #expect(row.popularityIndicatorState(now: Date(timeIntervalSince1970: 3_000)) == .needsSetup(
-            message: popularityMessage
-        ))
-    }
-
-    @Test
     func freshMetricsClearOnlyPopularityStatus() async throws {
         let fixture = try makeFixture()
         let metricDate = Date(timeIntervalSince1970: 2_000_000_000)

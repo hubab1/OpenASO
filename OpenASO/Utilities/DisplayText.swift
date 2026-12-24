@@ -66,15 +66,27 @@ enum DisplayText {
 
     /// "23m ago". Counts only full minutes, so that the text does not have to change every second.
     static func age(of date: Date, now: Date = .now) -> String {
-        let minutes = Int(now.timeIntervalSince(date) / 60)
-        if minutes < 1 { return "just now" }
-        if minutes < 60 { return "\(minutes)m ago" }
+        guard let (count, unit) = fullUnits(from: date, to: now) else { return "just now" }
+        return "\(count)\(unit == "month" ? "mo" : unit.prefix(1)) ago"
+    }
+
+    /// The same for VoiceOver: "23 minutes ago".
+    static func spokenAge(of date: Date, now: Date = .now) -> String {
+        guard let (count, unit) = fullUnits(from: date, to: now) else { return "just now" }
+        return "\(Self.count(count, unit)) ago"
+    }
+
+    /// Nil for less than a minute.
+    private static func fullUnits(from start: Date, to end: Date) -> (count: Int, unit: String)? {
+        let minutes = Int(end.timeIntervalSince(start) / 60)
+        if minutes < 1 { return nil }
+        if minutes < 60 { return (minutes, "minute") }
         let hours = minutes / 60
-        if hours < 24 { return "\(hours)h ago" }
+        if hours < 24 { return (hours, "hour") }
         let days = hours / 24
-        if days < 7 { return "\(days)d ago" }
-        if days < 35 { return "\(days / 7)w ago" }
-        if days < 365 { return "\(days / 30)mo ago" }
-        return "\(days / 365)y ago"
+        if days < 7 { return (days, "day") }
+        if days < 35 { return (days / 7, "week") }
+        if days < 365 { return (days / 30, "month") }
+        return (days / 365, "year")
     }
 }

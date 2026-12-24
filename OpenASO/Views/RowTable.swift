@@ -9,33 +9,42 @@ struct RowTableColumn<Row> {
     }
 
     let title: String
-    /// Nil for a column without sorting.
+    /// Drawn in place of the title, which VoiceOver and menus still use.
+    let symbol: String?
+    /// Nil for a column without sorting. Its order is the one of the first click.
     let comparator: KeyPathComparator<Row>?
     let minWidth: CGFloat
     let idealWidth: CGFloat
     let maxWidth: CGFloat
     let alignment: Alignment
     let help: String?
+    let fillsWidth: Bool
 
     /// - Parameters:
+    ///   - symbol: The SF Symbol of a column that is too narrow for its title.
     ///   - alignment: Of the title and the cells.
     ///   - help: The tooltip of the title.
+    ///   - fillsWidth: Whether the column takes the width that the others leave, within its limits.
     init(
         _ title: String,
+        symbol: String? = nil,
         sortedBy comparator: KeyPathComparator<Row>? = nil,
         min minWidth: CGFloat,
         ideal idealWidth: CGFloat,
         max maxWidth: CGFloat = .greatestFiniteMagnitude,
         alignment: Alignment = .leading,
-        help: String? = nil
+        help: String? = nil,
+        fillsWidth: Bool = false
     ) {
         self.title = title
+        self.symbol = symbol
         self.comparator = comparator
         self.minWidth = minWidth
         self.idealWidth = idealWidth
         self.maxWidth = maxWidth
         self.alignment = alignment
         self.help = help
+        self.fillsWidth = fillsWidth
     }
 }
 
@@ -84,6 +93,9 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     fileprivate var headerMenu: (() -> [RowTableMenuItem])?
     fileprivate var rowLabel: ((Row) -> String)?
     fileprivate var scrollTarget: Row.ID?
+    fileprivate var takesFocus = false
+    fileprivate var columnSpacing: CGFloat = 17
+    fileprivate var shrinksColumns = false
 
     /// - Parameters:
     ///   - selection: Nil when rows cannot be selected.
@@ -129,10 +141,10 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         return table
     }
 
-    /// What the space bar does with the selected rows, such as ticking them.
-    func onSpace(_ action: @escaping ([Row]) -> Void) -> Self {
+    /// What the Space bar does with the selected rows.
+    func onSpace(_ space: @escaping ([Row]) -> Void) -> Self {
         var table = self
-        table.space = action
+        table.space = space
         return table
     }
 
@@ -150,7 +162,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         return table
     }
 
-    /// What VoiceOver calls a row.
+    /// What VoiceOver calls the cells of a row that have no name themselves.
     func rowLabel(_ label: @escaping (Row) -> String) -> Self {
         var table = self
         table.rowLabel = label
@@ -164,13 +176,29 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         return table
     }
 
+    /// Lets the arrow keys move the selection as soon as the table appears.
+    func takingFocus(_ takesFocus: Bool = true) -> Self {
+        var table = self
+        table.takesFocus = takesFocus
+        return table
+    }
+
+    /// Makes the columns narrower, down to their smallest width, before the
+    /// table has to scroll sideways.
+    func shrinkingColumns(spacing: CGFloat) -> Self {
+        var table = self
+        table.shrinksColumns = true
+        table.columnSpacing = spacing
+        return table
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
         let coordinator = context.coordinator
-        let scrollView = RowTableScrollView { [weak coordinator] in coordinator?.showScrollTarget() }
+        let scrollView = RowTableScrollView { [weak coordinator] in coordinator?.finishLayout() }
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
@@ -180,9 +208,10 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        let isCovered = context.environment.isCovered
+        if scrollView.isHidden, !isCovered { context.coordinator.comesBack() }
         // A hidden table must not lose rows: AppKit then asks the page around it
         // for its VoiceOver elements, and the page waits for this update forever.
-        let isCovered = context.environment.isCovered
         if !isCovered { scrollView.isHidden = false }
         context.coordinator.update(to: self)
         if isCovered { scrollView.isHidden = true }
@@ -209,6 +238,10 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         private let cellFrames = RowTableCellFrames()
         private var scrollPositions: [AnyHashable: CGPoint] = [:]
         private var pendingScrollTarget: Row.ID?
+        private var needsColumnFit = true
+        /// The width of the page when the columns were made to fill it.
+        private var filledWidth: CGFloat?
+        private var needsFocus: Bool
         private var isUpdating = false
 
         private var content: RowTable { source.content }
@@ -216,14 +249,14 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         init(_ content: RowTable) {
             source = Source(content)
             pendingScrollTarget = content.scrollTarget
+            needsFocus = content.takesFocus
         }
 
         func makeTableView() -> NSTableView {
             tableView.style = .inset
             tableView.rowHeight = content.rowHeight
-            tableView.intercellSpacing = NSSize(width: 17, height: 0)
+            tableView.intercellSpacing = NSSize(width: content.columnSpacing, height: 0)
             tableView.usesAlternatingRowBackgroundColors = true
-            tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
             tableView.allowsColumnReordering = false
             tableView.allowsMultipleSelection = true
             tableView.selectionHighlightStyle = content.selection == nil ? .none : .regular
@@ -244,6 +277,8 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
 
         private func makeMenu() -> NSMenu {
             let menu = NSMenu()
+            // Otherwise the system adds a separator for its own entries at the end.
+            menu.allowsContextMenuPlugIns = false
             menu.autoenablesItems = false
             menu.delegate = self
             return menu
@@ -290,11 +325,31 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             if oldContent.scrollTarget != newContent.scrollTarget {
                 pendingScrollTarget = newContent.scrollTarget
             }
-            showScrollTarget()
+            finishLayout()
         }
 
-        /// Puts the row in the middle, as soon as the table has it and has a size.
-        func showScrollTarget() {
+        /// When the page that covered the table is gone.
+        func comesBack() {
+            needsFocus = content.takesFocus
+        }
+
+        /// What has to wait until the table has a size, a window or rows.
+        func finishLayout() {
+            shrinkColumns()
+            fillWidth()
+            showScrollTarget()
+            takeFocus()
+        }
+
+        /// Does not take the focus from a field in which a person types already.
+        private func takeFocus() {
+            guard needsFocus, let window = tableView.window else { return }
+            needsFocus = false
+            if window.firstResponder === window { window.makeFirstResponder(tableView) }
+        }
+
+        /// Puts the row in the middle, as soon as the table has it and has a size. The first rows stay at the top.
+        private func showScrollTarget() {
             guard let pendingScrollTarget,
                   let clipView = tableView.enclosingScrollView?.contentView, clipView.bounds.height > 0,
                   let index = content.rows.firstIndex(where: { $0.id == pendingScrollTarget })
@@ -302,10 +357,16 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             self.pendingScrollTarget = nil
             tableView.tile()
             let rowsHeight = clipView.bounds.inset(by: clipView.contentInsets).height
-            scroll(toRow: index, below: (rowsHeight - tableView.rect(ofRow: index).height) / 2)
+            let row = tableView.rect(ofRow: index)
+            if row.maxY <= rowsHeight {
+                tableView.scroll(topPosition)
+            } else {
+                scroll(toRow: index, below: (rowsHeight - row.height) / 2)
+            }
         }
 
-        /// Keeps the selected row in its place, or else the first visible one.
+        /// Keeps the selected row in its place, or else the first visible one. A list that shows its beginning goes on
+        /// showing it when the selected row still fits below.
         private func changeRowHeight(to height: CGFloat) {
             let clipView = tableView.enclosingScrollView?.contentView
             let visibleArea = clipView.map { $0.bounds.inset(by: $0.contentInsets) } ?? .zero
@@ -318,7 +379,11 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             let distance = tableView.rect(ofRow: row).minY - visibleArea.minY
             tableView.rowHeight = height
             tableView.tile()
-            scroll(toRow: row, below: max(0, min(distance, visibleArea.height - height)))
+            if visibleArea.minY <= 0, tableView.rect(ofRow: row).maxY <= visibleArea.height {
+                tableView.scroll(topPosition)
+            } else {
+                scroll(toRow: row, below: max(0, min(distance, visibleArea.height - height)))
+            }
         }
 
         /// - Parameter distance: From the column titles to the row.
@@ -352,8 +417,11 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                 tableColumn.width = column.idealWidth
                 tableColumn.headerToolTip = column.help
                 tableColumn.headerCell.alignment = column.alignment == .trailing ? .right : .left
-                if column.comparator != nil {
-                    tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: column.title, ascending: true)
+                if let symbol = column.symbol { tableColumn.headerCell.show(symbol, title: column.title) }
+                if let comparator = column.comparator {
+                    tableColumn.sortDescriptorPrototype = NSSortDescriptor(
+                        key: column.title, ascending: comparator.order == .forward
+                    )
                 }
                 tableView.addTableColumn(tableColumn)
                 tableView.moveColumn(tableView.numberOfColumns - 1, toColumn: index)
@@ -367,6 +435,36 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             for tableColumn in tableView.tableColumns {
                 tableColumn.width = tableColumn.width.rounded(.down)
             }
+            needsColumnFit = true
+            filledWidth = nil
+            tableView.columnAutoresizingStyle = content.columns.contains(where: \.fillsWidth)
+                ? .noColumnAutoresizing
+                : .uniformColumnAutoresizingStyle
+        }
+
+        /// Only once, because the table itself follows when the page changes its width later.
+        private func shrinkColumns() {
+            guard content.shrinksColumns, needsColumnFit,
+                  let pageWidth = tableView.enclosingScrollView?.contentView.bounds.width, pageWidth > 0
+            else { return }
+            needsColumnFit = false
+            tableView.sizeToFit()
+        }
+
+        /// Makes the rows as wide as the page, whenever that has changed its width.
+        private func fillWidth() {
+            // The table only knows where cells are when it has a row.
+            guard tableView.columnAutoresizingStyle == .noColumnAutoresizing, tableView.numberOfRows > 0,
+                  let pageWidth = tableView.enclosingScrollView?.contentView.bounds.width, pageWidth > 0,
+                  pageWidth != filledWidth
+            else { return }
+            filledWidth = pageWidth
+            for (column, tableColumn) in zip(content.columns, tableView.tableColumns) where column.fillsWidth {
+                let margin = tableView.frameOfCell(atColumn: 0, row: 0).minX
+                let rowWidth = tableView.frameOfCell(atColumn: tableView.numberOfColumns - 1, row: 0).maxX + margin
+                tableColumn.width += pageWidth - rowWidth
+            }
+            updateCellFrames()
         }
 
         private func updateCellFrames() {
@@ -500,6 +598,16 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         let source: Source
         let cellFrames: RowTableCellFrames
         let isHighlighted: Bool
+        /// SwiftUI only makes the cells again when a value in here has changed.
+        private let cellState: CellState
+
+        init(row: Row, source: Source, cellFrames: RowTableCellFrames, isHighlighted: Bool) {
+            self.row = row
+            self.source = source
+            self.cellFrames = cellFrames
+            self.isHighlighted = isHighlighted
+            cellState = source.content.cellState
+        }
 
         var body: some View {
             RowTableCellLayout(frames: cellFrames.frames) {
@@ -509,20 +617,21 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         }
     }
 
-    fileprivate final class RowView: NSTableRowView {
+    fileprivate final class RowView: NSTableRowView, RowTableAccessibleRow {
         static var reuseIdentifier: NSUserInterfaceItemIdentifier { NSUserInterfaceItemIdentifier("row") }
 
         private var row: Row
         private let source: Source
         private let cellFrames: RowTableCellFrames
-        private let hostingView: NSHostingView<RowContent>
+        private let hostingView: RowTableHostingView<RowContent>
+        private var accessibilityCells: [Int: RowTableAccessibilityCell] = [:]
         private var isHighlighted = false
 
         init(_ row: Row, source: Source, cellFrames: RowTableCellFrames) {
             self.row = row
             self.source = source
             self.cellFrames = cellFrames
-            hostingView = NSHostingView(rootView: RowContent(
+            hostingView = RowTableHostingView(rootView: RowContent(
                 row: row, source: source, cellFrames: cellFrames, isHighlighted: false
             ))
             super.init(frame: .zero)
@@ -546,6 +655,16 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             self.row = row
             updateContent()
             updateLabel()
+        }
+
+        func accessibilityCell(atColumn column: Int, frame: NSRect) -> NSView? {
+            let cell = accessibilityCells[column] ?? RowTableAccessibilityCell(content: hostingView)
+            if cell.superview == nil {
+                accessibilityCells[column] = cell
+                addSubview(cell)
+            }
+            cell.frame = frame
+            return cell.isEmpty ? nil : cell
         }
 
         private func updateLabel() {
@@ -625,6 +744,21 @@ private struct RowTableCellLayout: Layout {
     }
 }
 
+private extension NSTableHeaderCell {
+    /// Draws a symbol in place of the title.
+    func show(_ symbol: String, title: String) {
+        let attachment = NSTextAttachment()
+        attachment.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        let text = NSMutableAttributedString(attachment: attachment)
+        text.addAttributes(
+            [.font: font ?? .systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.headerTextColor],
+            range: NSRange(location: 0, length: text.length)
+        )
+        attributedStringValue = text
+        setAccessibilityTitle(title)
+    }
+}
+
 /// Columns of a table that people have switched off. `@AppStorage` keeps them.
 struct HiddenColumns: RawRepresentable, Equatable {
     private var titles: Set<String>
@@ -659,7 +793,7 @@ extension Binding<HiddenColumns> {
     }
 }
 
-/// Adds Return, Delete, the space bar and the commands of the Edit menu.
+/// Adds Return, Delete, Space and the commands of the Edit menu.
 private final class RowTableView: NSTableView {
     enum Command {
         case open, delete, space, copy
@@ -667,6 +801,36 @@ private final class RowTableView: NSTableView {
 
     /// Gives what a command does right now.
     var commands: ((Command) -> (() -> Void)?)?
+
+    /// As wide as the page or, when they need more, as the columns. When a permanent scroll bar comes or goes, the system
+    /// counts its width twice.
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        // The table only knows where cells are when it has a row.
+        if let pageWidth = enclosingScrollView?.contentView.bounds.width, pageWidth > 0, numberOfRows > 0, numberOfColumns > 0 {
+            let margin = frameOfCell(atColumn: 0, row: 0).minX
+            size.width = max(pageWidth, frameOfCell(atColumn: numberOfColumns - 1, row: 0).maxX + margin)
+        }
+        super.setFrameSize(size)
+    }
+
+    /// Rows can keep the width that the table had when they were made.
+    override func layout() {
+        super.layout()
+        enumerateAvailableRowViews { rowView, _ in
+            if rowView.frame.width != frame.width { rowView.frame.size.width = frame.width }
+        }
+    }
+
+    /// The rows have no views for their cells. VoiceOver and other assistive apps get stand-ins when they ask for them.
+    override func view(atColumn column: Int, row: Int, makeIfNecessary: Bool) -> NSView? {
+        guard tableColumns.indices.contains(column),
+              let rowView = rowView(atRow: row, makeIfNecessary: makeIfNecessary),
+              let accessibleRow = rowView as? any RowTableAccessibleRow
+        else { return nil }
+        let frame = rowView.convert(frameOfCell(atColumn: column, row: row), from: self)
+        return accessibleRow.accessibilityCell(atColumn: column, frame: frame)
+    }
 
     override func keyDown(with event: NSEvent) {
         let isPlain = event.modifierFlags.isDisjoint(with: [.command, .option, .control])

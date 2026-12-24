@@ -90,7 +90,7 @@ final class AppDetailOptions {
 @Observable
 @MainActor
 final class KeywordTableState {
-    var sortOrder = KeywordWorkspaceOptions().sortOrder
+    var sortOrder = KeywordTableColumn.defaultSortOrder
     /// The IDs of the selected keywords.
     var selection: Set<String> = []
 }

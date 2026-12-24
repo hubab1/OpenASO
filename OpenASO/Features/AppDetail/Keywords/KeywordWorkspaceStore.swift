@@ -161,6 +161,34 @@ final class KeywordWorkspaceStore {
         }
     }
 
+    /// Brings deleted keywords back the way they were. Their ranks and their
+    /// popularity never left the database.
+    func restore(_ rows: [KeywordWorkspaceRow], ofApp appStoreID: Int64) async throws {
+        let rowsByID = Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
+        try await write { modelContext in
+            let keywords = rows.map { $0.track.copy(in: $0.track.storefront) }
+            for track in try TrackedKeywordWriter.add(keywords, toApp: appStoreID, in: modelContext) {
+                guard let row = rowsByID[track.identityKey] else { continue }
+                track.createdAt = row.track.createdAt
+                track.lastRefreshAt = row.track.lastRefreshAt
+                track.rankingAppCount = row.track.rankingAppCount
+
+                let status = row.refreshStatus
+                if let date = status.rankingUpdatedAt {
+                    try TrackedKeywordRefreshStatusStore.set(
+                        status.rankingMessage, domain: .ranking, for: track, updatedAt: date, in: modelContext
+                    )
+                }
+                if let date = status.popularityUpdatedAt {
+                    try TrackedKeywordRefreshStatusStore.set(
+                        status.popularityMessage, domain: .popularity, for: track, updatedAt: date, in: modelContext
+                    )
+                }
+            }
+        }
+        await workspace(for: appStoreID).reload()
+    }
+
     /// Removes an app and returns how many keywords it had.
     func deleteApp(_ appStoreID: Int64) async throws -> Int {
         try await write { try TrackedKeywordWriter.deleteApp(appStoreID, in: $0) }

@@ -187,7 +187,7 @@ struct KeywordWorkspaceStoreTests {
         #expect(workspace.rows?.map(\.currentRank) == [1, 2])
         #expect(workspace.rows?.map { $0.rankingApps.map(\.appStoreID) } == [[1, 5], [6, 1]])
         var options = KeywordWorkspaceOptions()
-        options.state.positionFilterRange = 1...1
+        options.state.rank = .range(NumberRange(1...1))
         #expect(workspace.page(for: options).rows.map(\.row.currentRank) == [1])
         let lists = try await modelStore.read { modelContext in
             let crawls = try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
@@ -371,6 +371,47 @@ struct KeywordWorkspaceStoreTests {
         #expect(try await countRanks() == 2)
         await store.workspace(for: 2).reload()
         #expect(store.workspace(for: 2).rows?.map(\.currentRank) == [1, 1])
+    }
+
+    @Test
+    func restoredKeywordsAreTheWayTheyWere() async throws {
+        let checkedAt = Date(timeIntervalSince1970: 1_900_000_000)
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(1)
+            modelContext.insert(app)
+            for term in ["budget", "savings"] {
+                let track = try insertKeyword(term, of: app, in: modelContext)
+                track.createdAt = checkedAt.addingTimeInterval(-86_400)
+                track.lastRefreshAt = checkedAt
+                track.rankingAppCount = 180
+                track.notes = "In the title"
+                try insertSearch(for: track, at: checkedAt, apps: [7, 1], in: modelContext)
+                try TrackedKeywordRefreshStatusStore.set(
+                    "Ranking failed to refresh. No answer.", domain: .ranking, for: track,
+                    updatedAt: checkedAt.addingTimeInterval(60), in: modelContext
+                )
+                try TrackedKeywordRefreshStatusStore.set(
+                    "Popularity unavailable. No row.", domain: .popularity, for: track, updatedAt: checkedAt, in: modelContext
+                )
+            }
+        }
+        let workspace = store.workspace(for: 1)
+        await workspace.reload()
+        let rows = try #require(workspace.rows)
+        #expect(rows.map(\.currentRank) == [2, 2])
+        let ids = Set(rows.map(\.id))
+
+        try await store.delete(ids, ofApp: 1)
+        #expect(workspace.rows == [])
+        try await store.restore(rows, ofApp: 1)
+        #expect(workspace.rows == rows)
+
+        // One of them was added again before the other one comes back.
+        try await store.delete(ids, ofApp: 1)
+        try await store.add([.init(term: "savings", storefront: "us", platform: .iphone, notes: "newer")], toApp: 1)
+        try await store.restore(rows, ofApp: 1)
+        #expect(workspace.rows?.map(\.track.notes) == ["In the title", "newer"])
+        #expect(workspace.rows?.first == rows.first)
     }
 
     private func countRanks() async throws -> Int {

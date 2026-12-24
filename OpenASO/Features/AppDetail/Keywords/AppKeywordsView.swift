@@ -65,7 +65,9 @@ struct AppKeywordsView: View {
             }
 
             ZStack {
-                KeywordTableView(app: app, workspace: workspace, page: page, table: table) { chartSelection in
+                KeywordTableView(
+                    app: app, workspace: workspace, page: page, table: table, period: state.period
+                ) { chartSelection in
                     chartPlaces[chartSelectionKey] = chartSelection.places.map(\.value)
                 }
                 .environment(\.isCovered, isCovered || content != .table)

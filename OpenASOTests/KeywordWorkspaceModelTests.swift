@@ -275,7 +275,8 @@ struct KeywordWorkspaceModelTests {
         let page = model.page(for: options)
         #expect(page.rows.first?.id == rows[0].id)
         #expect(page.rows.count == 338)
-        #expect(page.rows.map(\.popularitySortValue) == page.rows.map(\.popularitySortValue).sorted(by: >))
+        let popularity = page.rows.compactMap(\.popularitySortValue)
+        #expect(popularity == popularity.sorted(by: >))
     }
 
     @Test
@@ -296,7 +297,7 @@ struct KeywordWorkspaceModelTests {
 
     /// A window can stay open for days without any new search.
     @Test
-    func aSearchLeavesThePeriodWhenItGetsTooOld() async throws {
+    func aSearchLeavesTheDateRangeWhenItGetsTooOld() async throws {
         let now = Date.now
         let cutoff = try #require(Period.last7Days.start(endingAt: now))
         await load([makeKeywordRow("budget", ranks: [9, 4], latestSearch: cutoff.addingTimeInterval(86_400 + 60))])

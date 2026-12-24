@@ -8,7 +8,7 @@ struct KeywordWorkspaceOptions: Equatable {
     /// The keywords in the chart. Nil stands for those that moved most.
     var chartSelection: KeywordChartSelection?
     var showsChart = true
-    var sortOrder = [KeyPathComparator(\KeywordTablePresentationRow.positionSortValue)]
+    var sortOrder = KeywordTableColumn.defaultSortOrder
 }
 
 /// A keyword with the checks of the chosen period.
@@ -79,6 +79,7 @@ struct KeywordWorkspacePage {
         let rows = matching.filter { state.rank.matches($0.row) && $0.matches(state.change) }.map(\.row)
         let chartSelection = options.chartSelection
             ?? KeywordChartSelection(initialFor: country.map(\.row), visible: rows)
+        let chartPlaces = chartSelection.placesByKeyword
 
         keywordCount = country.count
         lastCheckedAt = country.lazy.compactMap(\.row.latestSnapshot?.searchedAt).max()
@@ -87,18 +88,18 @@ struct KeywordWorkspacePage {
         self.chartSelection = chartSelection
         canShowChart = Self.haveChecksOfTwoDays(country, calendar: calendar)
         chart = canShowChart && options.showsChart ? KeywordRankingChart(series: rows.compactMap { row in
-            chartSelection.place(of: row.id).map { KeywordRankingChartSeries(row, place: $0) }
+            chartPlaces[row.id].map { KeywordRankingChartSeries(row, place: $0) }
         }, now: now, calendar: calendar) : nil
 
         if options.sortOrder.contains(where: { $0.keyPath == \KeywordTablePresentationRow.chartSelectionSortValue }) {
             self.rows = rows
-                .map { KeywordTablePresentationRow(row: $0, chartPlace: chartSelection.place(of: $0.id)) }
+                .map { KeywordTablePresentationRow(row: $0, chartPlace: chartPlaces[$0.id]) }
                 .sorted(using: options.sortOrder)
         } else {
             let ids = Set(rows.map { ExactText($0.id) })
             self.rows = keywords.tableRows.filter { ids.contains(ExactText($0.id)) }.map { row in
                 var row = row
-                row.chartPlace = chartSelection.place(of: row.id)
+                row.chartPlace = chartPlaces[row.id]
                 return row
             }
         }

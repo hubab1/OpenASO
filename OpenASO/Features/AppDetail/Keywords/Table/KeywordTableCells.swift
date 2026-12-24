@@ -1,617 +1,338 @@
 import SwiftData
 import SwiftUI
 
-struct KeywordCell: View {
-    let row: KeywordWorkspaceRow
+/// What a person can do in the cells of the keyword table.
+enum KeywordTableAction {
+    case showApps(KeywordWorkspaceRow)
+    case showHistory(KeywordWorkspaceRow)
+    case editNotes(KeywordWorkspaceRow)
+    case setChart(KeywordTablePresentationRow, isShown: Bool)
+    case help(KeywordPopularityNote.Action, KeywordWorkspaceRow)
+}
+
+/// Everything the cells show that is not part of their row.
+struct KeywordTableCellState: Equatable {
+    let columns: [KeywordTableColumn]
+    let period: Period
+    let popularityAccess: KeywordPopularityAccess
+    /// Popularity from before this date is old.
+    let freshPopularityDate: Date
+    /// Keywords whose check runs or waits.
+    let checkingIDs: Set<String>
+    let isRefreshing: Bool
+}
+
+/// The cells don't get the environment of the page, so they are handed all they need.
+struct KeywordTableCell: View {
+    let column: KeywordTableColumn
+    let tableRow: KeywordTablePresentationRow
+    let state: KeywordTableCellState
+    let services: AppServices
+    let modelContext: ModelContext
+    let perform: (KeywordTableAction) -> Void
 
     var body: some View {
-        Text(row.track.term)
-            .font(.subheadline.weight(.medium))
-            .lineLimit(1)
+        let row = tableRow.row
+        let isChecking = state.checkingIDs.contains(row.id)
+
+        switch column {
+        case .chart:
+            ChartTickBox(keyword: row.track.term, place: tableRow.chartPlace) { isShown in
+                perform(.setChart(tableRow, isShown: isShown))
+            }
+        case .keyword:
+            KeywordCell(term: row.track.term)
+        case .country:
+            CountryCell(track: row.track)
+        case .rank:
+            RankCell(rank: KeywordRankText(row, isChecking: isChecking))
+        case .change:
+            ChangeCell(row: row, change: KeywordChangeText(row, period: state.period)) { perform(.showHistory(row)) }
+        case .popularity:
+            KeywordPopularityCell(
+                row: row,
+                note: isChecking ? nil : KeywordPopularityNote(
+                    row, access: state.popularityAccess, freshDate: state.freshPopularityDate
+                ),
+                canRefresh: !state.isRefreshing
+            ) { perform(.help($0, row)) }
+        case .apps:
+            AppsInRankingCell(row: row, services: services, modelContext: modelContext) { perform(.showApps(row)) }
+        case .notes:
+            NotesCell(track: row.track) { perform(.editNotes(row)) }
+        case .checked:
+            CheckedCell(date: row.latestSnapshot?.searchedAt, failedCheck: KeywordFailedCheck(row))
+        }
     }
 }
 
-struct KeywordLastUpdatedCell: View {
-    let row: KeywordWorkspaceRow
+// MARK: - Cells
+
+private struct ChartTickBox: View {
+    let keyword: String
+    /// Nil when the keyword is not in the chart.
+    let place: Int?
+    let show: (Bool) -> Void
 
     var body: some View {
-        Group {
-            if let date = row.latestSnapshot?.searchedAt {
-                Text(Self.lastUpdatedText(for: date))
-                    .monospacedDigit()
-            } else {
-                Text("Not updated")
-                    .foregroundStyle(.secondary)
+        Toggle("Show \(keyword) in chart", isOn: Binding { place != nil } set: { show($0) })
+            .toggleStyle(ChartTickBoxStyle(color: place.map(KeywordRankingChartPalette.color)))
+            .help(place == nil ? "Show in Chart" : "Hide from Chart")
+    }
+}
+
+/// A tick box in the colour of the line in the chart.
+private struct ChartTickBoxStyle: ToggleStyle {
+    /// Nil without a tick.
+    let color: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            ChartTickBoxShape(color: color).iconHitArea()
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
+    }
+}
+
+private struct ChartTickBoxShape: View {
+    let color: Color?
+
+    @Environment(\.backgroundProminence) private var backgroundProminence
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        ZStack {
+            if let color {
+                shape.fill(color)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .heavy))
+                    .foregroundStyle(ContrastingStyle(color: color))
+            }
+            // On a selected row, the colour alone can be hard to see.
+            if color == nil || backgroundProminence == .increased {
+                shape.strokeBorder(.secondary, lineWidth: 1)
             }
         }
-        .frame(width: 80, alignment: .leading)
-    }
-
-    static func lastUpdatedText(for date: Date, now: Date = .now) -> String {
-        let elapsedSeconds = max(0, Int(now.timeIntervalSince(date)))
-
-        if elapsedSeconds < 60 {
-            return elapsedSeconds <= 5 ? "Just now" : "\(elapsedSeconds)s ago"
-        }
-
-        let elapsedMinutes = elapsedSeconds / 60
-        if elapsedMinutes < 60 {
-            return "\(elapsedMinutes)m ago"
-        }
-
-        let elapsedHours = elapsedMinutes / 60
-        if elapsedHours < 24 {
-            return "\(elapsedHours)h ago"
-        }
-
-        let elapsedDays = elapsedHours / 24
-        if elapsedDays < 7 {
-            return "\(elapsedDays)d ago"
-        }
-
-        let elapsedWeeks = elapsedDays / 7
-        if elapsedWeeks < 5 {
-            return "\(elapsedWeeks)w ago"
-        }
-
-        let elapsedMonths = elapsedDays / 30
-        if elapsedMonths < 12 {
-            return "\(elapsedMonths)mo ago"
-        }
-
-        let elapsedYears = elapsedDays / 365
-        return "\(elapsedYears)y ago"
+        .frame(width: 15, height: 15)
     }
 }
 
-struct KeywordStoreCell: View {
-    let row: KeywordWorkspaceRow
+/// White, or black on a light colour.
+private struct ContrastingStyle: ShapeStyle {
+    let color: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let color = color.resolve(in: environment)
+        let luminance = 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
+        // White has a contrast of 3:1 up to here.
+        return luminance > 0.3 ? .black : .white
+    }
+}
+
+private struct KeywordCell: View {
+    let term: String
 
     var body: some View {
-        HStack(spacing: 6) {
-            if let flagEmoji = row.storefront?.flagEmoji, !flagEmoji.isEmpty {
-                Text(flagEmoji)
-            }
-
-            Text(storefrontName)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-        }
-    }
-
-    private var storefrontName: String {
-        let code = row.track.storefront.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-
-        if let name = row.storefront?.name, !name.isEmpty {
-            return name
-        }
-
-        return Locale.current.localizedString(forRegionCode: code) ?? code
+        Text(term)
+            .font(.body.weight(.medium))
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Only long ones can be cut off.
+            .help(term.count > 32 ? term : "")
     }
 }
 
-struct KeywordPopularityCell: View {
-    let row: KeywordWorkspaceRow
-    let requiresAppleAdsReconnect: Bool
-    let openAppleAdsSettings: () -> Void
-
-    @State private var isShowingIndicatorPopover = false
-
-    init(
-        row: KeywordWorkspaceRow,
-        requiresAppleAdsReconnect: Bool = false,
-        openAppleAdsSettings: @escaping () -> Void
-    ) {
-        self.row = row
-        self.requiresAppleAdsReconnect = requiresAppleAdsReconnect
-        self.openAppleAdsSettings = openAppleAdsSettings
-    }
+private struct CountryCell: View {
+    let track: KeywordTrackSnapshot
 
     var body: some View {
         HStack(spacing: 4) {
-            MetricBarView(
-                value: row.displayedPopularityScore,
-                maxValue: 100,
-                colorScale: .lowRedHighGreen,
-                placeholder: "-"
-            )
-
-            if indicatorState.isVisible {
-                Button {
-                    isShowingIndicatorPopover.toggle()
-                } label: {
-                    Image(systemName: indicatorSystemImage)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(indicatorTint)
-                        .frame(width: 16, height: 16)
-                }
-                .buttonStyle(.plain)
-                .help(indicatorHelp)
-                .accessibilityLabel(indicatorHelp)
-                .popover(isPresented: $isShowingIndicatorPopover, arrowEdge: .bottom) {
-                    KeywordPopularityIndicatorPopover(
-                        state: indicatorState,
-                        openAppleAdsSettings: {
-                            isShowingIndicatorPopover = false
-                            openAppleAdsSettings()
-                        }
-                    )
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // The table reuses its cells for other keywords.
-        .onChange(of: row.id) { isShowingIndicatorPopover = false }
-    }
-
-    private var indicatorState: KeywordPopularityIndicatorState {
-        row.popularityIndicatorState(requiresAppleAdsReconnect: requiresAppleAdsReconnect)
-    }
-
-    private var indicatorSystemImage: String {
-        switch indicatorState {
-        case .none:
-            return "circle"
-        case .stale:
-            return "clock.badge.exclamationmark"
-        case .reconnectRequired:
-            return "arrow.clockwise.circle.fill"
-        case .needsSetup:
-            return "exclamationmark.triangle.fill"
-        case .unavailable:
-            return "exclamationmark.circle"
-        }
-    }
-
-    private var indicatorTint: Color {
-        switch indicatorState {
-        case .none:
-            return .secondary
-        case .stale:
-            return .orange
-        case .reconnectRequired, .needsSetup:
-            return .red
-        case .unavailable:
-            return .secondary
-        }
-    }
-
-    private var indicatorHelp: String {
-        switch indicatorState {
-        case .none:
-            return "Popularity is up to date"
-        case .stale:
-            return "Popularity is stale"
-        case .reconnectRequired:
-            return "Apple Ads reconnect required"
-        case .needsSetup:
-            return "Apple Ads setup required"
-        case .unavailable:
-            return "Apple Ads popularity unavailable"
-        }
-    }
-}
-
-struct KeywordPositionCell: View {
-    let row: KeywordWorkspaceRow
-
-    var body: some View {
-        HStack(spacing: 2) {
-            RankingPositionBadge(rank: row.currentRank, hasSnapshot: row.latestSnapshot != nil)
-
-            Text(row.positionLabelText)
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(row.positionLabelStyle)
-                .frame(width: 30, alignment: .leading)
-        }
-        .frame(width: 58, alignment: .leading)
-    }
-}
-
-struct KeywordTrendCell: View {
-    let row: KeywordWorkspaceRow
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(row.trendDeltaText)
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(row.trendColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 46, alignment: .trailing)
-
-            KeywordTrendSparklineView(row: row)
-                .frame(width: 58, height: 22)
-        }
-        .padding(.vertical, 3)
-    }
-}
-
-struct AppsInRankingButton: View {
-    let row: KeywordWorkspaceRow
-    let trackedAppStoreID: Int64
-    let modelContext: ModelContext
-    let appCatalogService: AppCatalogService
-    let appIconStore: AppIconStore
-    let presentRanking: (KeywordWorkspaceRow) -> Void
-
-    var body: some View {
-        Button(action: showRanking) {
-            AppsInRankingCell(
-                row: row,
-                trackedAppStoreID: trackedAppStoreID,
-                modelContext: modelContext,
-                appCatalogService: appCatalogService,
-                appIconStore: appIconStore
-            )
-        }
-        .buttonStyle(.plain)
-        .help("Show ranking apps")
-        .disabled(row.latestSnapshot == nil)
-    }
-
-    func showRanking() {
-        presentRanking(row)
-    }
-}
-
-struct AppsInRankingCell: View {
-    let row: KeywordWorkspaceRow
-    let trackedAppStoreID: Int64
-    let modelContext: ModelContext
-    let appCatalogService: AppCatalogService
-    let appIconStore: AppIconStore
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if row.rankingApps.isEmpty {
-                Text("-")
+            CountryLabel(code: track.storefront, lineLimit: 2)
+            // Most keywords are for the iPhone, so only the others get a sign.
+            if track.platform != .iphone {
+                Image(systemName: track.platform.systemImage)
+                    .imageScale(.small)
                     .foregroundStyle(.secondary)
-            } else {
-                RankingIconStrip(
-                    apps: row.rankingApps,
-                    trackedAppStoreID: trackedAppStoreID,
-                    storefront: row.track.storefront,
-                    modelContext: modelContext,
-                    appCatalogService: appCatalogService,
-                    appIconStore: appIconStore
-                )
-
-                if let remainingRankingAppCount = row.remainingRankingAppCount, remainingRankingAppCount > 0 {
-                    Text("+\(remainingRankingAppCount)")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .help(text)
+        .readAloud(as: text)
+    }
+
+    /// "Canada, iPad"
+    private var text: String {
+        "\(StorefrontCatalog.country(track.storefront).name), \(track.platform.displayName)"
     }
 }
 
-/// One drawing surface per row keeps scrolling independent of the number of
-/// image views, animations and clipping layers in the ranking.
-private struct RankingIconStrip: View {
-    private static let iconSize: CGFloat = 24
+private struct RankCell: View {
+    let rank: KeywordRankText
 
-    let apps: [KeywordRankingAppSummary]
-    let trackedAppStoreID: Int64
-    let storefront: String
-    let modelContext: ModelContext
-    let appCatalogService: AppCatalogService
-    let appIconStore: AppIconStore
-
-    @Environment(\.displayScale) private var displayScale
-    /// Icons that were not in memory yet when the row appeared.
-    @State private var loadedIcons: [IconID: CGImage] = [:]
-
-    /// An app gets another URL together with a new icon.
-    private struct IconID: Hashable {
-        let appStoreID: Int64
-        let url: String?
-
-        init(_ app: KeywordRankingAppSummary) {
-            appStoreID = app.appStoreID
-            url = app.iconURLString
-        }
-    }
-
-    private struct LoadID: Equatable {
-        let icons: [IconID]
-        let storefront: String
-        let scale: CGFloat
-        let isMissingIcons: Bool
-    }
+    @Environment(\.backgroundProminence) private var backgroundProminence
 
     var body: some View {
-        let icons = apps.map { cachedIcon(of: $0) ?? loadedIcons[IconID($0)] }
-
-        Canvas { context, _ in
-            for (index, app) in apps.enumerated() {
-                let rect = CGRect(x: 2 + CGFloat(index) * 29, y: 2, width: Self.iconSize, height: Self.iconSize)
-                let shape = Path(roundedRect: rect, cornerRadius: 6, style: .continuous)
-                if let icon = icons[index] {
-                    var clipped = context
-                    clipped.clip(to: shape)
-                    clipped.draw(Image(decorative: icon, scale: displayScale), in: rect)
+        HStack(spacing: 4) {
+            if let place = rank.rank {
+                if place <= 3, backgroundProminence == .increased {
+                    RankingBadgeIcon(color: .white)
                 } else {
-                    context.fill(shape, with: .color(.secondary.opacity(0.12)))
+                    RankingPositionBadge(rank: place, hasSnapshot: true)
                 }
-                if app.appStoreID == trackedAppStoreID {
-                    context.stroke(shape, with: .color(.accentColor), lineWidth: 3)
-                }
-            }
-        }
-        .frame(width: CGFloat(apps.count) * 29 - 1, height: 28)
-        .accessibilityLabel(apps.map(\.name).joined(separator: ", "))
-        .task(id: LoadID(
-            icons: apps.map(IconID.init),
-            storefront: storefront,
-            scale: displayScale,
-            isMissingIcons: icons.contains(nil)
-        )) {
-            await loadMissingIcons()
-        }
-    }
-
-    private func cachedIcon(of app: KeywordRankingAppSummary) -> CGImage? {
-        appIconStore.cachedImage(
-            for: app.appStoreID, iconURLString: app.iconURLString, pointSize: Self.iconSize, displayScale: displayScale
-        )
-    }
-
-    private func loadMissingIcons() async {
-        let missingApps = apps.filter { cachedIcon(of: $0) == nil && loadedIcons[IconID($0)] == nil }
-        guard !missingApps.isEmpty else { return }
-        // The row showed other icons before.
-        let iconIDs = Set(apps.map(IconID.init))
-        if !loadedIcons.keys.allSatisfy(iconIDs.contains) {
-            loadedIcons = loadedIcons.filter { iconIDs.contains($0.key) }
-        }
-
-        let scale = displayScale
-        let resolveURL: @MainActor @Sendable (Int64) async -> String? = { id in
-            try? await appCatalogService.iconURLString(
-                appStoreID: id, storefrontCode: storefront, in: modelContext
-            )
-        }
-        await withTaskGroup(of: (IconID, CGImage?).self) { group in
-            for app in missingApps {
-                group.addTask { [appIconStore] in
-                    let id = IconID(app)
-                    guard !Task.isCancelled else { return (id, nil) }
-                    let url: String?
-                    if let preferred = app.iconURLString, !preferred.isEmpty {
-                        url = preferred
-                    } else {
-                        url = await resolveURL(app.appStoreID)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(rank.text)
+                        .font(.headline.monospacedDigit())
+                    if rank.isFromSearchService {
+                        Text("*").foregroundStyle(.secondary)
                     }
-                    guard let url, !Task.isCancelled else { return (id, nil) }
-                    let icon = try? await appIconStore.image(
-                        for: app.appStoreID, iconURLString: url, pointSize: Self.iconSize, displayScale: scale
-                    )
-                    return (id, icon)
                 }
-            }
-            // A network miss must not hold back icons that were already cached.
-            for await (id, icon) in group {
-                guard !Task.isCancelled else { return }
-                if let icon { loadedIcons[id] = icon }
+            } else {
+                Text(rank.text).captionText()
             }
         }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(rank.help)
+        .readAloud(as: rank.spokenText)
     }
 }
 
-struct KeywordNotesCell: View {
+/// The change with a small line. It opens the ranking history.
+private struct ChangeCell: View {
     let row: KeywordWorkspaceRow
-    let editNotes: () -> Void
-
-    @State private var isHovered = false
+    let change: KeywordChangeText
+    let open: () -> Void
 
     var body: some View {
-        Button(action: editNotes) {
-            HStack(spacing: 6) {
-                if row.track.notes.isEmpty {
-                    if isHovered {
-                        Text("Add Notes")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                } else {
-                    Image(systemName: "note.text")
-                        .foregroundStyle(.secondary)
+        if row.latestSnapshot == nil {
+            Text(change.text)
+                .foregroundStyle(.secondary)
+                .readAloud(as: change.spokenText)
+        } else {
+            Button(action: open) {
+                HStack(spacing: 6) {
+                    // "Dropped out, was #22" has two short lines.
+                    Text(change.text.replacing(", ", with: ",\n"))
+                        .font(font)
+                        .foregroundStyle(change.direction?.style ?? .caption)
+                        .frame(minWidth: 34, alignment: .leading)
+                        .fixedSize()
+                    KeywordTrendSparklineView(row: row)
+                        .frame(maxWidth: 56)
+                        .frame(height: 20)
+                        .accessibilityHidden(true)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.tableCell)
+            .help("\(change.help)\nClick to see the ranking history")
+            .accessibilityLabel(change.spokenText)
+            .accessibilityHint("Opens Ranking History")
+        }
+    }
 
-                    Text(row.track.notes)
-                        .font(.caption)
+    private var font: Font {
+        if change.text == DisplayText.missing { return .body }
+        return change.text.first?.isLetter == true ? .subheadline : .body.weight(.semibold).monospacedDigit()
+    }
+}
+
+private extension KeywordChangeText.Direction {
+    var style: StatusStyle { StatusStyle(color: self == .up ? .positive : .negative) }
+}
+
+private struct NotesCell: View {
+    let track: KeywordTrackSnapshot
+    let edit: () -> Void
+
+    var body: some View {
+        Button(action: edit) {
+            Group {
+                if track.notes.isEmpty {
+                    Image(systemName: "square.and.pencil")
                         .foregroundStyle(.secondary)
+                } else {
+                    Text(track.notes)
+                        .captionText()
+                        .multilineTextAlignment(.leading)
                         .lineLimit(2)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-            .contentShape(.rect)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? Color.accentColor.opacity(0.12) : Color.clear)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
-        .help("Edit notes")
-        .onHover { isHovered = $0 }
+        .buttonStyle(.tableCell)
+        .help(track.notes.isEmpty ? "Add Note" : track.notes)
+        .accessibilityLabel(track.notes.isEmpty ? "Add note for \(track.term)" : "Edit note for \(track.term)")
+        .accessibilityValue(track.notes)
     }
 }
 
-struct KeywordStatusCell: View {
-    let row: KeywordWorkspaceRow
-    let showAppleAdsSettings: () -> Void
+private struct CheckedCell: View {
+    let date: Date?
+    let failedCheck: KeywordFailedCheck?
 
+    var body: some View {
+        let note = failedCheck.map { "The last check failed. \($0.reason)" }
+        HStack(spacing: 4) {
+            if let date {
+                CheckedAgeText(date: date, prefix: nil, note: note)
+            } else {
+                Text(DisplayText.missing)
+                    .help(note ?? "")
+                    .accessibilityLabel(["Not checked yet", note].compactMap { $0 }.joined(separator: ". "))
+            }
+            if let note {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.attention)
+                    .help(note)
+                    .accessibilityHidden(true)
+            }
+        }
+        .captionText()
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private extension View {
+    /// Makes one text of a cell for VoiceOver.
+    func readAloud(as text: String) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isStaticText)
+    }
+}
+
+// MARK: - Buttons
+
+/// A cell that opens something. It shows that under the pointer.
+struct TableCellButtonStyle: ButtonStyle {
     @State private var isHovered = false
 
-    var body: some View {
-        if let statusMessage = row.statusMessage, !statusMessage.isEmpty {
-            if statusMessage.hasPrefix("Popularity unavailable.") {
-                statusContent(statusMessage, isInteractive: false)
-            } else if statusMessage.hasPrefix("Popularity failed to fetch.") {
-                Button(action: showAppleAdsSettings) {
-                    statusContent(statusMessage, isInteractive: true)
-                }
-                .buttonStyle(.plain)
-                .help("Open Apple Ads settings")
-                .onHover { isHovered = $0 }
-            } else {
-                statusContent(statusMessage, isInteractive: false)
-            }
-        } else {
-            Text("-")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    func statusContent(_ statusMessage: String, isInteractive: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-
-            Text(statusMessage)
-                .font(.caption)
-                .foregroundStyle(.red)
-                .lineLimit(2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isInteractive && isHovered ? Color.red.opacity(0.12) : Color.clear)
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 6)
+            .frame(minHeight: 28)
+            .background(
+                .primary.opacity(configuration.isPressed ? 0.14 : isHovered ? 0.07 : 0), in: .rect(cornerRadius: 6)
+            )
+            .contentShape(.rect)
+            // The content stays below the title of the column.
+            .padding(.horizontal, -6)
+            .onHover { isHovered = $0 }
     }
 }
 
-private struct KeywordPopularityIndicatorPopover: View {
-    let state: KeywordPopularityIndicatorState
-    let openAppleAdsSettings: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
-                .foregroundStyle(tint)
-
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-                .lineLimit(nil)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let detailMessage {
-                Text(detailMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(nil)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if showsSettingsButton {
-                Button(
-                    settingsButtonTitle,
-                    systemImage: "gearshape",
-                    action: openAppleAdsSettings
-                )
-                .controlSize(.regular)
-            }
-        }
-        .padding(16)
-        .frame(width: 320, alignment: .leading)
-    }
-
-    private var detailMessage: String? {
-        switch state {
-        case .reconnectRequired(let message), .needsSetup(let message), .unavailable(let message):
-            return message
-        case .none, .stale:
-            return nil
-        }
-    }
-
-    private var showsSettingsButton: Bool {
-        switch state {
-        case .stale, .reconnectRequired, .needsSetup:
-            return true
-        case .none, .unavailable:
-            return false
-        }
-    }
-
-    private var settingsButtonTitle: String {
-        if case .needsSetup = state {
-            "Connect Apple Ads"
-        } else {
-            "Open Apple Ads Settings"
-        }
-    }
-
-    private var title: String {
-        switch state {
-        case .none:
-            return "Popularity"
-        case .stale:
-            return "Popularity Needs Refresh"
-        case .reconnectRequired:
-            return "Apple Ads Reconnect Required"
-        case .needsSetup:
-            return "Apple Ads Setup Required"
-        case .unavailable:
-            return "Popularity Unavailable"
-        }
-    }
-
-    private var message: String {
-        switch state {
-        case .none:
-            return "Popularity is up to date."
-        case .stale(let lastUpdatedAt):
-            return "Popularity was last updated on \(lastUpdatedAt.formatted(date: .abbreviated, time: .shortened)). Check your connection to Apple Ads in Settings to update it."
-        case .reconnectRequired:
-            return "Your sign-in for Web Access has expired. Sign in again in Settings to get new values. The saved ones stay."
-        case .needsSetup:
-            return "There is no popularity for this keyword yet. Settings has two ways to get it: the Platform API and Web Access."
-        case .unavailable:
-            return "Apple Ads keyword popularity is not available for this keyword's storefront."
-        }
-    }
-
-    private var systemImage: String {
-        switch state {
-        case .none:
-            return "checkmark.circle.fill"
-        case .stale:
-            return "clock.badge.exclamationmark"
-        case .reconnectRequired:
-            return "arrow.clockwise.circle.fill"
-        case .needsSetup:
-            return "exclamationmark.triangle.fill"
-        case .unavailable:
-            return "exclamationmark.circle"
-        }
-    }
-
-    private var tint: Color {
-        switch state {
-        case .none:
-            return .green
-        case .stale:
-            return .orange
-        case .reconnectRequired, .needsSetup:
-            return .red
-        case .unavailable:
-            return .secondary
-        }
-    }
+extension ButtonStyle where Self == TableCellButtonStyle {
+    static var tableCell: Self { Self() }
 }
 
 #Preview("Keyword Cells") {

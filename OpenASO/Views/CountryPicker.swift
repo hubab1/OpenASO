@@ -62,13 +62,15 @@ struct CountryLabel: View {
     let code: String
     /// Shows the code where the name doesn't fit. The name is then in the tooltip.
     var isCompact = false
+    /// How many lines a long name can have.
+    var lineLimit = 1
 
     var body: some View {
         let country = StorefrontCatalog.country(code)
         HStack(spacing: 6) {
             Text(country.flagEmoji)
             Text(isCompact ? country.code.uppercased() : country.name)
-                .lineLimit(1)
+                .lineLimit(lineLimit)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(country.name)

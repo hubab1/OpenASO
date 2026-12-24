@@ -958,7 +958,7 @@ struct KeywordMetricsServiceTests {
             trendSnapshots: [KeywordRankingCrawlSummary](),
             rankingApps: [KeywordRankingAppSummary]()
         )
-        #expect(row.popularityIndicatorState == .unavailable(message: "Popularity unavailable. Apple Ads does not support keyword popularity in Angola."))
+        #expect(row.popularityMessage == "Popularity unavailable. Apple Ads does not support keyword popularity in Angola.")
     }
 
     @Test
@@ -2398,97 +2398,6 @@ struct KeywordMetricsServiceTests {
         #expect(progressUpdates.count == 3)
         #expect(progressUpdates.last == .init(completed: 2, total: 2, failureCount: 1))
         #expect(freshnessFetchRecorder.snapshot() == [2])
-    }
-
-    @Test
-    func popularityIndicatorStateIsExclusive() throws {
-        let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
-        let modelContext = ModelContext(container)
-        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 5, day: 3, hour: 12)))
-        let trackedApp = TrackedApp(appStoreID: 1, bundleID: nil, name: "App", sellerName: nil, defaultPlatform: .iphone)
-        modelContext.insert(trackedApp)
-
-        let freshRow = makeRow(
-            term: "fresh",
-            trackedApp: trackedApp,
-            modelContext: modelContext,
-            popularityScore: 80,
-            updatedAt: try #require(Calendar.current.date(byAdding: .day, value: -6, to: now)),
-            statusMessage: nil
-        )
-        let staleUpdatedAt = try #require(Calendar.current.date(byAdding: .day, value: -7, to: now))
-        let staleRow = makeRow(
-            term: "stale",
-            trackedApp: trackedApp,
-            modelContext: modelContext,
-            popularityScore: 70,
-            updatedAt: staleUpdatedAt,
-            statusMessage: "Popularity failed to fetch. Apple Ads web session expired. Refresh it in Settings."
-        )
-        let needsSetupRow = makeRow(
-            term: "needs setup",
-            trackedApp: trackedApp,
-            modelContext: modelContext,
-            popularityScore: nil,
-            updatedAt: now,
-            statusMessage: "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)"
-        )
-        let unavailableMessage = "Popularity unavailable. Apple Ads returned no eligible row."
-        let unavailableRow = makeRow(
-            term: "unavailable",
-            trackedApp: trackedApp,
-            modelContext: modelContext,
-            popularityScore: 65,
-            updatedAt: staleUpdatedAt,
-            statusMessage: unavailableMessage
-        )
-
-        #expect(freshRow.popularityIndicatorState(now: now) == .none)
-        #expect(staleRow.popularityIndicatorState(now: now) == .stale(lastUpdatedAt: staleUpdatedAt))
-        #expect(
-            needsSetupRow.popularityIndicatorState(now: now) == .needsSetup(
-                message: "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)"
-            )
-        )
-        #expect(unavailableRow.displayedPopularityScore == nil)
-        #expect(unavailableRow.popularitySortValue == -1)
-        #expect(unavailableRow.popularityIndicatorState(now: now) == .unavailable(message: unavailableMessage))
-    }
-
-    private func makeRow(
-        term: String,
-        trackedApp: TrackedApp,
-        modelContext: ModelContext,
-        popularityScore: Int?,
-        updatedAt: Date,
-        statusMessage: String?
-    ) -> KeywordWorkspaceRow {
-        let query = try! KeywordQuery.fetchOrInsert(term: term, storefront: "us", platform: .iphone, in: modelContext)
-        let track = TrackedAppKeyword(term: term, storefront: "us", platform: .iphone, trackedApp: trackedApp, query: query)
-        track.statusMessage = statusMessage
-        let metrics = KeywordDailyMetric(
-            queryKey: track.queryKey,
-            keyword: track.term,
-            storefront: track.storefront,
-            platform: track.platform,
-            popularityScore: popularityScore,
-            difficultyScore: nil,
-            source: .appleAdsPopularity,
-            updatedAt: updatedAt
-        )
-
-        trackedApp.keywordTracks.append(track)
-        modelContext.insert(track)
-        modelContext.insert(metrics)
-
-        return KeywordWorkspaceRow(
-            track: track,
-            storefront: nil,
-            metrics: metrics,
-            latestSnapshot: Optional<KeywordRankingCrawlSummary>.none,
-            trendSnapshots: [KeywordRankingCrawlSummary](),
-            rankingApps: [KeywordRankingAppSummary]()
-        )
     }
 
     private func makeTrack(

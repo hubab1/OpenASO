@@ -176,14 +176,6 @@ struct KeywordRankingHistoryTests {
     // MARK: - Rows
 
     @Test
-    func trendAccessibilityDescribesEachDirection() {
-        #expect(makeWorkspaceRow(ranks: [10]).trendAccessibilityText == "Not enough history to determine a ranking trend.")
-        #expect(makeWorkspaceRow(ranks: [10, 5]).trendAccessibilityText == "Up 5 positions.")
-        #expect(makeWorkspaceRow(ranks: [5, 6]).trendAccessibilityText == "Down 1 position.")
-        #expect(makeWorkspaceRow(ranks: [5, 5]).trendAccessibilityText == "Ranking unchanged.")
-    }
-
-    @Test
     func unknownLegacyRankingSourcesDefaultToConservativeFallback() {
         let trackedApp = TrackedApp(
             appStoreID: 100,
@@ -222,39 +214,6 @@ struct KeywordRankingHistoryTests {
 
         #expect(snapshot.source == .iTunesFallback)
         #expect(crawl.source == .iTunesFallback)
-    }
-
-    private func makeWorkspaceRow(ranks: [Int?]) -> KeywordWorkspaceRow {
-        let trackedApp = TrackedApp(
-            appStoreID: 100,
-            bundleID: "com.example.app",
-            name: "Example",
-            sellerName: "Example",
-            defaultPlatform: .iphone
-        )
-        let query = KeywordQuery(term: "weather", storefront: "us", platform: .iphone)
-        let track = TrackedAppKeyword(
-            term: query.term,
-            storefront: query.storefront,
-            platform: query.platform,
-            trackedApp: trackedApp,
-            query: query
-        )
-        let snapshots = ranks.enumerated().map { index, rank in
-            makeSummary(
-                id: "trend-\(index)",
-                rank: rank,
-                date: Date(timeIntervalSince1970: TimeInterval(1_900_000_000 + index))
-            )
-        }
-        return KeywordWorkspaceRow(
-            track: track,
-            storefront: nil,
-            metrics: Optional<KeywordDailyMetric>.none,
-            latestSnapshot: snapshots.last,
-            trendSnapshots: snapshots,
-            rankingApps: []
-        )
     }
 }
 

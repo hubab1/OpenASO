@@ -34,6 +34,16 @@ enum KeywordMovement: Hashable, Sendable {
         }
     }
 
+    /// The number of places won, below zero for lost ones. Nil when nobody can tell it.
+    var places: Int? {
+        switch self {
+        case .up(let places): places
+        case .down(let places): places.map { -$0 }
+        case .same: 0
+        case .droppedOut, .new: nil
+        }
+    }
+
     /// For the order of a table: the biggest gain first when sorted backwards,
     /// keywords that dropped out at the other end.
     var sortValue: Int {
