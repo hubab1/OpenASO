@@ -32,7 +32,7 @@ struct OpenASOMCPErrorDTO: Codable, Sendable, Equatable {
 
     init(_ error: OpenASOError) {
         self.code = error.code
-        self.message = error.localizedDescription
+        self.message = error.fullDescription
     }
 
     init(code: String, message: String) {
@@ -828,8 +828,6 @@ extension OpenASOError {
             return "decoding_failed"
         case .unexpectedResponse:
             return "unexpected_response"
-        case .primaryProviderUnavailable:
-            return "primary_provider_unavailable"
         case .providerUnavailable:
             return "provider_unavailable"
         }

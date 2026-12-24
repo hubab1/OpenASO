@@ -832,7 +832,6 @@ actor ProviderRequestGate: HTTPClient {
                  .decodingFailed,
                  .emptyQuery,
                  .invalidAppStoreID,
-                 .primaryProviderUnavailable,
                  .providerUnavailable,
                  .unexpectedResponse:
                 return .permanent

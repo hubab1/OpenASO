@@ -314,8 +314,7 @@ private extension KeywordResearchErrorPresentation {
             )
         case .rateLimited:
             return rateLimited
-        case .decodingFailed, .unexpectedResponse, .primaryProviderUnavailable,
-             .providerUnavailable:
+        case .decodingFailed, .unexpectedResponse, .providerUnavailable:
             return providerUnavailable
         }
     }

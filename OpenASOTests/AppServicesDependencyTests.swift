@@ -1252,7 +1252,7 @@ struct AppServicesDependencyTests {
         await #expect(throws: OpenASOError.rateLimited) {
             _ = try await cmPopularities(statusCode: 429)
         }
-        await #expect(throws: OpenASOError.providerUnavailable("HTTP 500")) {
+        await #expect(throws: OpenASOError.serversFailed) {
             _ = try await cmPopularities(
                 data: Data("<html>Server error</html>".utf8),
                 statusCode: 500,

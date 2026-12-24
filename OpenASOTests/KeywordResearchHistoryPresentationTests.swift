@@ -90,7 +90,7 @@ struct KeywordResearchHistoryPresentationTests {
         #expect(label.contains("focus timer"))
         #expect(label.contains("2 reported results"))
         #expect(label.contains("1 retained result row"))
-        #expect(label.contains("App Store Web"))
+        #expect(label.contains("App Store"))
         #expect(!label.lowercased().contains("rank"))
         #expect(
             KeywordResearchHistoryPresentation.reportedResultsDescription(1)

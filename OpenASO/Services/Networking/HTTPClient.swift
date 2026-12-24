@@ -22,14 +22,8 @@ func validatedData(for request: URLRequest, using client: HTTPClient) async thro
         throw OpenASOError.unexpectedResponse
     }
 
-    switch httpResponse.statusCode {
-    case 200 ..< 300:
-        return data
-    case 404:
-        throw OpenASOError.appNotFound
-    case 429:
-        throw OpenASOError.rateLimited
-    default:
-        throw OpenASOError.providerUnavailable("HTTP \(httpResponse.statusCode)")
+    guard (200 ..< 300).contains(httpResponse.statusCode) else {
+        throw OpenASOError.status(httpResponse.statusCode, from: request.url?.host())
     }
+    return data
 }

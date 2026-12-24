@@ -155,6 +155,44 @@ struct KeywordResearchHistoryReaderTests {
         #expect(third.nextCursor == nil)
     }
 
+    /// A second check of the day replaces the first one. The App Store's page
+    /// may show one app more by then, which must not bring the row back.
+    @Test
+    func continuationSkipsARowThatWasCheckedAgainWithALongerPage() async throws {
+        let fixture = try await makeFixture()
+        let keys = try await seedObservations(
+            [
+                ObservationSeed(observedAt: researchHistoryDate(day: 3, hour: 9), source: .appStoreWebFirst(11)),
+                ObservationSeed(observedAt: researchHistoryDate(day: 2), source: .appStoreWebFirst(12)),
+            ],
+            for: fixture.keyword,
+            in: fixture.backgroundStore
+        )
+        let first = try await fixture.reader.page(
+            projectGeneration: fixture.project.generation,
+            keywordGeneration: fixture.keyword.generation,
+            limit: 1
+        )
+        #expect(first.observations.map(\.id) == [keys[0]])
+
+        try await fixture.backgroundStore.write { modelContext in
+            let key = keys[0]
+            let row = try #require(modelContext.fetch(FetchDescriptor<RankingCrawlRecord>(
+                predicate: #Predicate { $0.observationKey == key }
+            )).first)
+            row.source = .appStoreWebFirst(12)
+            row.observedAt = researchHistoryDate(day: 3, hour: 11)
+        }
+        let second = try await fixture.reader.page(
+            projectGeneration: fixture.project.generation,
+            keywordGeneration: fixture.keyword.generation,
+            after: first.nextCursor,
+            limit: 1
+        )
+        #expect(second.observations.map(\.id) == [keys[1]])
+        #expect(second.nextCursor == nil)
+    }
+
     @Test
     func exactFullFinalPageDoesNotInventAnotherCursor() async throws {
         let fixture = try await makeFixture()

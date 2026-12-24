@@ -490,7 +490,7 @@ private enum RefreshTransportClassifier {
             return .rateLimited
         case .unexpectedResponse:
             return .unexpectedResponse
-        case .emptyQuery, .invalidAppStoreID, .primaryProviderUnavailable, .providerUnavailable:
+        case .emptyQuery, .invalidAppStoreID, .providerUnavailable:
             return .providerFailure
         }
     }

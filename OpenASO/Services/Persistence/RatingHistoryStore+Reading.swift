@@ -111,7 +111,7 @@ extension RatingHistoryStore {
                 record.observedAt >= from && record.observedAt <= to
                     && (!requiresRatingCount || record.ratingCount != nil) && isAfter(record, cursor: cursor)
                     && last.map { order.precedes(record, $0) } != false
-            }
+            }.map(\.withExactAverage)
             guard !added.isEmpty else { return }
             values = Array((values + added).sorted(by: order.precedes).prefix(limit))
         }

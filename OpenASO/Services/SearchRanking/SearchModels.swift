@@ -68,11 +68,11 @@ struct ResolvedApp: Identifiable, Hashable, Sendable {
 }
 
 struct SearchRankingItem: Identifiable, Hashable, Sendable {
-    let position: Int
+    var position: Int
     let appStoreID: Int64
     let bundleID: String?
     let name: String
-    let subtitle: String?
+    var subtitle: String?
     let sellerName: String?
     let iconURLString: String?
     let releaseDate: Date?
@@ -89,6 +89,10 @@ struct SearchRankingItem: Identifiable, Hashable, Sendable {
     let ratingCount: Int?
     let averageRating: Double?
     let platform: AppPlatform
+    /// False for an app that is known only from the App Store's search page.
+    /// The page has no category and no version, and its ratings are rounded
+    /// ("4.8" and "15K"), so they must not end up in the rating history.
+    let hasFullDetails: Bool
 
     init(
         position: Int,
@@ -111,7 +115,8 @@ struct SearchRankingItem: Identifiable, Hashable, Sendable {
         appletvScreenshotURLs: [String] = [],
         ratingCount: Int? = nil,
         averageRating: Double? = nil,
-        platform: AppPlatform = .iphone
+        platform: AppPlatform = .iphone,
+        hasFullDetails: Bool = true
     ) {
         self.position = position
         self.appStoreID = appStoreID
@@ -134,6 +139,7 @@ struct SearchRankingItem: Identifiable, Hashable, Sendable {
         self.ratingCount = ratingCount
         self.averageRating = averageRating
         self.platform = platform
+        self.hasFullDetails = hasFullDetails
     }
 
     var id: Int64 { appStoreID }
@@ -169,7 +175,6 @@ enum SearchRankingResponseFailure: String, Equatable, Sendable {
     case authoritativeShelfMissing
     case authoritativeShelfAmbiguous
     case malformedSearchResult
-    case truncatedResults
     case lookupHydrationIncomplete
 }
 
@@ -192,49 +197,86 @@ struct SearchRankingFailureContext: Equatable, Sendable {
 }
 
 enum SearchRankingProviderError: LocalizedError, Sendable {
-    case invalidStorefront
+    case invalidStorefront(String)
     case invalidLimit
-    case unsupportedPlatform(AppPlatform)
     case httpStatus(Int)
     case responseFailure(SearchRankingResponseFailure)
     case fallbackUnavailable(platform: AppPlatform, primary: SearchRankingFailureContext)
+    /// The App Store's page gave its first apps, but the search service that
+    /// knows the others failed. This is not a finished check: an app that is
+    /// missing among the first apps can stand further down.
+    case restUnavailable(firstApps: SearchRankingPage, cause: SearchRankingFailureContext)
     case allProvidersFailed(
         primary: SearchRankingFailureContext,
         fallback: SearchRankingFailureContext
     )
 
     var errorDescription: String? {
-        switch self {
-        case .invalidStorefront:
-            return "Enter a valid two-letter App Store storefront code."
-        case .invalidLimit:
-            return "The ranking result limit must be between 1 and \(SearchRankingCrawl.fullKeywordRankingLimit)."
-        case .unsupportedPlatform(let platform):
-            return "This ranking provider does not support \(platform.displayName)."
-        case .httpStatus(let statusCode):
-            return "The ranking provider returned HTTP \(statusCode)."
-        case .responseFailure:
-            return "The ranking provider response format changed and could not be decoded safely."
-        case .fallbackUnavailable(let platform, let primary):
-            return "The primary ranking provider failed (\(Self.summary(primary.category))), and no fallback supports \(platform.displayName)."
-        case .allProvidersFailed(let primary, let fallback):
-            return "The primary ranking provider failed (\(Self.summary(primary.category))), and the fallback also failed (\(Self.summary(fallback.category)))."
-        }
+        cause.errorDescription
     }
 
-    private static func summary(_ category: SearchRankingFailureCategory) -> String {
-        switch category {
-        case .transport(let code):
-            return code.map { "transport \($0)" } ?? "transport"
-        case .httpStatus(let statusCode):
-            return "HTTP \(statusCode)"
-        case .response(let failure):
-            return "response \(failure.rawValue)"
-        case .provider:
-            return "provider"
-        case .other:
-            return "other"
+    /// Why there are no ranks, for the person who waits for them.
+    var cause: OpenASOError {
+        switch self {
+        case .invalidStorefront(let code):
+            .providerUnavailable(
+                "“\(code.uppercased())” isn't a country of the App Store. "
+                    + "Remove the keyword and add it again with a country from the list."
+            )
+        case .invalidLimit:
+            .providerUnavailable("Ask for 1 to \(SearchRankingCrawl.fullKeywordRankingLimit) results.")
+        case .httpStatus(let status):
+            SearchRankingFailureCategory.httpStatus(status).cause.error.with(details: "HTTP \(status)")
+        case .responseFailure(let failure):
+            SearchRankingFailureCategory.response(failure).cause.error.with(details: failure.rawValue)
+        case .fallbackUnavailable(_, let failure), .restUnavailable(_, let failure):
+            failure.category.cause.error.with(details: failure.technicalText)
+        case .allProvidersFailed(let primary, let fallback):
+            (primary.category.cause.order <= fallback.category.cause.order ? primary : fallback)
+                .category.cause.error
+                .with(details: "\(primary.technicalText), \(fallback.technicalText)")
         }
+    }
+}
+
+private extension SearchRankingFailureCategory {
+    /// If both sources failed, the cause with the lower order is told: first
+    /// what a person can change, then what passes after a while, and last what
+    /// needs an update of the app.
+    var cause: (order: Int, error: OpenASOError) {
+        switch self {
+        case .transport(URLError.Code.notConnectedToInternet.rawValue):
+            (1, .offline)
+        // The App Store also answers with 403 when it gets too many requests.
+        case .httpStatus(429), .httpStatus(403):
+            (2, .rateLimited)
+        case .httpStatus(500...):
+            (3, .serversFailed)
+        case .transport:
+            (4, .networkUnavailable)
+        // A search always has an address, whatever the keyword is.
+        case .response, .httpStatus(404):
+            (5, .decodingFailed)
+        case .httpStatus, .provider, .other:
+            (6, .unexpectedResponse)
+        }
+    }
+}
+
+private extension SearchRankingFailureContext {
+    /// "HTTP 429 from itunes.apple.com"
+    var technicalText: String {
+        let problem = switch category {
+        case .transport(let code): code.map { "NSURLErrorDomain \($0)" } ?? "No connection"
+        case .httpStatus(let status): "HTTP \(status)"
+        case .response(let failure): failure.rawValue
+        case .provider, .other: "Unknown problem"
+        }
+        let host = switch provider {
+        case .appStoreWeb: "apps.apple.com"
+        case .iTunesFallback: "itunes.apple.com"
+        }
+        return "\(problem) from \(host)"
     }
 }
 
@@ -258,9 +300,13 @@ enum SearchRankingRequestValidator {
         }
 
         let normalizedStorefront = StorefrontCatalog.normalizedStorefrontCode(storefrontCode)
-        guard normalizedStorefront.utf8.count == 2,
-              normalizedStorefront.utf8.allSatisfy({ (97 ... 122).contains($0) }) else {
-            throw SearchRankingProviderError.invalidStorefront
+        // The list is empty when the app was started through a link to its
+        // executable. Then two letters have to be enough.
+        let isCountry = StorefrontCatalog.definitions.isEmpty
+            ? normalizedStorefront.wholeMatch(of: #/[a-z]{2}/#) != nil
+            : StorefrontCatalog.definitionsByCode[normalizedStorefront] != nil
+        guard isCountry else {
+            throw SearchRankingProviderError.invalidStorefront(storefrontCode)
         }
 
         guard (1 ... SearchRankingCrawl.fullKeywordRankingLimit).contains(limit) else {

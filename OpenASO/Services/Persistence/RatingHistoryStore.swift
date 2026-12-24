@@ -64,7 +64,8 @@ extension RatingHistoryRecord {
         self.ratingDate = ratingDate ?? LatestAppRating.ratingDateString(for: result.observedAt)
         identityKey = AppDailyRating.makeIdentityKey(appStoreID: appStoreID, storefront: storefront, ratingDate: self.ratingDate)
         ratingCount = result.ratingCount
-        averageRating = result.averageRating
+        // Apple's lookup says 0 for an app without ratings.
+        averageRating = result.ratingCount == 0 ? nil : result.averageRating
         oneStarRatingCount = result.ratingCounts?.oneStar
         twoStarRatingCount = result.ratingCounts?.twoStar
         threeStarRatingCount = result.ratingCounts?.threeStar
@@ -79,6 +80,22 @@ extension RatingHistoryRecord {
     }
 
     var scopeKey: String { LatestAppRating.makeIdentityKey(appStoreID: appStoreID, storefront: storefront) }
+
+    /// Older versions stored the average of the App Store page, which has one
+    /// decimal only, and 0 for an app without ratings. A day then looked as if
+    /// the average had changed.
+    var withExactAverage: RatingHistoryRecord {
+        var record = self
+        if ratingCount == 0 {
+            record.averageRating = nil
+        } else if source == .appStorePage {
+            record.averageRating = AppStoreRatingCounts(
+                oneStar: oneStarRatingCount, twoStar: twoStarRatingCount, threeStar: threeStarRatingCount,
+                fourStar: fourStarRatingCount, fiveStar: fiveStarRatingCount
+            ).average ?? averageRating
+        }
+        return record
+    }
 
     mutating func retainStarCounts(from previous: RatingHistoryRecord) {
         oneStarRatingCount = previous.oneStarRatingCount
@@ -305,6 +322,7 @@ enum RatingHistoryStore {
         }))
         return try chunks.flatMap(records)
             .filter { $0.observedAt >= from && $0.observedAt <= to }
+            .map(\.withExactAverage)
             .sorted(by: RecentOrder.observationDate.precedes)
     }
 
@@ -349,7 +367,11 @@ enum RatingHistoryStore {
 
         for ((observation, scope), archiveKey) in zip(zip(observations, scopes), archiveKeys) {
             var record = observation.record
-            if let previous = archives[archiveKey]?.record(for: record.exactKey) {
+            let previous = archives[archiveKey]?.record(for: record.exactKey)
+            let knownCount = previous?.ratingCount ?? latestUpdates[scope]?.ratingCount ?? latestByScope[scope]?.ratingCount
+            // A value without a rating count would hide the count that is known.
+            if record.ratingCount == nil, knownCount != nil { continue }
+            if let previous {
                 guard isOutdated(previous.observedAt, by: record) else { continue }
                 if !observation.replacesStarCounts { record.retainStarCounts(from: previous) }
             }

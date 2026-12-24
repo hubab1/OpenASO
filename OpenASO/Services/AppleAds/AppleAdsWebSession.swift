@@ -118,12 +118,8 @@ private func validatedAppleAdsWebData(
     switch result.response.statusCode {
     case 200 ..< 300:
         return result.data
-    case 404:
-        throw OpenASOError.appNotFound
-    case 429:
-        throw OpenASOError.rateLimited
     default:
-        throw OpenASOError.providerUnavailable("HTTP \(result.response.statusCode)")
+        throw OpenASOError.status(result.response.statusCode, from: request.url?.host())
     }
 }
 
@@ -909,12 +905,8 @@ struct AppleAdsCMPopularityClient {
             throw OpenASOError.providerUnavailable(
                 "Apple Ads does not support keyword popularity in \(storefrontDisplayName(for: storefrontCode))."
             )
-        case 404:
-            throw OpenASOError.appNotFound
-        case 429:
-            throw OpenASOError.rateLimited
         default:
-            throw OpenASOError.providerUnavailable("HTTP \(result.response.statusCode)")
+            throw OpenASOError.status(result.response.statusCode, from: request.url?.host())
         }
     }
 

@@ -39,12 +39,6 @@ struct AppStorefrontRatingRefreshOutcome: Sendable {
     }
 }
 
-struct ParsedAppStorefrontRating: Sendable, Equatable {
-    let ratingCount: Int?
-    let averageRating: Double?
-    let ratingCounts: AppStoreRatingCounts?
-}
-
 struct AppStoreRatingCounts: Sendable, Equatable, Hashable {
     let oneStar: Int?
     let twoStar: Int?
@@ -66,14 +60,16 @@ struct AppStoreRatingCounts: Sendable, Equatable, Hashable {
         self.fiveStar = fiveStar
     }
 
-    init?(appStoreDescendingCounts values: [Int]) {
-        guard values.count == 5 else { return nil }
+    /// The App Store page writes some counts as 902.0000000000001.
+    init?(appStoreDescendingCounts values: [Double]) {
+        let counts = values.map { Int(exactly: $0.rounded()) }
+        guard counts.count == 5, !counts.contains(nil) else { return nil }
         self.init(
-            oneStar: values[4],
-            twoStar: values[3],
-            threeStar: values[2],
-            fourStar: values[1],
-            fiveStar: values[0]
+            oneStar: counts[4],
+            twoStar: counts[3],
+            threeStar: counts[2],
+            fourStar: counts[1],
+            fiveStar: counts[0]
         )
     }
 
@@ -81,5 +77,14 @@ struct AppStoreRatingCounts: Sendable, Equatable, Hashable {
         let values = [oneStar, twoStar, threeStar, fourStar, fiveStar]
         guard values.contains(where: { $0 != nil }) else { return nil }
         return values.compactMap { $0 }.reduce(0, +)
+    }
+
+    /// The average with the five decimals of Apple's lookup, so both give the
+    /// same value. The App Store page itself rounds its average to one decimal.
+    var average: Double? {
+        guard let oneStar, let twoStar, let threeStar, let fourStar, let fiveStar,
+              let total, total > 0 else { return nil }
+        let stars = oneStar + 2 * twoStar + 3 * threeStar + 4 * fourStar + 5 * fiveStar
+        return (Double(stars) / Double(total) * 100_000).rounded() / 100_000
     }
 }

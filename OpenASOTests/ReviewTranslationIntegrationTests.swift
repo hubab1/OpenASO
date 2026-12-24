@@ -48,7 +48,7 @@ struct ReviewTranslationIntegrationTests {
             )
         })
 
-        _ = await service.refreshReviews(for: storeApp, storefronts: ["US"], in: modelContext)
+        try await refreshReviews(of: storeApp, storefront: "US", with: service, in: modelContext)
 
         let storedReview = try #require(try modelContext.fetch(FetchDescriptor<AppStorefrontReview>()).first)
         #expect(storedReview.reviewerName == "Maya Updated")
@@ -108,7 +108,7 @@ struct ReviewTranslationIntegrationTests {
             )
         })
 
-        _ = await service.refreshReviews(for: storeApp, storefronts: ["US"], in: modelContext)
+        try await refreshReviews(of: storeApp, storefront: "US", with: service, in: modelContext)
 
         let storedReview = try #require(try modelContext.fetch(FetchDescriptor<AppStorefrontReview>()).first)
         #expect(storedReview.title == "Still great")
@@ -154,7 +154,7 @@ struct ReviewTranslationIntegrationTests {
             )
         })
 
-        _ = await service.refreshReviews(for: storeApp, storefronts: ["FR"], in: modelContext)
+        try await refreshReviews(of: storeApp, storefront: "FR", with: service, in: modelContext)
 
         let storedReview = try #require(try modelContext.fetch(FetchDescriptor<AppStorefrontReview>()).first)
         #expect(storedReview.storefront == "fr")
@@ -202,6 +202,21 @@ struct ReviewTranslationIntegrationTests {
         let storedReview = try #require(try ModelContext(container).fetch(FetchDescriptor<AppStorefrontReview>()).first)
         #expect(storedReview.assumedLanguageCode == "fr")
         #expect(storedReview.assumedLanguageConfidence != nil)
+    }
+
+    private func refreshReviews(
+        of storeApp: StoreApp,
+        storefront: String,
+        with service: AppStorefrontReviewService,
+        in modelContext: ModelContext
+    ) async throws {
+        _ = try await service.fetchReviewPages(
+            appStoreID: storeApp.appStoreID,
+            storefront: storefront
+        ) { @MainActor reviews in
+            try service.upsert(reviews, storeApp: storeApp, in: modelContext) == reviews.count
+        }
+        try modelContext.save()
     }
 
     private static func makeStoreApp() -> StoreApp {

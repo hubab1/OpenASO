@@ -246,8 +246,9 @@ struct RankingRefreshCoordinatorTests {
             ],
             in: modelContext
         )
-        #expect(statuses[fixture.firstTrack.identityKey]?.rankingMessage?.contains("network") == true)
-        #expect(statuses[fixture.secondTrack.identityKey]?.rankingMessage?.contains("network") == true)
+        let message = OpenASOError.networkUnavailable.localizedDescription
+        #expect(statuses[fixture.firstTrack.identityKey]?.rankingMessage?.hasSuffix(message) == true)
+        #expect(statuses[fixture.secondTrack.identityKey]?.rankingMessage?.hasSuffix(message) == true)
         #expect(statuses[fixture.thirdTrack.identityKey]?.rankingMessage == nil)
 
         let snapshots = try modelContext.fetch(FetchDescriptor<TrackedKeywordDailyRanking>())

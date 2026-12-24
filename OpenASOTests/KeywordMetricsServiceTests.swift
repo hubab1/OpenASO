@@ -2348,7 +2348,8 @@ struct KeywordMetricsServiceTests {
         let progressUpdates = await progressRecorder.snapshot()
 
         #expect(outcomes.count == tracks.count)
-        #expect(outcomes.allSatisfy { $0.errorMessage?.contains("HTTP 503") == true })
+        let message = OpenASOError.serversFailed.localizedDescription
+        #expect(outcomes.allSatisfy { $0.errorMessage?.hasSuffix(message) == true })
         #expect(requestBodies.snapshot().count == 2)
         #expect(Set(requestBodies.snapshot().flatMap(\.storefronts)) == ["US", "GB"])
         #expect(progressUpdates.count == tracks.count + 1)

@@ -236,6 +236,23 @@ struct KeywordTargetingTests {
         #expect(absent.rankChanges.allSatisfy { $0.nativeRankImprovement == nil })
     }
 
+    /// The first ranks of a joined list are the App Store's own, the others are not.
+    @Test
+    func joinedListsAreNativeUpToTheLastAppOfThePage() async throws {
+        #expect(KeywordTargetingRanking(rank: 11, source: "appStoreWebFirst11", observedAt: .now, sampledResults: 50).isNative)
+        #expect(!KeywordTargetingRanking(rank: 12, source: "appStoreWebFirst11", observedAt: .now, sampledResults: 50).isNative)
+        #expect(!KeywordTargetingRanking(rank: nil, source: "appStoreWebFirst11", observedAt: .now, sampledResults: 50).isNative)
+
+        let fixture = try TargetingFixture()
+        defer { fixture.cleanup() }
+        fixture.state.value.withLock { $0.rank = nil; $0.competitorCount = 5; $0.rankingSource = .appStoreWebFirst(5) }
+        let native = try await fixture.service.auditKeywordTargeting(appStoreID: 123, keywords: ["voice notes"], rankingLimit: 1)
+        #expect(native.items.first?.competition?.score != nil)
+        fixture.state.value.withLock { $0.rankingSource = .appStoreWebFirst(4) }
+        let mixed = try await fixture.service.auditKeywordTargeting(appStoreID: 123, keywords: ["voice notes"], rankingLimit: 1)
+        #expect(mixed.items.first?.competition?.unavailableReason == "native_ranking_required")
+    }
+
     @Test
     func acquisitionEvidenceRequiresPeriodsAndRetainsCallerProvenance() async throws {
         let fixture = try TargetingFixture()

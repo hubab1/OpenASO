@@ -37,6 +37,7 @@ struct AppStoreWebRankingProviderTests {
         #expect(page.items.map(\.position) == [1, 2])
         #expect(page.items[0].name == "First App")
         #expect(page.items[0].bundleID == "com.example.first")
+        #expect(page.items[0].subtitle == "Plan things")
         #expect(page.items[0].sellerName == "Example Ltd")
         #expect(page.items[0].iconURLString == "https://example.com/icon/100x100bb.jpg")
         #expect(page.items[0].screenshotURLs == ["https://example.com/phone/1200x2400bb.jpg"])
@@ -44,8 +45,28 @@ struct AppStoreWebRankingProviderTests {
         #expect(page.items[0].ratingCount == 105_000)
         #expect(page.items[0].averageRating == 4.8)
         #expect(page.items[1].name == "Event App")
-        #expect(page.items[1].ratingCount == nil)
+        #expect(page.items[1].ratingCount == 2_400)
         #expect(page.items.allSatisfy { $0.platform == .iphone })
+    }
+
+    /// Apple answers with the United States when it doesn't know a country.
+    @Test(arguments: ["uk", "germny", "zz", "../us", ""])
+    func aTextThatIsNoCountryIsRefusedWithoutARequest(storefrontCode: String) async throws {
+        var requestCount = 0
+        let provider = AppStoreWebRankingProvider(httpClient: MockHTTPClient { request in
+            requestCount += 1
+            return (Self.orderedFixture, makeHTTPURLResponse(url: try #require(request.url), statusCode: 200))
+        })
+
+        let error = await #expect(throws: SearchRankingProviderError.self) {
+            _ = try await provider.search(
+                keyword: "budget planner", storefrontCode: storefrontCode, platform: .iphone, limit: 2
+            )
+        }
+
+        #expect(requestCount == 0)
+        #expect(error?.errorDescription == "“\(storefrontCode.uppercased())” isn't a country of the App Store. "
+            + "Remove the keyword and add it again with a country from the list.")
     }
 
     @Test
@@ -253,20 +274,6 @@ struct AppStoreWebRankingProviderTests {
                 makeHTTPURLResponse(url: url, statusCode: 200)
             )
         }
-        let incompleteShelfClient = MockHTTPClient { request in
-            let url = try #require(request.url)
-            return (
-                Self.incompleteShelfFixture,
-                makeHTTPURLResponse(url: url, statusCode: 200)
-            )
-        }
-        let mismatchedReferencesClient = MockHTTPClient { request in
-            let url = try #require(request.url)
-            return (
-                Self.mismatchedReferencesFixture,
-                makeHTTPURLResponse(url: url, statusCode: 200)
-            )
-        }
 
         await Self.expectResponseFailure(.authoritativeShelfMissing) {
             _ = try await AppStoreWebRankingProvider(httpClient: decoyClient).search(
@@ -292,22 +299,6 @@ struct AppStoreWebRankingProviderTests {
                 limit: 10
             )
         }
-        await Self.expectResponseFailure(.truncatedResults) {
-            _ = try await AppStoreWebRankingProvider(httpClient: incompleteShelfClient).search(
-                keyword: "notes",
-                storefrontCode: "us",
-                platform: .iphone,
-                limit: 2
-            )
-        }
-        await Self.expectResponseFailure(.pageShapeChanged) {
-            _ = try await AppStoreWebRankingProvider(httpClient: mismatchedReferencesClient).search(
-                keyword: "notes",
-                storefrontCode: "us",
-                platform: .iphone,
-                limit: 2
-            )
-        }
     }
 
     @Test
@@ -317,7 +308,7 @@ struct AppStoreWebRankingProviderTests {
             .httpStatus(503),
             .response(.decodingFailed),
             .response(.authoritativeShelfMissing),
-            .response(.truncatedResults),
+            .response(.pageShapeChanged),
             .response(.lookupHydrationIncomplete),
         ]
 
@@ -548,7 +539,7 @@ struct AppStoreWebRankingProviderTests {
     {"data":[{"intent":{"term":"budget planner","storefront":"gb","platform":"iphone","$kind":"SearchResultsPageIntent"},"data":{"$kind":"SearchResultsPage","shelves":[
       {"id":"recommendations","$kind":"Shelf","contentType":"searchResult","items":[{"$kind":"AppSearchResult","resultType":"content","lockup":{"adamId":"999","title":"Decoy App"}}]},
       {"id":"SearchResults.shelfId","$kind":"Shelf","contentType":"searchResult","items":[
-        {"$kind":"AppSearchResult","resultType":"content","lockup":{"adamId":"10","bundleId":"com.example.first","title":"First App","subtitle":"Plan things","developerName":"Example Ltd","rating":4.8,"ratingCount":"105000","icon":{"template":"https://example.com/icon/{w}x{h}{c}.{f}","width":1024,"height":1024},"screenshots":[{"artwork":[{"template":"https://example.com/phone/{w}x{h}{c}.{f}","width":1200,"height":2400}],"mediaPlatform":{"appPlatform":"phone"}},{"artwork":[{"template":"https://example.com/pad/{w}x{h}{c}.{f}","width":2048,"height":2732}],"mediaPlatform":{"appPlatform":"pad"}}]}},
+        {"$kind":"AppSearchResult","resultType":"content","lockup":{"adamId":"10","bundleId":"com.example.first","title":"First App","developerTagline":"Plan things","developerName":"Example Ltd","rating":4.8,"ratingCount":"105000","icon":{"template":"https://example.com/icon/{w}x{h}{c}.{f}","width":1024,"height":1024},"screenshots":[{"artwork":[{"template":"https://example.com/phone/{w}x{h}{c}.{f}","width":1200,"height":2400}],"mediaPlatform":{"appPlatform":"phone"}},{"artwork":[{"template":"https://example.com/pad/{w}x{h}{c}.{f}","width":2048,"height":2732}],"mediaPlatform":{"appPlatform":"pad"}}]}},
         {"$kind":"EditorialSearchResult","resultType":"editorial"},
         {"$kind":"AppSearchResult","resultType":"content","lockup":{"adamId":"10","title":"Duplicate Must Not Win"}},
         {"$kind":"AppEventSearchResult","resultType":"appEvent","lockup":{"adamId":20,"title":"Event App","ratingCount":"2.4K"}},
@@ -567,24 +558,6 @@ struct AppStoreWebRankingProviderTests {
     private static let changedItemFixture = Data("""
     <script id="serialized-server-data">
     {"data":[{"intent":{"term":"notes","storefront":"us","platform":"iphone","$kind":"SearchResultsPageIntent"},"data":{"$kind":"SearchResultsPage","shelves":[{"id":"SearchResults.shelfId","$kind":"Shelf","contentType":"searchResult","items":[{"$kind":"FutureSearchResult","resultType":"content","lockup":{"adamId":"10","title":"Unknown Shape"}}]}]}}]}
-    </script>
-    """.utf8)
-
-    private static let incompleteShelfFixture = Data("""
-    <script id="serialized-server-data">
-    {"data":[{"intent":{"term":"notes","storefront":"us","platform":"iphone","$kind":"SearchResultsPageIntent"},"data":{"$kind":"SearchResultsPage","nextPage":{"contentOffsetWithinResultsShelf":1},"shelves":[{"id":"SearchResults.shelfId","$kind":"Shelf","contentType":"searchResult","items":[{"$kind":"AppSearchResult","resultType":"content","lockup":{"adamId":"10","title":"First App"}}]}]}}]}
-    </script>
-    """.utf8)
-
-    private static let mismatchedReferencesFixture = Data("""
-    <script id="serialized-server-data">
-    {"data":[{"intent":{"term":"notes","storefront":"us","platform":"iphone","$kind":"SearchResultsPageIntent"},"data":{"$kind":"SearchResultsPage","nextPage":{"results":[
-      {"id":"10","type":"apps"},
-      {"id":"30","type":"apps"},
-      {"id":"20","type":"apps"}
-    ]},"shelves":[{"id":"SearchResults.shelfId","$kind":"Shelf","contentType":"searchResult","items":[
-      {"$kind":"AppSearchResult","resultType":"content","lockup":{"adamId":"30","title":"Unexpected First App"}}
-    ]}]}}]}
     </script>
     """.utf8)
 

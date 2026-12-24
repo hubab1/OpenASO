@@ -82,7 +82,7 @@ struct AppStoreWebMetadataProviderTests {
         #expect(metadata.name == "Flighty - Live Flight Tracker")
         #expect(metadata.subtitle == "World's Fastest Delay Alerts")
         #expect(metadata.sellerName == "Flighty LLC")
-        #expect(metadata.averageRating == 4.8)
+        #expect(metadata.averageRating == 4.77659)
         #expect(metadata.ratingCount == 126834)
         #expect(metadata.ratingCounts?.fiveStar == 109000)
         #expect(metadata.ratingCounts?.fourStar == 12000)

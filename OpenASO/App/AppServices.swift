@@ -276,7 +276,7 @@ final class AppServices {
                             storefrontCode: request.storefront,
                             in: modelContext
                         )
-                        if webMetadata.ratingCount != nil || webMetadata.averageRating != nil || webMetadata.ratingCounts != nil {
+                        if webMetadata.ratingCount != nil {
                             let result = AppStorefrontRatingResult(
                                 appStoreID: webMetadata.appStoreID,
                                 storefront: request.storefront,

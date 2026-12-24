@@ -29,9 +29,9 @@ final class ITunesSearchFallbackProvider: SearchRankingProvider {
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 20
 
-        let data = try await validatedData(for: request, using: httpClient)
+        let data = try await httpClient.searchData(for: request)
         guard let payloads = try? ITunesRankingSupport.decode(data) else {
-            throw OpenASOError.decodingFailed
+            throw SearchRankingProviderError.responseFailure(.decodingFailed)
         }
 
         let items = payloads.enumerated().map { index, payload in

@@ -81,6 +81,7 @@ final class AppStoreWebMetadataProvider: Sendable {
               let lockup = primaryLockup(in: pageData, appStoreID: appStoreID) else {
             throw OpenASOError.decodingFailed
         }
+        let ratingCounts = productRatingCounts(in: pageData)
 
         return AppStoreWebMetadata(
             appStoreID: appStoreID,
@@ -88,9 +89,9 @@ final class AppStoreWebMetadataProvider: Sendable {
             name: stringValue(pageData["title"]) ?? stringValue(lockup["title"]),
             subtitle: stringValue(lockup["subtitle"]) ?? stringValue(lockup["developerTagline"]),
             sellerName: stringValue(lockup["developerName"]) ?? stringValue(dictionary(lockup["developerAction"])?.value(forKey: "title")),
-            averageRating: doubleValue(lockup["rating"]) ?? productRatingValue(in: pageData, key: "ratingAverage"),
-            ratingCount: intValue(lockup["ratingCount"]) ?? productRatingCount(in: pageData),
-            ratingCounts: productRatingCounts(in: pageData),
+            averageRating: ratingCounts?.average,
+            ratingCount: ratingCounts?.total,
+            ratingCounts: ratingCounts,
             screenshotGroups: screenshotGroups(in: pageData)
         )
     }
@@ -201,26 +202,12 @@ final class AppStoreWebMetadataProvider: Sendable {
         return template
     }
 
-    private static func productRatingValue(in pageData: [String: Any], key: String) -> Double? {
-        guard let ratingsItem = productRatingsItem(in: pageData) else {
-            return nil
-        }
-        return doubleValue(ratingsItem[key])
-    }
-
-    private static func productRatingCount(in pageData: [String: Any]) -> Int? {
-        guard let ratingsItem = productRatingsItem(in: pageData) else {
-            return nil
-        }
-        return intValue(ratingsItem["totalNumberOfRatings"]) ?? intValue(ratingsItem["ratingCount"])
-    }
-
+    /// The page's own average has one decimal only, so it isn't read.
     private static func productRatingCounts(in pageData: [String: Any]) -> AppStoreRatingCounts? {
-        guard let ratingsItem = productRatingsItem(in: pageData),
-              let values = intArrayValue(ratingsItem["ratingCounts"]) else {
+        guard let values = productRatingsItem(in: pageData)?["ratingCounts"] as? [NSNumber] else {
             return nil
         }
-        return AppStoreRatingCounts(appStoreDescendingCounts: values)
+        return AppStoreRatingCounts(appStoreDescendingCounts: values.map(\.doubleValue))
     }
 
     private static func productRatingsItem(in pageData: [String: Any]) -> [String: Any]? {
@@ -303,27 +290,6 @@ final class AppStoreWebMetadataProvider: Sendable {
             return value.intValue
         case let value as String:
             return Int(value)
-        default:
-            return nil
-        }
-    }
-
-    private static func intArrayValue(_ value: Any?) -> [Int]? {
-        guard let values = value as? [Any] else {
-            return nil
-        }
-        let ints = values.compactMap(intValue)
-        return ints.count == values.count ? ints : nil
-    }
-
-    private static func doubleValue(_ value: Any?) -> Double? {
-        switch value {
-        case let value as Double:
-            return value
-        case let value as NSNumber:
-            return value.doubleValue
-        case let value as String:
-            return Double(value)
         default:
             return nil
         }

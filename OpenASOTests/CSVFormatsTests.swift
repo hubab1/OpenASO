@@ -9,7 +9,7 @@ struct CSVFormatsTests {
             appID: "123",
             platform: "iOS",
             keyword: "notes \"daily\"\nplanner",
-            storeDomain: "US",
+            storeDomain: "us",
             store: "United States",
             note: "line one\nline two, with comma",
             lastUpdate: "2026-05-04 10:00:00 +0000",
@@ -34,8 +34,14 @@ struct CSVFormatsTests {
         Test,123,iOS,US,United States,,,,,,,,
         """
 
-        #expect(throws: CSVError.missingColumn("Keyword")) {
+        #expect(throws: CSVError.missingColumns(found: [
+            "App Name", "App Id", "Platform", "Store Domain", "Store", "Note", "Last Update",
+            "Ranking", "Change", "Popularity", "Difficulty", "Apps in Ranking", "Tags"
+        ])) {
             _ = try TrackedKeywordCSVFormat.decode(csv)
+        }
+        #expect(throws: CSVError.noCountries) {
+            _ = try TrackedKeywordCSVFormat.decode("Keyword\nfocus\n")
         }
     }
 
@@ -79,7 +85,7 @@ struct CSVFormatsTests {
 
         #expect(decoded.count == 1)
         #expect(decoded[0].keyword == "focus")
-        #expect(decoded[0].storeDomain == "US")
+        #expect(decoded[0].storeDomain == "us")
         #expect(decoded[0].appID == "")
     }
 
@@ -94,7 +100,7 @@ struct CSVFormatsTests {
 
         #expect(decoded.count == 1)
         #expect(decoded[0].keyword == "focus")
-        #expect(decoded[0].storeDomain == "US")
+        #expect(decoded[0].storeDomain == "us")
         #expect(decoded[0].appID == "")
     }
 
@@ -110,7 +116,7 @@ struct CSVFormatsTests {
         #expect(decoded.count == 1)
         #expect(decoded[0].appID == "123")
         #expect(decoded[0].keyword == "focus")
-        #expect(decoded[0].storeDomain == "US")
+        #expect(decoded[0].storeDomain == "us")
     }
 
     @Test
@@ -125,7 +131,7 @@ struct CSVFormatsTests {
         #expect(decoded.count == 1)
         #expect(decoded[0].appID == "123")
         #expect(decoded[0].keyword == "focus")
-        #expect(decoded[0].storeDomain == "US")
+        #expect(decoded[0].storeDomain == "us")
     }
 
     @Test
@@ -185,7 +191,7 @@ struct CSVFormatsTests {
             appID: "123",
             platform: "iOS",
             keyword: "focus",
-            storeDomain: "US",
+            storeDomain: "us",
             store: "United States",
             note: "",
             lastUpdate: "",
@@ -201,6 +207,13 @@ struct CSVFormatsTests {
         let decoded = try TrackedKeywordCSVFormat.decode(csv)
 
         #expect(decoded == [row, row])
+    }
+
+    @Test
+    func keywordDecodeReturnsEmptyRowsForTheImporterToCount() throws {
+        let decoded = try TrackedKeywordCSVFormat.decode("Keyword,Country\nfocus,Germny\ntimer,Germany\n")
+
+        #expect(decoded == [TrackedKeywordCSVRow(keyword: "timer", storeDomain: "de"), TrackedKeywordCSVRow()])
     }
 
     @Test

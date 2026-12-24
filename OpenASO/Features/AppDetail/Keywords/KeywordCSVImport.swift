@@ -45,7 +45,7 @@ struct KeywordCSVImport: Sendable {
             if didAccess { url.stopAccessingSecurityScopedResource() }
         }
         let data = try Data(contentsOf: url)
-        let csv = String(decoding: data, as: UTF8.self)
+        let csv = TextFile.text(from: data)
         #if DEBUG
         print(TrackedKeywordCSVFormat.debugImportSummary(
             csv: csv,
