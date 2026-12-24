@@ -57,10 +57,7 @@ struct RootSidebarView: View {
             )
         }
         .sheet(isPresented: $isPresentingMCPServer) {
-            MCPServerSheet(
-                controller: services.mcpServerController,
-                settingsStore: services.settingsStore
-            )
+            MCPServerSheet()
         }
         .alert("Rename Folder", isPresented: $isPresentingRenameFolder) {
             TextField("Folder Name", text: $folderName)
@@ -652,18 +649,9 @@ private struct SidebarMCPServerButton: View {
     }
 
     private var helpText: String {
-        switch services.mcpServerController.state {
-        case .running(let endpointURL):
-            return "MCP server running at \(endpointURL.absoluteString)"
-        case .starting:
-            return "MCP server is starting"
-        case .stopping:
-            return "MCP server is stopping"
-        case .failed(let message):
-            return "MCP server failed: \(message)"
-        case .stopped:
-            return "Open MCP server controls"
-        }
+        let state = services.mcpServerController.state
+        if let failure = state.failure { return failure.message }
+        return state.isRunning ? state.title : "Connect Codex, Claude and other AI assistants"
     }
 }
 
@@ -698,63 +686,27 @@ extension SidebarRow where Accessory == EmptyView {
     }
 }
 
+/// Marks only an HTTP server that runs or failed. Most assistants don't need it, so "off" is nothing to worry about.
 private struct MCPServerStateAccessory: View {
     let state: OpenASOMCPServerController.State
 
     var body: some View {
-        Group {
-            if state.isBusy {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Image(systemName: systemImage)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(tint)
-            }
-        }
-        .frame(width: 16, height: 16)
-        .accessibilityLabel(accessibilityLabel)
-    }
-
-    private var systemImage: String {
         switch state {
         case .running:
-            return "circle.fill"
+            mark("circle.fill", style: .positive)
         case .failed:
-            return "exclamationmark.triangle.fill"
-        case .stopped:
-            return "circle"
-        case .starting, .stopping:
-            return "circle.dotted"
+            mark("exclamationmark.triangle.fill", style: .negative)
+        case .stopped, .starting, .stopping:
+            EmptyView()
         }
     }
 
-    private var tint: Color {
-        switch state {
-        case .running:
-            return .green
-        case .failed:
-            return .red
-        case .starting, .stopping:
-            return .orange
-        case .stopped:
-            return .secondary
-        }
-    }
-
-    private var accessibilityLabel: String {
-        switch state {
-        case .running:
-            return "MCP server running"
-        case .failed:
-            return "MCP server failed"
-        case .starting:
-            return "MCP server starting"
-        case .stopping:
-            return "MCP server stopping"
-        case .stopped:
-            return "MCP server stopped"
-        }
+    private func mark(_ systemImage: String, style: StatusStyle) -> some View {
+        Image(systemName: systemImage)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(style)
+            .frame(width: 16, height: 16)
+            .accessibilityLabel(state.title)
     }
 }
 
