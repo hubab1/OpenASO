@@ -9,10 +9,13 @@ struct ReviewReplyText: Equatable {
 
     var text: String
     private let sentText: String
+    /// Whether the same text can go out again, because Apple does not have it any more.
+    private let canRepeat: Bool
 
     /// - Parameter sentText: The answer that the review has already.
-    init(sentText: String?) {
+    init(sentText: String?, wasRemoved: Bool = false) {
         self.sentText = sentText ?? ""
+        canRepeat = wasRemoved
         text = self.sentText
     }
 
@@ -20,7 +23,7 @@ struct ReviewReplyText: Equatable {
 
     var hasChanges: Bool { Self.trimmed(text) != Self.trimmed(sentText) }
     var isTooLong: Bool { characterCount > Self.limit }
-    var canBeSent: Bool { hasChanges && characterCount > 0 && !isTooLong }
+    var canBeSent: Bool { (hasChanges || canRepeat) && characterCount > 0 && !isTooLong }
 
     /// Nil while the text is far from the limit.
     var countText: String? {

@@ -16,6 +16,9 @@ enum AppDetailManualRefreshScope: Equatable, Sendable {
     /// Only these keywords, by their IDs, without ratings and reviews.
     case keywords(Set<String>)
 
+    /// Ratings and new reviews of every country, without keywords.
+    static let ratingsOfAllCountries = countries(Set(StorefrontCatalog.definitions.map(\.code)))
+
     var includesRatingsAndReviews: Bool {
         if case .keywords = self { false } else { true }
     }

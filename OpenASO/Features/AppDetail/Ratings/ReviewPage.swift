@@ -55,8 +55,9 @@ extension ReviewPage {
             ? summary.totalCount > 0
             : stored.hasReviews(in: countryCodes)
         summary.hasAppStoreConnectReviews = stored.hasAppStoreConnectReviews
-        summary.reachesPublicLimit = try summary.totalCount > StoredReviews.publicLimit
-            && stored.reachesPublicLimit(in: filter.storefrontCode)
+        summary.reachesPublicLimit = try !stored.hasAppStoreConnectReviews && PublicReviewFeed.reachesLimit(
+            appStoreID: filter.appStoreID, storefront: filter.storefrontCode, in: modelContext
+        )
 
         return ReviewPage(
             reviews: try ReviewLanguages.shared.detect(in: rows.map(AppStoreReviewValue.init)),
@@ -69,10 +70,6 @@ extension ReviewPage {
 /// review twice: from the public App Store and from App Store Connect. Only the
 /// second one can be answered, so that one counts.
 private struct StoredReviews {
-    /// Apple's public list has 500 reviews of a country. A review that is
-    /// written during a download moves the others, so it can end a little earlier.
-    static let publicLimit = 450
-
     let appStoreID: Int64
     let modelContext: ModelContext
     let hasAppStoreConnectReviews: Bool
@@ -133,19 +130,6 @@ private struct StoredReviews {
         return try modelContext.hasAny(#Predicate { review in
             isShown.evaluate(review) && countryCodes.contains(review.storefront)
         })
-    }
-
-    /// - Parameter countryCode: Nil to look at every country.
-    func reachesPublicLimit(in countryCode: String?) throws -> Bool {
-        guard !hasAppStoreConnectReviews else { return false }
-        let codes = countryCode.map { [$0] } ?? StorefrontCatalog.definitions.map(\.code)
-        return try codes.contains { code in
-            let keys = StoredKeyRange(childrenOf: "\(appStoreID)::\(StorefrontCatalog.normalizedStorefrontCode(code))")
-            let (firstKey, endKey) = (keys.first, keys.end)
-            return try modelContext.fetchCount(FetchDescriptor<AppStorefrontReview>(predicate: #Predicate { review in
-                review.reviewKey >= firstKey && review.reviewKey < endKey
-            })) > Self.publicLimit
-        }
     }
 
     // MARK: - Filter

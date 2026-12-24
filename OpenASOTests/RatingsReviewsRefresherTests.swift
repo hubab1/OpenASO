@@ -181,6 +181,39 @@ struct RatingsReviewsRefresherTests {
         #expect(await store.reviewPages == ["us 1 page 1"])
     }
 
+    /// The first download, and one of many new reviews after everything was loaded.
+    @Test(arguments: [0, 60], 1...4)
+    func aDownloadThatWasStoppedIsCompletedLater(earlierCount: Int, stopsAtPage: Int) async throws {
+        let store = FakeAppStore(ratings: ["us": [1: 100]], reviews: ["us": [1: earlierCount]])
+        let fixture = try await RatingsRefreshFixture(store: store)
+        if earlierCount > 0 { try await fixture.refresh(.app) }
+        await store.setRatings(400, of: 1, in: "us")
+        await store.setReviews(280, of: 1, in: "us")
+        await store.resetCounts()
+
+        let task = Task { try await fixture.refresh(.app) }
+        try await waitUntil { await store.reviewPages.count >= stopsAtPage }
+        task.cancel()
+        _ = try? await task.value
+
+        try await fixture.refresh(.app)
+        #expect(try await fixture.reviews() == ["us": 280])
+        #expect(fixture.log.download(of: 1)?.reviews["us"]?.nextPage == nil)
+    }
+
+    @Test
+    func refreshingOnlyTheRatingsLeavesTheKeywordsAlone() async throws {
+        let store = FakeAppStore.apps(1...1)
+        let fixture = try await RatingsRefreshFixture(store: store)
+        let requests = try await fixture.requests(.ratingsOfAllCountries)
+        #expect(requests.count == 1)
+        #expect(requests.allSatisfy { $0.trackIdentityKeys.isEmpty })
+
+        try await fixture.refresh(.ratingsOfAllCountries)
+        #expect(try await fixture.ratings().count == Self.allCountries.count)
+        #expect(await store.searchCount == 0)
+    }
+
     @Test
     func theDownloadEndsWithTheTenthPage() async throws {
         let store = FakeAppStore(ratings: ["us": [1: 9_000]], reviews: ["us": [1: 700]])

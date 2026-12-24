@@ -229,7 +229,8 @@ private struct ReviewEmptyView: View {
         switch action {
         case .refresh:
             // App Store Connect sends the reviews of all countries at once.
-            let scope = isOwnApp ? .app : filter.storefrontCode.map(AppDetailManualRefreshScope.country) ?? .allCountries
+            let scope: AppDetailManualRefreshScope = isOwnApp
+                ? .app : filter.storefrontCode.map { .countries([$0]) } ?? .ratingsOfAllCountries
             refresh.start(scope, appStoreID: filter.appStoreID, workspace: .ratings, services: services)
         case .showAllCountries:
             options.storefrontCode = nil

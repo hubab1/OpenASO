@@ -31,6 +31,16 @@ enum PublicReviewFeed {
         return storefronts
     }
 
+    /// Whether older public reviews may be missing.
+    /// - Parameter storefront: Nil to look at every country.
+    static func reachesLimit(
+        appStoreID: Int64, storefront: String?, in modelContext: ModelContext
+    ) throws -> Bool {
+        guard let storefront else { return try !storefrontsAtLimit(appStoreID: appStoreID, in: modelContext).isEmpty }
+        let code = StorefrontCatalog.normalizedStorefrontCode(storefront)
+        return try reachesLastPage(from: "\(appStoreID)::\(code)::", to: "\(appStoreID)::\(code):;", in: modelContext)
+    }
+
     static func storedReviewCount(
         appStoreID: Int64, storefront: String, in modelContext: ModelContext
     ) throws -> Int {

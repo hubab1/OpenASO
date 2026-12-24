@@ -152,10 +152,11 @@ struct OwnReviewRefreshTests {
     }
 
     @Test
-    func aReplyThatWasJustSentIsNotTakenForRefused() async throws {
+    func aReplyOfTheLastDayIsNotTakenForRefused() async throws {
         let (account, fixture) = try await waitingReplies(1)
         let context = ModelContext(fixture.container)
-        try context.fetch(FetchDescriptor<AppStorefrontReview>()).forEach { $0.developerResponseModifiedAt = .now }
+        let thisMorning = Date.now.addingTimeInterval(-12 * 60 * 60)
+        try context.fetch(FetchDescriptor<AppStorefrontReview>()).forEach { $0.developerResponseModifiedAt = thisMorning }
         try context.save()
         await account.set(Self.reviews(4))
 

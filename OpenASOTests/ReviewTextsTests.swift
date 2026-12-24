@@ -121,6 +121,15 @@ struct ReviewReplyTextTests {
     }
 
     @Test
+    func aReplyThatAppleRemovedCanBeSentAgain() {
+        var reply = ReviewReplyText(sentText: "Thanks", wasRemoved: true)
+        #expect(reply.canBeSent)
+        #expect(!reply.hasChanges)
+        reply.text = ""
+        #expect(!reply.canBeSent)
+    }
+
+    @Test
     func theCountAppearsNearTheLimit() {
         var reply = ReviewReplyText(sentText: nil)
         reply.text = String(repeating: "a", count: 5_470)

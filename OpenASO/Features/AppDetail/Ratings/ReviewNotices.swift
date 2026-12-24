@@ -186,7 +186,7 @@ private struct ReviewTranslationNotice: View {
         if list.summary.reachesPublicLimit || canTranslateSeveral || translator.batch != nil {
             HStack(spacing: 12) {
                 if list.summary.reachesPublicLimit {
-                    Text("Apple shares only the newest 500 public reviews per country.")
+                    Text(PublicReviewFeed.limitText)
                         .captionText()
                         .fixedSize(horizontal: false, vertical: true)
                 }

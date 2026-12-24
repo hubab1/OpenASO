@@ -23,8 +23,9 @@ enum ReviewReplyState: String, Sendable {
 }
 
 extension AppStorefrontReview {
-    /// Right after an answer was sent, Apple's lists may not have it yet.
-    private static let sendingTime: TimeInterval = 60 * 60
+    /// The card promises that an answer appears within this time, so until then
+    /// it must not say that Apple refused it.
+    private static let sendingTime: TimeInterval = 24 * 60 * 60
 
     /// Call this when Apple sends the review without the answer that is stored.
     /// The text stays, so that the person can read it and send it again.
