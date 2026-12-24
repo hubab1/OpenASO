@@ -30,6 +30,16 @@ struct AllAppsContentTests {
         #expect(ranks == [[5, 3], [9, 7], [2, 4], [4], []])
     }
 
+    /// The database promises no order.
+    @Test func theMonthsOfAKeywordAreJoinedOldestFirst() {
+        func month(_ ages: Int...) -> [KeywordRankingCrawlSummary] {
+            ages.map { .sample("\($0) days", checkedAt: now.addingTimeInterval(TimeInterval(-$0) * 86_400)) }
+        }
+        let checks = AllAppsCheckReader.joined([month(40, 39), month(100), [], month(70, 69), month(3)])
+        #expect(checks.map(\.id) == ["100 days", "70 days", "69 days", "40 days", "39 days", "3 days"])
+        #expect(AllAppsCheckReader.joined([[], []]).isEmpty)
+    }
+
     /// The sidebar, this page and the page of the app must tell the same.
     @Test func theNumbersAreThoseOfTheAppsPage() async throws {
         try await save([

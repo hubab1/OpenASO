@@ -125,13 +125,15 @@ struct AllAppsCheckReader {
                 }
             }
         }
-        for (rank, checks) in ranks.joined() where !checks.isEmpty {
-            guard let known = found[rank] else {
-                found[rank] = checks
-                continue
-            }
-            // The months come in any order, but they never overlap.
-            found[rank] = checks[0].searchedAt < known[0].searchedAt ? checks + known : known + checks
+        for (rank, months) in Dictionary(grouping: ranks.joined(), by: \.0) {
+            found[rank] = Self.joined(months.map(\.1) + [found[rank] ?? []])
         }
+    }
+
+    /// The checks of several months, oldest first. The months come in any order, but they never overlap.
+    static func joined(_ months: [[KeywordRankingCrawlSummary]]) -> [KeywordRankingCrawlSummary] {
+        let months = months.filter { !$0.isEmpty }
+        guard months.count > 1 else { return months.first ?? [] }
+        return months.sorted { $0[0].searchedAt < $1[0].searchedAt }.flatMap(\.self)
     }
 }
