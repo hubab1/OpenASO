@@ -2807,13 +2807,10 @@ final class OpenASOMCPService: Sendable {
       }
     }
     appleAds.suggestions.sort {
-      let left = $0.popularity?.popularityScore ?? -1
-      let right = $1.popularity?.popularityScore ?? -1
-      if left != right { return left > right }
-      if $0.suggestionScore != $1.suggestionScore {
-        return ($0.suggestionScore ?? -1) > ($1.suggestionScore ?? -1)
-      }
-      return $0.keyword < $1.keyword
+      AppleAdsKeywordSuggester.isBetter(
+        .init(keyword: $0.keyword, suggestionScore: $0.suggestionScore), popularity: $0.popularity?.popularityScore,
+        than: .init(keyword: $1.keyword, suggestionScore: $1.suggestionScore), popularity: $1.popularity?.popularityScore
+      )
     }
     appleAds.notes.append("Suggestions are ordered by fresh market popularity, then contextual suggestion score. Use relevant above-floor terms as new seed_keyword values; use suggestionPages.nextOffset to explore another page. ranking_limit: 0 skips ranking searches during expansion.")
     // Put Apple's candidates inside the existing verification budget. Keep the
@@ -2878,6 +2875,7 @@ final class OpenASOMCPService: Sendable {
           let credentials = await appleAdsCredentialsProvider(), credentials.canVerify else {
       return ([], [], ["Apple Ads API credentials are unavailable; candidates use app metadata and optional website text."], [])
     }
+    let suggester = AppleAdsKeywordSuggester(api: api, credentials: credentials)
     var suggestions: [OpenASOMCPAppleAdsKeywordSuggestion] = []
     var errors: [OpenASOMCPKeywordSuggestionProviderError] = []
     var pages: [OpenASOMCPKeywordSuggestionPage] = []
@@ -2888,16 +2886,9 @@ final class OpenASOMCPService: Sendable {
     for storefront in storefronts.prefix(3) {
       try Task.checkCancellation()
       do {
-        let rows = try await Self.withRankingSearchTimeout(operationName: "Apple Ads suggestions") {
-          try await api.keywordSuggestions(
-            appStoreID: appStoreID,
-            countryOrRegion: storefront,
-            seedKeyword: seedKeyword,
-            limit: limit,
-            offset: offset,
-            using: credentials
-          )
-        }
+        let rows = try await suggester.keywords(
+          forApp: appStoreID, country: storefront, seedKeyword: seedKeyword, limit: limit, offset: offset
+        )
         try Task.checkCancellation()
         pages.append(.init(
           requestedStorefront: storefront, seedKeyword: seedKeyword, offset: offset,
@@ -2915,10 +2906,7 @@ final class OpenASOMCPService: Sendable {
         })
       } catch is CancellationError {
         throw CancellationError()
-      } catch let error as URLError where error.code == .cancelled {
-        throw CancellationError()
       } catch {
-        try Task.checkCancellation()
         errors.append(.init(storefront: storefront, error: OpenASOMCPErrorDTO(OpenASOError.map(error))))
       }
     }
@@ -3709,22 +3697,22 @@ extension OpenASOMCPService {
     limit: Int,
     websiteMarkdown: String? = nil
   ) async throws -> [KeywordSeed] {
-    let (text, appNameSeeds) = try await backgroundModelStore.read { modelContext in
+    let (text, appNamePhrases) = try await backgroundModelStore.read { modelContext in
       guard let storeApp = try Self.fetchStoreApp(appStoreID: appStoreID, in: modelContext) else {
         throw OpenASOError.appNotFound
       }
       return (
         try Self.keywordSeedText(storeApp: storeApp, storefronts: storefronts, in: modelContext),
-        Self.nameBasedKeywordSeeds(name: storeApp.name, subtitle: storeApp.subtitle)
+        KeywordPhrases.nameBasedPhrases(name: storeApp.name, subtitle: storeApp.subtitle)
       )
     }
 
-    let extracted = Self.extractKeywordSeeds(from: text)
-    let websiteExtracted = websiteMarkdown.map(Self.extractKeywordSeeds(from:)) ?? []
+    let extracted = KeywordPhrases.repeatedPhrases(in: text)
+    let websiteExtracted = websiteMarkdown.map(KeywordPhrases.repeatedPhrases(in:)) ?? []
     var seedsByKeyword: [String: KeywordSeed] = [:]
-    for seed in appNameSeeds {
-      seedsByKeyword[seed.keyword, default: KeywordSeed(keyword: seed.keyword, sources: [])].sources
-        .formUnion(seed.sources)
+    for phrase in appNamePhrases {
+      seedsByKeyword[phrase.text, default: KeywordSeed(keyword: phrase.text, sources: [])].sources
+        .insert(phrase.source.rawValue)
     }
     for keyword in extracted {
       seedsByKeyword[keyword, default: KeywordSeed(keyword: keyword, sources: [])].sources.insert(
@@ -4160,91 +4148,6 @@ extension OpenASOMCPService {
       storeApp.primaryGenreName,
       metadataText,
     ].compactMap { $0 }.joined(separator: " ")
-  }
-
-  fileprivate static func nameBasedKeywordSeeds(name: String, subtitle: String?) -> [KeywordSeed] {
-    var seeds: [KeywordSeed] = []
-    let cleanedName = normalizedKeyword(name.replacingOccurrences(of: "-", with: " "))
-    if !cleanedName.isEmpty {
-      seeds.append(KeywordSeed(keyword: cleanedName, sources: ["app_name"]))
-    }
-    if let subtitleKeyword = subtitle.map(normalizedKeyword), !subtitleKeyword.isEmpty {
-      seeds.append(KeywordSeed(keyword: subtitleKeyword, sources: ["subtitle"]))
-    }
-    let tokens = keywordTokens(from: [name, subtitle].compactMap { $0 }.joined(separator: " "))
-    for bigram in ngrams(tokens: tokens, size: 2).prefix(8) {
-      seeds.append(KeywordSeed(keyword: bigram, sources: ["app_name"]))
-    }
-    return seeds
-  }
-
-  fileprivate static func extractKeywordSeeds(from text: String) -> [String] {
-    let tokens = keywordTokens(from: text)
-    let phrases = ngrams(tokens: tokens, size: 2) + ngrams(tokens: tokens, size: 3)
-    var counts: [String: Int] = [:]
-    for phrase in phrases {
-      counts[phrase, default: 0] += 1
-    }
-    return
-      counts
-      .filter { isUsefulKeywordSeed($0.key, count: $0.value) }
-      .sorted {
-        if $0.value == $1.value { return $0.key < $1.key }
-        return $0.value > $1.value
-      }
-      .map(\.key)
-  }
-
-  private static let keywordIntentTerms: Set<String> = [
-    "block", "blocker", "blocking", "detox", "focus", "limit", "limits", "lock", "restrict",
-    "restriction", "schedule", "screen", "screentime", "time", "tracker", "web", "website",
-    "websites", "zeitlimit", "bildschirmzeit", "sperre", "sperren", "bloqueo", "bloquear",
-    "pantalla", "tiempo",
-  ]
-
-  fileprivate static func isUsefulKeywordSeed(_ phrase: String, count: Int) -> Bool {
-    let terms = phrase.split(separator: " ").map(String.init)
-    guard (2...4).contains(terms.count) else { return false }
-    if terms.contains(where: { keywordIntentTerms.contains($0) }) { return true }
-    if phrase.contains("ai") || phrase.contains("tracker") || phrase.contains("counter") {
-      return true
-    }
-    return count > 2
-  }
-
-  fileprivate static func keywordTokens(from text: String) -> [String] {
-    let stopwords: Set<String> = [
-      "the", "and", "for", "with", "your", "you", "our", "are", "this", "that", "from", "into",
-      "will",
-      "app", "apps", "get", "use", "using", "help", "helps", "any", "all", "new", "best", "less",
-      "more",
-      "have", "has", "but", "not", "can", "than", "then", "there", "their", "them", "was", "were",
-      "out", "just", "simply", "whether", "need", "ace", "achieve", "build", "conquer", "master",
-      "dein", "deine", "deinen", "deiner", "der", "die", "das", "und", "oder", "mit", "von", "zu",
-      "para", "por", "con", "las", "los", "una", "uno", "del",
-    ]
-    return
-      text
-      .lowercased()
-      .components(separatedBy: CharacterSet.alphanumerics.inverted)
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { $0.count > 1 && !stopwords.contains($0) && Int($0) == nil }
-  }
-
-  fileprivate static func ngrams(tokens: [String], size: Int) -> [String] {
-    guard tokens.count >= size else { return [] }
-    return (0...(tokens.count - size)).map { index in
-      tokens[index..<(index + size)].joined(separator: " ")
-    }
-  }
-
-  fileprivate static func normalizedKeyword(_ value: String) -> String {
-    value
-      .lowercased()
-      .components(separatedBy: CharacterSet.alphanumerics.inverted)
-      .filter { !$0.isEmpty }
-      .joined(separator: " ")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   fileprivate static func keywordConfidence(

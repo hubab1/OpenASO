@@ -12,8 +12,15 @@ extension StorefrontCatalog {
 
 /// A number for each country, such as its keywords, and the title above these numbers.
 struct CountryCounts: Equatable {
+    /// Such as "Keywords".
     let title: String
     let values: [String: Int]
+
+    /// "6 keywords"
+    func text(for code: String) -> String {
+        let plural = title.lowercased()
+        return DisplayText.count(values[code, default: 0], String(plural.dropLast()), plural)
+    }
 }
 
 /// The order of countries in all lists.
@@ -25,6 +32,14 @@ struct CountrySections: Equatable {
 
     var all: [StorefrontDefinition] { used + others }
 
+    /// The names in the language of the Mac. `Locale.current` has the language of the app, which is English.
+    private static let localNames = names(in: Locale.preferredLanguages.first ?? "en")
+
+    static func names(in language: String) -> [String: String] {
+        let locale = Locale(identifier: language)
+        return StorefrontCatalog.definitionsByCode.mapValues { locale.localizedString(forRegionCode: $0.code) ?? "" }
+    }
+
     /// - Parameters:
     ///   - pinned: Countries that stay on top, also when they don't match the search.
     ///   - excluded: Countries that are not in the list.
@@ -35,27 +50,48 @@ struct CountrySections: Equatable {
             return searchText.isEmpty
                 || pinned.contains(country.code)
                 || country.name.localizedStandardContains(searchText)
+                || Self.localNames[country.code, default: ""].localizedStandardContains(searchText)
                 || country.code.localizedCaseInsensitiveCompare(searchText) == .orderedSame
         }
         func isUsed(_ country: StorefrontDefinition) -> Bool {
             pinned.contains(country.code) || counts[country.code, default: 0] > 0
         }
-        /// Typing "ger" should find Germany before Algeria.
-        func startsWithSearch(_ country: StorefrontDefinition) -> Bool {
+        /// Typing "ger" should find Germany before Algeria, and "de" before Denmark.
+        func distance(_ country: StorefrontDefinition) -> Int {
+            if country.code.caseInsensitiveCompare(searchText) == .orderedSame { return 0 }
             let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .anchored]
-            return country.name.range(of: searchText, options: options) != nil
+            let startsWithSearch = [country.name, Self.localNames[country.code, default: ""]].contains {
+                $0.range(of: searchText, options: options) != nil
+            }
+            return startsWithSearch ? 1 : 2
         }
         func byName(_ first: StorefrontDefinition, _ second: StorefrontDefinition) -> Bool {
             first.name.localizedStandardCompare(second.name) == .orderedAscending
         }
         used = countries.filter(isUsed).sorted { first, second in
+            let isFirstPinned = pinned.contains(first.code)
+            guard isFirstPinned == pinned.contains(second.code) else { return isFirstPinned }
             let firstCount = counts[first.code, default: 0]
             let secondCount = counts[second.code, default: 0]
             return firstCount == secondCount ? byName(first, second) : firstCount > secondCount
         }
         others = countries.filter { !isUsed($0) }.sorted { first, second in
-            let firstStarts = startsWithSearch(first)
-            return firstStarts == startsWithSearch(second) ? byName(first, second) : firstStarts
+            let firstDistance = distance(first)
+            let secondDistance = distance(second)
+            return firstDistance == secondDistance ? byName(first, second) : firstDistance < secondDistance
+        }
+    }
+}
+
+extension CountrySections {
+    /// Countries in the order of all lists: the highest number first, then from A to Z.
+    static func sorted(_ codes: Set<String>, counts: [String: Int]) -> [String] {
+        let names = Dictionary(uniqueKeysWithValues: codes.map { ($0, StorefrontCatalog.country($0).name) })
+        return codes.sorted { first, second in
+            let firstCount = counts[first, default: 0]
+            let secondCount = counts[second, default: 0]
+            guard firstCount == secondCount else { return firstCount > secondCount }
+            return names[first, default: ""] < names[second, default: ""]
         }
     }
 }
@@ -319,23 +355,30 @@ private struct CountryRowButtonStyle: ButtonStyle {
 
 /// Countries with tick boxes. The ticked ones are on top when the list opens and during a search.
 struct CountryChecklist: View {
-    @Binding var selection: Set<String>
-    var counts: CountryCounts?
+    private let counts: CountryCounts?
+    private let device: AppPlatform?
+    @Binding private var selection: Set<String>
 
     @State private var searchText = ""
-    /// Follows the selection only when the list is sorted again anyway, so
-    /// that a row does not jump away when people tick it.
-    @State private var pinned: Set<String>
+    /// Sorted only at certain moments, so that a row does not jump away when people tick it.
+    @State private var countries: [StorefrontDefinition] = []
+    @State private var hasMatches = true
 
-    init(selection: Binding<Set<String>>, counts: CountryCounts? = nil) {
+    /// Everything that sorts the list again.
+    private struct Order: Equatable {
+        let searchText: String
+        let device: AppPlatform?
+        let hasCounts: Bool
+    }
+
+    /// - Parameter device: What the numbers belong to. Another device sorts the list again.
+    init(selection: Binding<Set<String>>, counts: CountryCounts? = nil, device: AppPlatform? = nil) {
         _selection = selection
         self.counts = counts
-        _pinned = State(initialValue: selection.wrappedValue)
+        self.device = device
     }
 
     var body: some View {
-        let sections = CountrySections(searchText: searchText, counts: counts?.values ?? [:], pinned: pinned)
-
         VStack(spacing: 8) {
             SearchField("Search countries", text: $searchText)
 
@@ -352,20 +395,13 @@ struct CountryChecklist: View {
                 Divider()
 
                 List {
-                    ForEach(sections.all) { country in
-                        Toggle(isOn: $selection[contains: country.code]) {
-                            HStack {
-                                CountryLabel(code: country.code)
-                                Spacer()
-                                if let counts {
-                                    Text(counts.values[country.code, default: 0].formatted())
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .contentShape(.rect)
-                        }
-                        .listRowSeparatorTint(.secondary.opacity(0.2))
+                    ForEach(countries) { country in
+                        CountryChecklistRow(country: country, counts: counts, isOn: $selection[contains: country.code])
+                    }
+                    if !hasMatches {
+                        Text("No country matches “\(searchText)”.")
+                            .captionText()
+                            .listRowSeparator(.hidden)
                     }
                 }
                 .listStyle(.plain)
@@ -373,7 +409,38 @@ struct CountryChecklist: View {
             }
             .inputBox()
         }
-        .onChange(of: searchText) { pinned = selection }
+        .onChange(
+            of: Order(searchText: searchText, device: device, hasCounts: counts?.values.isEmpty == false), initial: true
+        ) {
+            let sections = CountrySections(searchText: searchText, counts: counts?.values ?? [:], pinned: selection)
+            countries = sections.all
+            hasMatches = CountrySections(searchText: searchText).all.isEmpty == false
+        }
+    }
+}
+
+private struct CountryChecklistRow: View {
+    let country: StorefrontDefinition
+    let counts: CountryCounts?
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            HStack {
+                CountryLabel(code: country.code)
+                Spacer()
+                if let counts {
+                    let count = counts.values[country.code, default: 0]
+                    Text(count.formatted())
+                        .monospacedDigit()
+                        .foregroundStyle(count == 0 ? .secondary : .primary)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .accessibilityLabel([country.name, counts?.text(for: country.code)].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .listRowSeparatorTint(.secondary.opacity(0.2))
     }
 }
 

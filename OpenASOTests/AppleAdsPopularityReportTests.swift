@@ -23,10 +23,10 @@ struct AppleAdsPopularityReportTests {
     }
 
     @Test
-    func termsAreReadFromCommasAndLinesInOneSpelling() {
-        let text = " Meeting  Notes, voice\trecorder\nmeeting notes\r\n,, AI Notetaker"
+    func termsAreReadFromCommasTabsAndLinesInOneSpelling() {
+        let text = " Meeting  Notes, voice   recorder\nmeeting notes\r\n,, AI Notetaker\tDictation"
 
-        #expect(AppleAdsPopularityQuery.terms(in: text) == ["meeting notes", "voice recorder", "ai notetaker"])
+        #expect(AppleAdsPopularityQuery.terms(in: text) == ["meeting notes", "voice recorder", "ai notetaker", "dictation"])
         #expect(AppleAdsPopularityQuery.terms(in: " \n , ").isEmpty)
     }
 

@@ -66,7 +66,7 @@ final class KeywordSuggestionService: Sendable {
         return try Self.suggestions(for: request, now: now(), in: modelContext)
     }
 
-    private static func trackedKeywords(for appStoreID: Int64, in modelContext: ModelContext) throws -> [TrackedAppKeyword] {
+    static func trackedKeywords(for appStoreID: Int64, in modelContext: ModelContext) throws -> [TrackedAppKeyword] {
         let targetAppStoreID = appStoreID
         let descriptor = FetchDescriptor<TrackedAppKeyword>(
             predicate: #Predicate { keyword in
@@ -85,7 +85,10 @@ final class KeywordSuggestionService: Sendable {
         let targetAppStoreID = request.appStoreID
         let maximumCutoffDate = now.addingTimeInterval(-maximumSuggestionAge)
         let strongCutoffDate = now.addingTimeInterval(-strongSuggestionAge)
-        let targetItems = try rankedItems(of: targetAppStoreID, since: maximumCutoffDate, in: modelContext)
+        let queryKeys = try request.market.map { try Self.queryKeys(of: $0, in: modelContext) }
+        let targetItems = try rankedItems(
+            of: targetAppStoreID, queryKeys: queryKeys, since: maximumCutoffDate, in: modelContext
+        )
 
         for item in targetItems.prefix(Self.targetItemFetchLimit) {
             guard let query = KeywordQuery.components(from: item.queryKey) else { continue }
@@ -176,15 +179,18 @@ final class KeywordSuggestionService: Sendable {
     }
 
     /// The places of one app in every stored search, newest search first.
-    /// Looks through all lists, so it expands them in batches and leaves the
-    /// app names on disk.
+    /// Can look through all lists, so it expands them in batches and leaves
+    /// the app names on disk.
+    /// - Parameter queryKeys: The queries to look through, nil for all of them.
     private static func rankedItems(
         of appStoreID: Int64,
+        queryKeys: [String]?,
         since cutoffDate: Date,
         in modelContext: ModelContext
     ) throws -> [RankedItem] {
         var items: [RankedItem] = []
-        for chunkKeys in try RankingResultStore.chunkKeys(since: cutoffDate, in: modelContext).batches(of: 500) {
+        let allChunkKeys = try RankingResultStore.chunkKeys(queryKeys: queryKeys, since: cutoffDate, in: modelContext)
+        for chunkKeys in allChunkKeys.batches(of: 500) {
             try Task.checkCancellation()
             items += try RankingResultStore.packedLists(chunkKeys: chunkKeys, in: modelContext).concurrentMap { packed in
                 let lists = try packed.expanded()
@@ -245,6 +251,8 @@ private struct RankedItem: Sendable {
 
 struct KeywordSuggestionRequest: Sendable {
     let appStoreID: Int64
+    /// Only searches in this country and on this device. Nil for all of them.
+    let market: KeywordMarket?
     let trackedIdentityKeys: Set<String>
     let trackedQueryKeys: Set<String>
     let trackedAppStoreIDs: Set<Int64>
@@ -256,9 +264,19 @@ struct KeywordSuggestionRequest: Sendable {
         trackedAppStoreIDs: Set<Int64> = []
     ) {
         self.appStoreID = appStoreID
+        self.market = nil
         self.trackedIdentityKeys = trackedIdentityKeys
         self.trackedQueryKeys = trackedQueryKeys
         self.trackedAppStoreIDs = trackedAppStoreIDs
+    }
+
+    /// Asks for keywords only, not for other apps.
+    init(market: KeywordMarket, trackedIdentityKeys: Set<String>) {
+        self.appStoreID = market.appStoreID
+        self.market = market
+        self.trackedIdentityKeys = trackedIdentityKeys
+        self.trackedQueryKeys = []
+        self.trackedAppStoreIDs = []
     }
 }
 
@@ -339,6 +357,7 @@ struct SuggestedApp: Identifiable, Hashable, Sendable {
 
 private struct KeywordSuggestionCacheKey: Hashable, Sendable {
     let appStoreID: Int64
+    let market: KeywordMarket?
     let trackedIdentitySignature: String
     let trackedQuerySignature: String
     let trackedAppSignature: String
@@ -347,6 +366,7 @@ private struct KeywordSuggestionCacheKey: Hashable, Sendable {
 
     init(request: KeywordSuggestionRequest, watermark: Date?) {
         self.appStoreID = request.appStoreID
+        self.market = request.market
         self.trackedIdentitySignature = request.trackedIdentityKeys.sorted().joined(separator: "|")
         self.trackedQuerySignature = request.trackedQueryKeys.sorted().joined(separator: "|")
         self.trackedAppSignature = request.trackedAppStoreIDs.sorted().map(String.init).joined(separator: "|")

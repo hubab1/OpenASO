@@ -260,10 +260,20 @@ enum RankingResultStore {
     }
 
     /// The keys of all periods with searches since `cutoff`.
-    static func chunkKeys(since cutoff: Date, in context: ModelContext) throws -> [String] {
-        var descriptor = FetchDescriptor<RankingResultChunk>(predicate: #Predicate { $0.lastObservedAt >= cutoff })
-        descriptor.propertiesToFetch = [\.identityKey]
-        return try reader(for: context).fetch(descriptor).map(\.identityKey)
+    /// - Parameter queryKeys: Nil for all queries.
+    static func chunkKeys(
+        queryKeys: [String]? = nil, since cutoff: Date, in context: ModelContext
+    ) throws -> [String] {
+        let context = reader(for: context)
+        func keys(where isIncluded: Predicate<RankingResultChunk>) throws -> [String] {
+            var descriptor = FetchDescriptor(predicate: isIncluded)
+            descriptor.propertiesToFetch = [\.identityKey]
+            return try context.fetch(descriptor).map(\.identityKey)
+        }
+        guard let queryKeys else { return try keys(where: #Predicate { $0.lastObservedAt >= cutoff }) }
+        return try queryKeys.batches(of: fetchBatchSize).flatMap { batch in
+            try keys(where: #Predicate { batch.contains($0.queryKey) && $0.lastObservedAt >= cutoff })
+        }
     }
 
     /// Packed lists of whole periods. Leaves the app names on disk.

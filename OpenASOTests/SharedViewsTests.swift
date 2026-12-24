@@ -47,6 +47,26 @@ struct CountrySectionsTests {
     }
 
     @Test
+    func pinnedCountriesStayAboveCountriesWithKeywords() {
+        let sections = CountrySections(counts: ["us": 15, "de": 6], pinned: ["al", "de"])
+
+        #expect(sections.used.map(\.code) == ["de", "al", "us"])
+    }
+
+    @Test
+    func countriesHaveTheirNameInTheLanguageOfTheMac() {
+        #expect(CountrySections.names(in: "de-DE")["de"] == "Deutschland")
+        #expect(CountrySections.names(in: "de-DE")["se"] == "Schweden")
+    }
+
+    @Test
+    func aCodeFindsItsCountryFirst() {
+        #expect(CountrySections(searchText: "de").all.first?.code == "de")
+        #expect(CountryCounts(title: "Keywords", values: ["de": 1]).text(for: "de") == "1 keyword")
+        #expect(CountryCounts(title: "Keywords", values: ["de": 1]).text(for: "fr") == "0 keywords")
+    }
+
+    @Test
     func unknownCodesStillGetAName() {
         #expect(StorefrontCatalog.country("US").name == "United States")
         #expect(StorefrontCatalog.country("aq").name == Locale.current.localizedString(forRegionCode: "aq"))
@@ -61,6 +81,18 @@ struct KeywordListTests {
 
         #expect(KeywordList.keywords(in: text) == ["meeting notes", "ai notetaker", "voice memo"])
         #expect(KeywordList.keywords(in: " \n, ") == [])
+    }
+
+    @Test
+    func tabsSeparateKeywordsAndSpacesAreCleanedUp() {
+        #expect(KeywordList.keywords(in: "ai  notes\tvoice\u{00A0}memo \t") == ["ai notes", "voice memo"])
+    }
+
+    @Test
+    func onlyTheCaseIsIgnored() {
+        #expect(KeywordList.keywords(in: "Café, cafe, CAFÉ, cafe\u{301}") == ["Café", "cafe"])
+        // The database compares bytes.
+        #expect(KeywordList.keywords(in: "cafe\u{301}").first.map { Array($0.utf8) } == Array("caf\u{E9}".utf8))
     }
 
     @Test

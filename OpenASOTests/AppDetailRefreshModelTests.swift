@@ -94,6 +94,106 @@ struct AppDetailRefreshModelTests {
         #expect(try await terms(ofApp: 1) == ["budget de", "budget us"])
     }
 
+    /// The whole way from the text in the sheet to the database.
+    @Test
+    func typedKeywordsGoToTheAppOfTheSheetWhileAnotherOneIsRefreshed() async throws {
+        try await addApps([1, 2])
+        model.start(.app, appStoreID: 1, workspace: .keywords, services: services)
+        await network.waitUntilUsed()
+
+        let sheet = try await makeSheet(app: 2)
+        sheet.text = "budget\nsavings, Budget"
+        sheet.countries = ["us", "de"]
+        #expect(sheet.plan.newCount == 4)
+        #expect(await sheet.add(services: services)?.count == 4)
+        #expect(model.isRefreshing)
+        #expect(try await terms(ofApp: 2) == ["budget de", "budget us", "savings de", "savings us"])
+        #expect(try await terms(ofApp: 1).isEmpty)
+
+        model.stop()
+        await network.resume()
+        try await eventually { !model.isBusy(services) }
+        #expect(try await terms(ofApp: 2).count == 4)
+        #expect(try await terms(ofApp: 1).isEmpty)
+    }
+
+    @Test(arguments: ["one", "one,two , THREE", "Café\tcafe\ncafe\u{301}", "two  words\n two words ", "one\nnew"])
+    func theSheetAddsAsManyKeywordsAsItSays(text: String) async throws {
+        try await addApps([1])
+        let sheet = try await makeSheet(app: 1)
+        sheet.text = "ONE, three, caf\u{E9}"
+        sheet.countries = ["us", "gb"]
+        #expect(await sheet.add(services: services)?.count == 6)
+
+        let next = try await makeSheet(app: 1)
+        next.text = text
+        next.countries = ["us", "gb", "de"]
+        let announcedCount = next.plan.newCount
+        #expect(await next.add(services: services)?.count == announcedCount)
+
+        let last = try await makeSheet(app: 1)
+        last.text = text
+        last.countries = ["us", "gb", "de"]
+        #expect(last.plan.newCount == 0)
+        #expect(!last.plan.canAdd)
+        await network.resume()
+    }
+
+    @Test
+    func aFailedSaveKeepsTheText() async throws {
+        let app = AppDetailRefreshAppSnapshot(
+            appStoreID: 9, bundleID: nil, name: "Gone", subtitle: nil, sellerName: nil, defaultPlatform: .iphone
+        )
+        let sheet = AddKeywordsModel(
+            app: app, workspace: services.keywordWorkspaces.workspace(for: 9), refresh: model, keywords: [], country: "us"
+        )
+        sheet.update(rows: [])
+        sheet.text = "budget"
+
+        #expect(await sheet.add(services: services) == nil)
+        #expect(sheet.failure != nil)
+        #expect(!sheet.isSaving)
+        #expect(sheet.text == "budget")
+    }
+
+    @Test
+    func theSheetTicksACountryOnlyOnce() async throws {
+        try await addApps([1])
+        let sheet = try await makeSheet(app: 1)
+        #expect(sheet.countries.count == 1)
+        sheet.countries = []
+        sheet.update(rows: [])
+        #expect(sheet.countries.isEmpty)
+    }
+
+    @Test
+    func closingAsksOnlyAfterTyping() async throws {
+        try await addApps([1])
+        let sheet = try await makeSheet(app: 1, keywords: ["a", "b", "c", "d"])
+        #expect(sheet.plan.keywords.count == 4)
+        #expect(!sheet.asksBeforeClosing)
+        sheet.text += "\ne"
+        #expect(sheet.asksBeforeClosing)
+        sheet.text = "a, b, c"
+        #expect(!sheet.asksBeforeClosing)
+    }
+
+    @Test
+    func newKeywordsAreMadeVisible() {
+        let options = AppDetailOptions()
+        options.workspaceView = .ratings
+        options.storefrontCode = "de"
+        options.searchText = "notes"
+        options.show([track("us")])
+        #expect(options.workspaceView == .keywords)
+        #expect(options.storefrontCode == nil)
+        #expect(options.searchText.isEmpty)
+
+        options.storefrontCode = "de"
+        options.show([track("us"), track("de")])
+        #expect(options.storefrontCode == "de")
+    }
+
     @Test
     func newKeywordsAreCheckedAndKeepTheReasonOfAFailure() async throws {
         try await addApps([1, 2])
@@ -111,6 +211,23 @@ struct AppDetailRefreshModelTests {
     }
 
     // MARK: - Helpers
+
+    private func makeSheet(app appStoreID: Int64, keywords: [String] = []) async throws -> AddKeywordsModel {
+        let workspace = services.keywordWorkspaces.workspace(for: appStoreID)
+        await workspace.reload()
+        let sheet = AddKeywordsModel(
+            app: try await app(appStoreID), workspace: workspace, refresh: model, keywords: keywords, country: nil
+        )
+        sheet.update(rows: workspace.rows)
+        return sheet
+    }
+
+    private func track(_ country: String) -> KeywordTrackSnapshot {
+        KeywordTrackSnapshot(
+            identityKey: country, appStoreID: 1, queryKey: country, term: "notes", storefront: country, platform: .iphone,
+            rankingAppCount: nil, lastRefreshAt: nil, notes: "", statusMessage: nil, createdAt: .now
+        )
+    }
 
     private func addApps(_ appStoreIDs: [Int64]) async throws {
         try await modelStore.write { modelContext in
