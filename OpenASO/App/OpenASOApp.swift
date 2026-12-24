@@ -119,7 +119,9 @@ struct OpenASOApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("OpenASO") {
+        // Without an ID, SwiftUI saves the size of the window and the sidebar under a name that is different
+        // at every start, so both were forgotten.
+        WindowGroup("OpenASO", id: "main") {
             switch startupState {
             case .preparing:
                 StoragePreparationView(progress: preparationProgress)
@@ -136,7 +138,7 @@ struct OpenASOApp: App {
                                 isEnabled: services.settingsStore.isAutomaticRefreshEnabled
                             )
                         }
-                        services.analyticsService.capture(.appLaunched())
+                        services.analyticsService.captureLaunch()
                         launchAlert = await Self.seedStorefrontCatalogIfNeeded(using: services)
                     }
                     .alert(item: $launchAlert) { alert in
@@ -241,7 +243,7 @@ private struct StoragePreparationView: View {
             case .waitingForClients:
                 ProgressView("Waiting for another OpenASO process to finish preparing the database…")
             case .opening, .ready:
-                ProgressView("Opening your workspace…")
+                DelayedProgressView(title: "Opening your workspace…")
             }
         }
         .padding(32)

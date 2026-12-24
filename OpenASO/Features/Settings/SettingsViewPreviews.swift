@@ -1,45 +1,25 @@
 import SwiftUI
 
 #if DEBUG
-#Preview("Apple Ads Settings") {
-    NavigationStack {
-        SettingsView()
-    }
-    .previewAppDependencies()
-    .frame(width: 540, height: 760)
+#Preview("Settings") {
+    SettingsView()
+        .previewAppDependencies()
 }
 
-#Preview("Apple Ads Settings - Connected") {
-    NavigationStack {
-        SettingsView(initialConnectionState: .connected(updatedAt: .now))
-    }
-    .previewAppDependencies()
-    .frame(width: 540, height: 760)
-}
+#Preview("Web Access") {
+    let expired = AppleAdsWebAccess(state: .expiredSession)
+    let choosesApp = AppleAdsWebAccess(state: .noLinkedApps)
+    let failed = AppleAdsWebAccess(state: .apiIssue(ErrorText(
+        "Apple Ads didn't answer as expected. Try again later or choose another one of your own apps.",
+        details: "Apple Ads returned HTTP 500."
+    )))
 
-#Preview("Apple Ads Settings - Expired") {
-    NavigationStack {
-        SettingsView(
-            initialConnectionState: .expiredSession("Apple Ads asked for sign-in again. Refresh the session to continue.")
-        )
+    SettingsPage {
+        Section { AppleAdsWebAccessStatusRows(access: expired, hasKey: true) }
+        Section { AppleAdsWebAccessStatusRows(access: choosesApp, hasKey: false) }
+        Section { AppleAdsWebAccessStatusRows(access: failed, hasKey: false) }
     }
     .previewAppDependencies()
-    .frame(width: 540, height: 760)
-}
-
-#Preview("Apple Ads Settings - No Linked Apps") {
-    NavigationStack {
-        SettingsView(initialConnectionState: .noLinkedApps)
-    }
-    .previewAppDependencies()
-    .frame(width: 540, height: 760)
-}
-
-#Preview("Apple Ads Settings - API Issue") {
-    NavigationStack {
-        SettingsView(initialConnectionState: .apiIssue("Apple Ads returned HTTP 500. Try again shortly."))
-    }
-    .previewAppDependencies()
-    .frame(width: 540, height: 760)
+    .frame(width: 600)
 }
 #endif

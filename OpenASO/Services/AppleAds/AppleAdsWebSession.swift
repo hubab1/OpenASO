@@ -37,10 +37,26 @@ struct AppleAdsWebSession: Codable, Equatable, Sendable {
 }
 
 struct AppleAdsWebSessionExpiredError: LocalizedError, Equatable, Sendable {
-    static let message = "Apple Ads web session expired. Refresh it in Settings."
+    static let message = "Your sign-in for Web Access has expired. Sign in again in Settings."
 
     var errorDescription: String? {
         Self.message
+    }
+}
+
+/// Apple Ads named no app of the account, so a person has to choose one.
+struct AppleAdsAppMissingError: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        "Apple Ads named no app of this account. Choose one of your own apps in Settings."
+    }
+}
+
+/// Apple Ads accepted the sign-in, but has no value even for a common keyword.
+struct AppleAdsPopularityMissingError: LocalizedError, Equatable, Sendable {
+    let keyword: String
+
+    var errorDescription: String? {
+        "Apple Ads has no popularity for “\(keyword)”."
     }
 }
 
@@ -118,19 +134,18 @@ private func validatedAppleAdsWebData(
     switch result.response.statusCode {
     case 200 ..< 300:
         return result.data
-    case 404:
-        throw OpenASOError.appNotFound
-    case 429:
-        throw OpenASOError.rateLimited
     default:
-        throw OpenASOError.providerUnavailable("HTTP \(result.response.statusCode)")
+        throw OpenASOError.status(result.response.statusCode, from: request.url?.host())
     }
 }
 
 private func shouldStopAppleAdsWebFallback(for error: Error) -> Bool {
-    error is AppleAdsWebSessionExpiredError
+    let code = (error as? URLError)?.code
+    // Without internet every address fails, and the search would end with "no app found".
+    return error is AppleAdsWebSessionExpiredError
         || error is CancellationError
-        || (error as? URLError)?.code == .cancelled
+        || code == .cancelled
+        || code == .notConnectedToInternet
 }
 
 struct AppleAdsWebLoginCredentials: Codable, Equatable, Sendable {
@@ -165,10 +180,13 @@ final class AppleAdsWebSessionStore {
     private let keychain: any KeychainService
     private let keychainService: String
     private let reconnectRequiredDefaultsKey: String
+    private let lastCheckedAtDefaultsKey: String
     private static let sessionAccount = "web-session"
 
     private(set) var session: AppleAdsWebSession?
     private(set) var requiresReconnect: Bool
+    /// When Apple Ads last answered with this sign-in.
+    private(set) var lastCheckedAt: Date?
     private var shouldRetryTransientRead: Bool
 
     init(
@@ -184,6 +202,7 @@ final class AppleAdsWebSessionStore {
         self.keychain = keychain
         self.keychainService = keychainService
         self.reconnectRequiredDefaultsKey = reconnectRequiredDefaultsKey
+        lastCheckedAtDefaultsKey = "appleAds.webSession.lastCheckedAt.\(namespace.bundleIdentifier)"
         if keychainItemPresence.contains(service: keychainService, account: Self.sessionAccount) {
             let state = Self.readState(
                 service: keychainService,
@@ -197,6 +216,7 @@ final class AppleAdsWebSessionStore {
             shouldRetryTransientRead = false
         }
         requiresReconnect = defaults.bool(forKey: reconnectRequiredDefaultsKey)
+        lastCheckedAt = defaults.object(forKey: lastCheckedAtDefaultsKey) as? Date
     }
 
     var hasSession: Bool {
@@ -231,9 +251,10 @@ final class AppleAdsWebSessionStore {
             keychainItemPresence.markPresent(service: keychainService, account: Self.sessionAccount)
             self.session = session
             setReconnectRequired(false)
+            setLastCheckedAt(nil)
             shouldRetryTransientRead = false
         } catch {
-            throw OpenASOError.providerUnavailable("Could not save Apple Ads web session to Keychain.")
+            throw OpenASOError.providerUnavailable("Your Keychain didn't accept the sign-in. Unlock it and try again.")
         }
     }
 
@@ -251,11 +272,16 @@ final class AppleAdsWebSessionStore {
         setReconnectRequired(false)
     }
 
+    func recordCheck(at date: Date = .now) {
+        setLastCheckedAt(date)
+    }
+
     func clear() {
         keychain.delete(service: keychainService, account: Self.sessionAccount)
         keychainItemPresence.markAbsent(service: keychainService, account: Self.sessionAccount)
         session = nil
         setReconnectRequired(false)
+        setLastCheckedAt(nil)
         shouldRetryTransientRead = false
     }
 
@@ -266,6 +292,11 @@ final class AppleAdsWebSessionStore {
             defaults.removeObject(forKey: reconnectRequiredDefaultsKey)
         }
         requiresReconnect = isRequired
+    }
+
+    private func setLastCheckedAt(_ date: Date?) {
+        defaults.set(date, forKey: lastCheckedAtDefaultsKey)
+        lastCheckedAt = date
     }
 
     private static func readState(
@@ -359,11 +390,11 @@ final class AppleAdsWebSessionManager {
 
     func validateSession(adamId: Int64? = nil, keyword: String = "workout") async throws -> Int {
         guard let session = sessionStore.recoverSessionIfNeeded(), session.isComplete else {
-            throw OpenASOError.providerUnavailable("Connect an Apple Ads web session first.")
+            throw OpenASOError.providerUnavailable("Sign in to Web Access in Settings first.")
         }
 
         guard let adamId = adamId ?? settingsStore.popularityContextAppStoreID else {
-            throw OpenASOError.providerUnavailable("Reconnect Apple Ads in Settings so OpenASO can detect a linked app.")
+            throw AppleAdsAppMissingError()
         }
 
         let storefrontCode = settingsStore.popularityContextStorefrontCode ?? "US"
@@ -371,7 +402,7 @@ final class AppleAdsWebSessionManager {
             guard let popularity = try await AppleAdsCMPopularityClient(httpClient: httpClient)
                 .keywordPopularity(for: keyword, storefrontCode: storefrontCode, adamId: adamId, session: session)
             else {
-                throw OpenASOError.providerUnavailable("Apple Ads web session worked, but the keyword returned no popularity.")
+                throw AppleAdsPopularityMissingError(keyword: keyword)
             }
 
             sessionStore.clearReconnectRequirement(for: session)
@@ -386,7 +417,7 @@ final class AppleAdsWebSessionManager {
 
     func resolveDefaultLinkedApp() async throws -> AppleAdsPromotedApp {
         guard let session = sessionStore.recoverSessionIfNeeded(), session.isComplete else {
-            throw OpenASOError.providerUnavailable("Connect an Apple Ads web session first.")
+            throw OpenASOError.providerUnavailable("Sign in to Web Access in Settings first.")
         }
 
         do {
@@ -409,7 +440,7 @@ final class AppleAdsWebSessionManager {
                 return app
             }
 
-            throw OpenASOError.providerUnavailable("Apple Ads needs at least one app with an Apple Ads campaign linked to this account to fetch popularity and difficulty data.")
+            throw AppleAdsAppMissingError()
         } catch let error as AppleAdsWebSessionExpiredError {
             sessionStore.markReconnectRequired(for: session)
             throw error
@@ -889,7 +920,7 @@ struct AppleAdsCMPopularityClient {
 
         if let status = response.status,
            status.localizedCaseInsensitiveCompare("success") != .orderedSame {
-            throw OpenASOError.providerUnavailable("Apple Ads returned status \(status).")
+            throw OpenASOError.unexpectedResponse.with(details: "Apple Ads returned the status \(status).")
         }
 
         return response
@@ -909,12 +940,8 @@ struct AppleAdsCMPopularityClient {
             throw OpenASOError.providerUnavailable(
                 "Apple Ads does not support keyword popularity in \(storefrontDisplayName(for: storefrontCode))."
             )
-        case 404:
-            throw OpenASOError.appNotFound
-        case 429:
-            throw OpenASOError.rateLimited
         default:
-            throw OpenASOError.providerUnavailable("HTTP \(result.response.statusCode)")
+            throw OpenASOError.status(result.response.statusCode, from: request.url?.host())
         }
     }
 

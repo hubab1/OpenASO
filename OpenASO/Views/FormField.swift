@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// A form field with its name on top and, if needed, a line of help below.
+/// A form field with its name on top and, if needed, a line of help and an
+/// error below.
 ///
 /// The control keeps its own label for VoiceOver:
 ///
@@ -10,11 +11,14 @@ import SwiftUI
 struct FormField<Content: View>: View {
     private let name: String
     private let help: String?
+    private let error: String?
     private let content: Content
 
-    init(_ name: String, help: String? = nil, @ViewBuilder content: () -> Content) {
+    /// - Parameter error: What to correct in this field.
+    init(_ name: String, help: String? = nil, error: String? = nil, @ViewBuilder content: () -> Content) {
         self.name = name
         self.help = help
+        self.error = error
         self.content = content()
     }
 
@@ -25,14 +29,29 @@ struct FormField<Content: View>: View {
                 .accessibilityHidden(true)
             content
                 .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel(name)
+                .textFieldStyle(FormTextFieldStyle(name: name))
             if let help {
                 Text(help)
                     .captionText()
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let error {
+                MessageRow(.failed, error)
+            }
         }
+    }
+}
+
+/// The text field of the system with the same edge as a `TextBox`.
+private struct FormTextFieldStyle: TextFieldStyle {
+    /// For VoiceOver, which would only find the example of a text field without a visible label.
+    let name: String
+
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .textFieldStyle(.roundedBorder)
+            .inputEdge()
+            .accessibilityLabel(name)
     }
 }
 

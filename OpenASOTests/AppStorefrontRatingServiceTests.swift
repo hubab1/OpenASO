@@ -6,46 +6,6 @@ import Testing
 @MainActor
 struct AppStorefrontRatingServiceTests {
     @Test
-    func parserReadsRatingCountAndAverageFromAppStoreText() throws {
-        let html = """
-        <html><body>
-          <section>
-            <figcaption>4.8 out of 5</figcaption>
-            <p>6.8M Ratings</p>
-          </section>
-        </body></html>
-        """
-
-        let parsed = try #require(AppStorefrontRatingParser().parse(html: html))
-
-        #expect(parsed.averageRating == 4.8)
-        #expect(parsed.ratingCount == 6_800_000)
-    }
-
-    @Test
-    func parserReadsRatingCountAndAverageFromAppStoreStructuredData() throws {
-        let html = """
-        <script type="application/ld+json">
-        {
-          "@context": "https://schema.org",
-          "@type": "SoftwareApplication",
-          "name": "ChatGPT",
-          "aggregateRating": {
-            "@type": "AggregateRating",
-            "ratingValue": 4.8,
-            "reviewCount": 6790079
-          }
-        }
-        </script>
-        """
-
-        let parsed = try #require(AppStorefrontRatingParser().parse(html: html))
-
-        #expect(parsed.averageRating == 4.8)
-        #expect(parsed.ratingCount == 6_790_079)
-    }
-
-    @Test
     func parserReadsRatingCountsFromSerializedAppStoreData() throws {
         let html = """
         <script type="application/ld+json">
@@ -56,32 +16,15 @@ struct AppStorefrontRatingServiceTests {
         </script>
         """
 
-        let parsed = try #require(AppStorefrontRatingParser().parse(html: html))
+        let counts = try #require(AppStorefrontRatingParser().ratingCounts(in: html))
 
-        #expect(parsed.ratingCounts?.fiveStar == 15_083_006)
-        #expect(parsed.ratingCounts?.fourStar == 1_395_200)
-        #expect(parsed.ratingCounts?.threeStar == 539_852)
-        #expect(parsed.ratingCounts?.twoStar == 237_702)
-        #expect(parsed.ratingCounts?.oneStar == 594_936)
-    }
-
-    @Test
-    func parserReadsAttenAppBlockerRatingFromCurrentAppStoreShape() throws {
-        let html = """
-        <script type="application/ld+json">
-        {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Atten - App Blocker","aggregateRating":{"@type":"AggregateRating","ratingValue":4.7,"reviewCount":151}}
-        </script>
-        <section id="productRatings">
-          <div data-testid="amp-rating__average-rating">4.7</div>
-          <div data-testid="amp-rating__total-text">out of 5</div>
-          <div data-testid="amp-rating__rating-count-text">151 Ratings</div>
-        </section>
-        """
-
-        let parsed = try #require(AppStorefrontRatingParser().parse(html: html))
-
-        #expect(parsed.averageRating == 4.7)
-        #expect(parsed.ratingCount == 151)
+        #expect(counts.fiveStar == 15_083_006)
+        #expect(counts.fourStar == 1_395_200)
+        #expect(counts.threeStar == 539_852)
+        #expect(counts.twoStar == 237_702)
+        #expect(counts.oneStar == 594_936)
+        #expect(counts.total == 17_850_696)
+        #expect(counts.average == 4.68809)
     }
 
     @Test
@@ -108,7 +51,7 @@ struct AppStorefrontRatingServiceTests {
     }
 
     @Test
-    func refreshReviewsStoresUnknownReviewsOnPageBeforeStoppingAfterKnownReview() async throws {
+    func reviewPagesStoreUnknownReviewsBeforeStoppingAfterKnownReview() async throws {
         let container = try makeRatingContainer()
         let modelContext = ModelContext(container)
         let storeApp = StoreApp(
@@ -166,13 +109,19 @@ struct AppStorefrontRatingServiceTests {
         }
         let service = AppStorefrontReviewService(httpClient: client)
 
-        let outcomes = await service.refreshReviews(for: storeApp, storefronts: ["US"], in: modelContext)
+        var storedCount = 0
+        let fetchedCount = try await service.fetchReviewPages(
+            appStoreID: storeApp.appStoreID,
+            storefront: "US"
+        ) { @MainActor page in
+            let count = try service.upsert(page, storeApp: storeApp, in: modelContext)
+            storedCount += count
+            return count == page.count
+        }
         let reviews = try modelContext.fetch(FetchDescriptor<AppStorefrontReview>())
 
-        #expect(outcomes.count == 1)
-        #expect(outcomes.first?.error == nil)
-        #expect(outcomes.first?.fetchedReviews == 4)
-        #expect(outcomes.first?.storedReviews == 3)
+        #expect(fetchedCount == 4)
+        #expect(storedCount == 3)
         #expect(requestedPages == [1, 2])
         #expect(reviews.count == 4)
         #expect(reviews.first(where: { $0.reviewID == "9001" })?.reviewerName == "Maya")
@@ -497,6 +446,27 @@ struct AppStorefrontRatingServiceTests {
     }
 
     @Test
+    func pageWithoutRatingsDoesNotHideWhyTheLookupFailed() async throws {
+        let client = MockHTTPClient { request in
+            let url = try #require(request.url)
+            let isLookup = url.host() == "itunes.apple.com"
+            return (
+                Data("<html><body>This app hasn't received enough ratings.</body></html>".utf8),
+                makeHTTPURLResponse(url: url, statusCode: isLookup ? 403 : 200)
+            )
+        }
+        let service = AppStorefrontRatingService(httpClient: client)
+
+        let outcomes = try await service.fetchRatingOutcomes(
+            appStoreID: 6_448_311_069,
+            appName: "ChatGPT",
+            storefronts: ["us"]
+        )
+
+        #expect(outcomes.first?.error == .rateLimited)
+    }
+
+    @Test
     func providerCancellationIsAnOrdinaryStorefrontFailure() async throws {
         var requestedURLs: [String] = []
         let client = MockHTTPClient { request in
@@ -588,7 +558,11 @@ struct AppStorefrontRatingServiceTests {
         #expect(outcomes.count == 1)
         #expect(outcomes.first?.storefront == "ad")
         #expect(outcomes.first?.result == nil)
-        #expect(outcomes.first?.error != nil)
+        let error = try #require(outcomes.first?.error)
+        #expect(ErrorText(error) == ErrorText(
+            "The App Store answered for another country. Try again in a few minutes.",
+            details: "The App Store served US ratings for AD."
+        ))
         #expect(requestURLs == [
             "https://itunes.apple.com/lookup?id=6608976383&country=ad",
             "https://apps.apple.com/ad/app/id6608976383?l=en-US"

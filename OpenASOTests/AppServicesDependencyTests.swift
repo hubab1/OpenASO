@@ -222,7 +222,7 @@ struct AppServicesDependencyTests {
             keywordGeneration: addition.keyword.generation,
             policy: .requireNetwork
         )
-        #expect(missingCredentials.issue?.code == .missingContextApp)
+        #expect(missingCredentials.issue?.code == .missingSession)
         #expect(requestCount == 0)
 
         let credentials = AppleAdsCredentials(
@@ -1252,7 +1252,7 @@ struct AppServicesDependencyTests {
         await #expect(throws: OpenASOError.rateLimited) {
             _ = try await cmPopularities(statusCode: 429)
         }
-        await #expect(throws: OpenASOError.providerUnavailable("HTTP 500")) {
+        await #expect(throws: OpenASOError.serversFailed) {
             _ = try await cmPopularities(
                 data: Data("<html>Server error</html>".utf8),
                 statusCode: 500,

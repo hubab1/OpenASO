@@ -29,14 +29,19 @@ struct MessageRow: View {
     private let kind: Kind
     private let text: ErrorText
     private let action: Action?
+    private let otherAction: Action?
     private let close: (() -> Void)?
 
     @State private var showsDetails = false
 
-    init(_ kind: Kind, _ message: String, details: String? = nil, action: Action? = nil, close: (() -> Void)? = nil) {
+    init(
+        _ kind: Kind, _ message: String, details: String? = nil, action: Action? = nil, otherAction: Action? = nil,
+        close: (() -> Void)? = nil
+    ) {
         self.kind = kind
         text = ErrorText(message, details: details)
         self.action = action
+        self.otherAction = otherAction
         self.close = close
     }
 
@@ -59,12 +64,18 @@ struct MessageRow: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
+            // Without it the smallest size of a page has one letter in each line, and the window grows to that height.
+            .frame(minWidth: 200, alignment: .leading)
 
             Spacer(minLength: 0)
 
             if text.details != nil {
                 Button(showsDetails ? "Hide Details" : "Details") { showsDetails.toggle() }
                     .buttonStyle(.link)
+            }
+            if let otherAction {
+                Button(otherAction.title, action: otherAction.perform)
+                    .controlSize(.small)
             }
             if let action {
                 Button(action.title, action: action.perform)

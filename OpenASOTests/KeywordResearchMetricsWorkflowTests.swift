@@ -190,7 +190,25 @@ struct KeywordResearchMetricsWorkflowTests {
         #expect(missingSessionOutcome.popularityScore == nil)
         #expect(missingSessionOutcome.issue?.code == .missingSession)
         #expect(await missingSessionClient.recordedRequests().isEmpty)
+    }
 
+    @Test
+    func aMissingConnectionIsReportedBeforeAMissingApp() async throws {
+        let client = ScriptedMetricsHTTPClient(defaultReply: .scores(defaultScore: 90))
+        let fixture = try await makeFixture(
+            httpClient: client,
+            now: metricsTestDate,
+            configuration: .missingContextAndSession
+        )
+
+        let outcome = try await fixture.workflow.refresh(
+            projectGeneration: fixture.project.generation,
+            keywordGeneration: fixture.keywords[0].generation
+        )
+
+        #expect(outcome.issue?.code == .missingSession)
+        #expect(outcome.issue?.message == "Connect Apple Ads to see popularity.")
+        #expect(await client.recordedRequests().isEmpty)
     }
 
     @Test
@@ -250,8 +268,23 @@ struct KeywordResearchMetricsWorkflowTests {
 
         #expect(outcome.disposition == .unavailable)
         #expect(outcome.issue?.code == .rateLimited)
-        #expect(outcome.issue?.message == "Apple is rate-limiting keyword popularity. Try again shortly.")
+        #expect(outcome.issue?.message == "Apple Ads got too many requests. Wait a few minutes and try again.")
         #expect(try await metricCount(in: fixture.backgroundStore) == 0)
+    }
+
+    @Test
+    func anOfflineMacIsItsOwnProblem() async throws {
+        let client = ScriptedMetricsHTTPClient(defaultReply: .offline)
+        let fixture = try await makeFixture(httpClient: client, now: metricsTestDate)
+
+        let outcome = try await fixture.workflow.refresh(
+            projectGeneration: fixture.project.generation,
+            keywordGeneration: fixture.keywords[0].generation,
+            policy: .requireNetwork
+        )
+
+        #expect(outcome.disposition == .unavailable)
+        #expect(outcome.issue?.code == .offline)
     }
 
     @Test
@@ -267,9 +300,29 @@ struct KeywordResearchMetricsWorkflowTests {
         )
 
         #expect(outcome.disposition == .unavailable)
-        #expect(outcome.issue?.code == .providerFailure)
+        #expect(outcome.issue?.code == .reconnectRequired)
         #expect(outcome.popularityScore == nil)
         #expect(try await metricCount(in: fixture.backgroundStore) == 0)
+    }
+
+    @Test
+    func aSignInThatExpiresDuringTheRequestIsNoChangeOfTheSettings() async throws {
+        let client = ScriptedMetricsHTTPClient(defaultReply: .status(403))
+        let fixture = try await makeFixture(
+            httpClient: client,
+            now: metricsTestDate,
+            configuration: .webSession
+        )
+
+        let outcome = try await fixture.workflow.refresh(
+            projectGeneration: fixture.project.generation,
+            keywordGeneration: fixture.keywords[0].generation,
+            policy: .requireNetwork
+        )
+
+        #expect(await client.recordedRequests().count == 1)
+        #expect(fixture.services.appleAdsWebSessionStore.requiresReconnect(for: metricsSession))
+        #expect(outcome.issue?.code == .reconnectRequired)
     }
 
     @Test
@@ -311,13 +364,13 @@ struct KeywordResearchMetricsWorkflowTests {
         }
         await client.waitUntilStarted()
 
-        let projectAfterRemoval = try await fixture.projectStore.removeKeyword(
-            revision: keyword.revision,
-            from: fixture.project.revision
+        let removal = try await fixture.projectStore.removeKeywords(
+            [keyword.generation],
+            from: fixture.project.generation
         )
         _ = try await fixture.projectStore.addKeyword(
             id: keyword.id,
-            to: projectAfterRemoval.revision,
+            to: removal.project.revision,
             term: "replacement membership",
             storefront: "us",
             platform: .iphone
@@ -344,13 +397,13 @@ struct KeywordResearchMetricsWorkflowTests {
         }
         await client.waitUntilStarted()
 
-        let projectAfterRemoval = try await fixture.projectStore.removeKeyword(
-            revision: keyword.revision,
-            from: fixture.project.revision
+        let removal = try await fixture.projectStore.removeKeywords(
+            [keyword.generation],
+            from: fixture.project.generation
         )
         _ = try await fixture.projectStore.addKeyword(
             id: keyword.id,
-            to: projectAfterRemoval.revision,
+            to: removal.project.revision,
             term: "replacement after provider failure",
             storefront: "us",
             platform: .iphone
@@ -361,6 +414,37 @@ struct KeywordResearchMetricsWorkflowTests {
             _ = try await task.value
         }
         #expect(try await metricCount(in: fixture.backgroundStore) == 0)
+    }
+
+    @Test
+    func keywordsThatAreRemovedDuringTheRequestAreLeftOut() async throws {
+        let client = GatedMetricsHTTPClient(score: 61)
+        let fixture = try await makeFixture(
+            httpClient: client,
+            now: metricsTestDate,
+            keywordSpecs: [
+                KeywordSpec(term: "meeting notes", storefront: "us", platform: .iphone),
+                KeywordSpec(term: "ai notetaker", storefront: "us", platform: .iphone),
+            ]
+        )
+        let task = Task {
+            try await fixture.workflow.refresh(
+                projectGeneration: fixture.project.generation,
+                keywordGenerations: fixture.keywords.map(\.generation),
+                policy: .requireNetwork
+            )
+        }
+        await client.waitUntilStarted()
+        _ = try await fixture.projectStore.removeKeywords(
+            [fixture.keywords[0].generation],
+            from: fixture.project.generation
+        )
+        await client.release()
+
+        let result = try await task.value
+        #expect(result.outcomes.map(\.term) == ["ai notetaker"])
+        #expect(result.outcomes.map(\.popularityScore) == [61])
+        #expect(try await metricCount(in: fixture.backgroundStore) == 1)
     }
 
     @Test
@@ -774,6 +858,12 @@ private extension KeywordResearchMetricsWorkflowTests {
             )
         case .missingContextAndSession:
             break
+        case .webSession:
+            try services.appleAdsWebSessionStore.save(metricsSession)
+            services.settingsStore.savePopularityContext(
+                appStoreID: metricsContextAppStoreID,
+                storefrontCode: nil
+            )
         }
 
         let workflow = KeywordResearchMetricsWorkflow(
@@ -781,7 +871,15 @@ private extension KeywordResearchMetricsWorkflowTests {
             metricsService: services.keywordMetricsService,
             rankingCoordinator: services.refreshCoordinator,
             configurationProvider: { [services] in
+                if configuration == .webSession {
+                    return KeywordResearchMetricsConfiguration(
+                        contextAppStoreID: services.settingsStore.popularityContextAppStoreID,
+                        webSession: metricsSession,
+                        requiresReconnect: services.appleAdsWebSessionStore.requiresReconnect(for: metricsSession)
+                    )
+                }
                 return KeywordResearchMetricsConfiguration(
+                    webSession: configuration == .missingContext ? metricsSession : nil,
                     credentials: configuration == .missingContext
                         || configuration == .missingContextAndSession
                         ? nil
@@ -821,6 +919,7 @@ private enum MetricsTestConfiguration: Equatable, Sendable {
     case missingContext
     case missingSession
     case missingContextAndSession
+    case webSession
 }
 
 private struct KeywordSpec: Sendable {
@@ -883,6 +982,7 @@ private enum PopularityReply: Sendable {
     case scores(defaultScore: Int?)
     case status(Int)
     case providerError(String)
+    case offline
 }
 
 private actor ScriptedMetricsHTTPClient: HTTPClient {
@@ -1022,6 +1122,8 @@ private func popularityHTTPResponse(
             "error": ["errors": [["message": message]]],
         ])
         return (data, makeHTTPURLResponse(url: url, statusCode: 200))
+    case .offline:
+        throw URLError(.notConnectedToInternet)
     }
 }
 

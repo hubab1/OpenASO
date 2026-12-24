@@ -19,6 +19,8 @@ final class MainNavigation {
     }
 
     private(set) var page = Page.app
+    /// How many apps there are. Nil until they were read for the first time.
+    private(set) var appCount: Int?
     /// The open app. It stays the same while another page is open.
     private(set) var selectedApp: TrackedApp?
     /// An app that opens as soon as it is in the sidebar.
@@ -76,6 +78,7 @@ final class MainNavigation {
 
     /// Keeps the open app in step with the apps in the sidebar.
     func update(apps: [TrackedApp]) {
+        appCount = apps.count
         if let requestedApp = apps.first(where: { $0.appStoreID == requestedAppStoreID }) {
             requestedAppStoreID = nil
             requestedApp.folder?.isExpanded = true

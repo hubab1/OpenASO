@@ -45,9 +45,15 @@ extension View {
     func inputBox() -> some View {
         background(Color(nsColor: .textBackgroundColor))
             .clipShape(.rect(cornerRadius: 6))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color(nsColor: .tertiaryLabelColor))
-            }
+            .inputEdge()
+    }
+
+    /// Only the edge, for a text field of the system. Its own edge can hardly be seen on white.
+    nonisolated func inputEdge() -> some View {
+        overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color(nsColor: .tertiaryLabelColor))
+                .allowsHitTesting(false)
+        }
     }
 }

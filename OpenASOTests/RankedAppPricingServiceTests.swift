@@ -203,3 +203,71 @@ struct RankedAppPricingServiceTests {
         }
     }
 }
+
+@MainActor
+struct KeywordRankingPricingModelTests {
+    /// Answers with one price for every app after it was told to.
+    private final class SlowClient: HTTPClient {
+        let answers = ControlledOperation<Void>()
+
+        func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+            try await answers.call()
+            let url = try #require(request.url)
+            let ids = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "id" }?.value?.split(separator: ",") ?? []
+            let results = ids.map { #"{"trackId":\#($0),"price":0,"formattedPrice":"Free","currency":"USD"}"# }
+            let data = Data(#"{"results":[\#(results.joined(separator: ","))]}"#.utf8)
+            return (data, makeHTTPURLResponse(url: url, statusCode: 200))
+        }
+    }
+
+    private func request(_ ids: [Int64]) -> KeywordRankingPricingModel.RequestID {
+        KeywordRankingPricingModel.RequestID(
+            appStoreIDs: ids, storefrontCode: "us", platform: .iphone, retryToken: 0
+        )
+    }
+
+    @Test
+    func aSlowOlderRequestDoesNotReplaceTheNewerOne() async {
+        let client = SlowClient()
+        let service = RankedAppPricingService(httpClient: client)
+        let model = KeywordRankingPricingModel()
+
+        let older = Task { await model.load(request: request([1]), using: service) }
+        await client.answers.waitForCallCount(1)
+        older.cancel()
+        let newer = Task { await model.load(request: request([2, 3]), using: service) }
+        await client.answers.waitForCallCount(2)
+
+        await client.answers.succeed(at: 1, with: ())
+        await newer.value
+        #expect(model.pricesByAppStoreID.keys.sorted() == [2, 3])
+        #expect(!model.isLoading)
+
+        await client.answers.fail(at: 0, with: URLError(.timedOut))
+        await older.value
+        #expect(model.pricesByAppStoreID.keys.sorted() == [2, 3])
+        #expect(model.error == nil)
+    }
+
+    @Test
+    func aFailureSaysWhyAndKeepsTheOldPrices() async {
+        let client = SlowClient()
+        let service = RankedAppPricingService(httpClient: client, freshnessInterval: 0)
+        let model = KeywordRankingPricingModel()
+        let first = Task { await model.load(request: request([1]), using: service) }
+        await client.answers.waitForCallCount(1)
+        #expect(model.isLoading)
+        await client.answers.succeed(at: 0, with: ())
+        await first.value
+
+        let second = Task { await model.load(request: request([1]), using: service) }
+        await client.answers.waitForCallCount(2)
+        await client.answers.fail(at: 0, with: URLError(.notConnectedToInternet))
+        await second.value
+
+        #expect(model.error?.message == "Your Mac is offline. Connect to the internet and try again.")
+        #expect(model.pricesByAppStoreID.keys.sorted() == [1])
+        #expect(!model.isLoading)
+    }
+}

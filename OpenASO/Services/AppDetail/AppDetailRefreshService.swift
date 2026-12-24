@@ -1049,7 +1049,7 @@ final class AppDetailRefreshService: Sendable {
                     storefront: "all",
                     fetchedReviews: 0,
                     storedReviews: 0,
-                    error: .providerUnavailable("No storefronts were available for reviews refresh.")
+                    error: .noCountry
                 )
             ]
         }

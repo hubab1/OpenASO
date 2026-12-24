@@ -3,8 +3,7 @@ import SwiftData
 @MainActor
 struct KeywordRankingListDataSource {
     typealias LoadOperation = @MainActor (
-        _ crawlKey: String?,
-        _ fallbackItems: [KeywordRankingListItem],
+        _ crawlKey: String,
         _ storefrontCode: String,
         _ includesScreenshots: Bool
     ) async throws -> KeywordRankingListLoader.Snapshot
@@ -16,26 +15,24 @@ struct KeywordRankingListDataSource {
     }
 
     func load(
-        crawlKey: String?,
-        fallbackItems: [KeywordRankingListItem],
+        crawlKey: String,
         storefrontCode: String,
         includesScreenshots: Bool
     ) async throws -> KeywordRankingListLoader.Snapshot {
-        try await loadOperation(crawlKey, fallbackItems, storefrontCode, includesScreenshots)
+        try await loadOperation(crawlKey, storefrontCode, includesScreenshots)
     }
 
     static func production(
         backgroundModelStore: BackgroundModelStore?,
         fallbackModelContext: ModelContext
     ) -> KeywordRankingListDataSource {
-        KeywordRankingListDataSource { crawlKey, fallbackItems, storefrontCode, includesScreenshots in
+        KeywordRankingListDataSource { crawlKey, storefrontCode, includesScreenshots in
             try Task.checkCancellation()
 
             if let backgroundModelStore {
                 let snapshot = try await backgroundModelStore.read { modelContext in
                     try KeywordRankingListLoader.load(
                         crawlKey: crawlKey,
-                        fallbackItems: fallbackItems,
                         storefrontCode: storefrontCode,
                         includesScreenshots: includesScreenshots,
                         in: modelContext
@@ -47,7 +44,6 @@ struct KeywordRankingListDataSource {
 
             return try KeywordRankingListLoader.load(
                 crawlKey: crawlKey,
-                fallbackItems: fallbackItems,
                 storefrontCode: storefrontCode,
                 includesScreenshots: includesScreenshots,
                 in: fallbackModelContext

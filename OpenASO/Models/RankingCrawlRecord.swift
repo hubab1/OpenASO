@@ -64,7 +64,7 @@ final class RankingCrawlRecord {
     }
 
     static func makeObservationKey(queryKey: String, observedAt: Date, source: RankingSource) -> String {
-        [queryKey, String(utcDayBucket(for: observedAt)), source.rawValue]
+        [queryKey, String(utcDayBucket(for: observedAt)), source.dayKey]
             .joined(separator: "::")
     }
 

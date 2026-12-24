@@ -31,13 +31,21 @@ struct RootSidebarView: View {
     /// Apps that disappear at once, while they are still being deleted.
     @State private var deletedAppIDs: Set<PersistentIdentifier> = []
 
+    private var shownApps: [TrackedApp] {
+        trackedApps.filter { !deletedAppIDs.contains($0.persistentModelID) }
+    }
+
+    private var isEmpty: Bool {
+        appFolders.isEmpty && shownApps.isEmpty
+    }
+
     private var unfiledApps: [TrackedApp] {
         sortedApps(in: nil)
     }
 
     var body: some View {
         VStack(spacing: 12) {
-            header
+            if !isEmpty { header }
             appList
             SidebarFooter(trackedApps: trackedApps) {
                 isPresentingAddApp = true
@@ -57,10 +65,7 @@ struct RootSidebarView: View {
             )
         }
         .sheet(isPresented: $isPresentingMCPServer) {
-            MCPServerSheet(
-                controller: services.mcpServerController,
-                settingsStore: services.settingsStore
-            )
+            MCPServerSheet()
         }
         .alert("Rename Folder", isPresented: $isPresentingRenameFolder) {
             TextField("Folder Name", text: $folderName)
@@ -148,12 +153,9 @@ struct RootSidebarView: View {
 
     private var appList: some View {
         Group {
-            if trackedApps.isEmpty && appFolders.isEmpty {
-                ContentUnavailableView(
-                    "No Apps Yet",
-                    systemImage: "shippingbox",
-                    description: Text("Add your first App Store app to begin tracking keywords across countries.")
-                )
+            if isEmpty {
+                // The page next to the sidebar shows the first steps.
+                Color.clear
             } else {
                 ScrollViewReader { scrollView in
                     List(selection: listSelection) {
@@ -455,7 +457,7 @@ struct RootSidebarView: View {
     }
 
     private func updateNavigation() {
-        navigation.update(apps: trackedApps.filter { !deletedAppIDs.contains($0.persistentModelID) })
+        navigation.update(apps: shownApps)
     }
 
     /// This happens in the background, because an app can have tens of
@@ -470,7 +472,9 @@ struct RootSidebarView: View {
                 let keywordCount = try await services.keywordWorkspaces.deleteApp(appStoreID)
                 services.analyticsService.capture(.trackedAppRemoved(keywordCount: keywordCount))
             } catch {
+                // Otherwise the page says that there is no app, although this one is still here.
                 deletedAppIDs.remove(appID)
+                updateNavigation()
                 currentAlert = SidebarAlertContext(
                     title: "Delete Failed",
                     message: OpenASOError.map(error).localizedDescription
@@ -529,6 +533,8 @@ private struct SidebarAppRow: View {
 }
 
 private struct SidebarFooter: View {
+    @Environment(AppServices.self) private var services
+
     let trackedApps: [TrackedApp]
     let addApp: () -> Void
     let openMCPServer: () -> Void
@@ -537,7 +543,7 @@ private struct SidebarFooter: View {
         VStack(spacing: 8) {
             SidebarMetadataRefreshActivityView(trackedApps: trackedApps)
             SidebarRefreshActivityView()
-            SidebarScreenshotActivityView()
+            ScreenshotDownloadStatusView(progressStore: services.screenshotDownloadProgressStore, placement: .sidebar)
 
             Button(action: addApp) {
                 HStack {
@@ -562,6 +568,7 @@ private struct SidebarFooter: View {
             )
 
             VStack(spacing: 2) {
+                SidebarFirstStepsButton()
                 SidebarPageButton(title: "Keyword Research", systemImage: "lightbulb", page: .keywordResearch)
                 SidebarPageButton(title: "Apple Ads", systemImage: "megaphone", page: .appleAds)
                 SidebarMCPServerButton(action: openMCPServer)
@@ -616,12 +623,13 @@ private struct SidebarRefreshActivityView: View {
     }
 }
 
-private struct SidebarScreenshotActivityView: View {
-    @Environment(AppServices.self) private var services
+/// Apps lead back from the other pages. Without any, this row does.
+private struct SidebarFirstStepsButton: View {
+    @Environment(MainNavigation.self) private var navigation
 
     var body: some View {
-        if let activeDownload = services.screenshotDownloadProgressStore.activeDownload {
-            SidebarScreenshotDownloadProgressView(download: activeDownload)
+        if navigation.appCount == 0, navigation.page != .app {
+            SidebarPageButton(title: "First Steps", systemImage: "list.number", page: .app)
         }
     }
 }
@@ -660,18 +668,9 @@ private struct SidebarMCPServerButton: View {
     }
 
     private var helpText: String {
-        switch services.mcpServerController.state {
-        case .running(let endpointURL):
-            return "MCP server running at \(endpointURL.absoluteString)"
-        case .starting:
-            return "MCP server is starting"
-        case .stopping:
-            return "MCP server is stopping"
-        case .failed(let message):
-            return "MCP server failed: \(message)"
-        case .stopped:
-            return "Open MCP server controls"
-        }
+        let state = services.mcpServerController.state
+        if let failure = state.failure { return failure.message }
+        return state.isRunning ? state.title : "Connect Codex, Claude and other AI assistants"
     }
 }
 
@@ -686,7 +685,12 @@ private struct SidebarRow<Accessory: View>: View {
 
     var body: some View {
         HStack {
-            Label(title, systemImage: systemImage)
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: systemImage)
+                    .frame(width: 20)
+            }
             Spacer()
             accessory
         }
@@ -706,63 +710,27 @@ extension SidebarRow where Accessory == EmptyView {
     }
 }
 
+/// Marks only an HTTP server that runs or failed. Most assistants don't need it, so "off" is nothing to worry about.
 private struct MCPServerStateAccessory: View {
     let state: OpenASOMCPServerController.State
 
     var body: some View {
-        Group {
-            if state.isBusy {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Image(systemName: systemImage)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(tint)
-            }
-        }
-        .frame(width: 16, height: 16)
-        .accessibilityLabel(accessibilityLabel)
-    }
-
-    private var systemImage: String {
         switch state {
         case .running:
-            return "circle.fill"
+            mark("circle.fill", style: .positive)
         case .failed:
-            return "exclamationmark.triangle.fill"
-        case .stopped:
-            return "circle"
-        case .starting, .stopping:
-            return "circle.dotted"
+            mark("exclamationmark.triangle.fill", style: .negative)
+        case .stopped, .starting, .stopping:
+            EmptyView()
         }
     }
 
-    private var tint: Color {
-        switch state {
-        case .running:
-            return .green
-        case .failed:
-            return .red
-        case .starting, .stopping:
-            return .orange
-        case .stopped:
-            return .secondary
-        }
-    }
-
-    private var accessibilityLabel: String {
-        switch state {
-        case .running:
-            return "MCP server running"
-        case .failed:
-            return "MCP server failed"
-        case .starting:
-            return "MCP server starting"
-        case .stopping:
-            return "MCP server stopping"
-        case .stopped:
-            return "MCP server stopped"
-        }
+    private func mark(_ systemImage: String, style: StatusStyle) -> some View {
+        Image(systemName: systemImage)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(style)
+            .frame(width: 16, height: 16)
+            .accessibilityLabel(state.title)
     }
 }
 
@@ -1373,72 +1341,6 @@ private struct SidebarRefreshProgressRow: View {
         case .failed:
             return .orange
         }
-    }
-}
-
-private struct SidebarScreenshotDownloadProgressView: View {
-    let download: ScreenshotDownloadProgress
-
-    private var tint: Color {
-        switch download.phase {
-        case .running:
-            return .accentColor
-        case .completed:
-            return .green
-        case .failed:
-            return .orange
-        }
-    }
-
-    private var systemImage: String {
-        switch download.phase {
-        case .running:
-            return "arrow.down.circle"
-        case .completed:
-            return "checkmark.circle.fill"
-        case .failed:
-            return "exclamationmark.triangle.fill"
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(tint)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(download.phase.title)
-                        .font(.caption.weight(.semibold))
-                    Text(download.title)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-            }
-
-            ProgressView(value: download.progressValue, total: download.progressTotal)
-                .tint(tint)
-
-            Text(download.message ?? download.summaryText)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(tint.opacity(0.18))
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(download.phase.title), \(download.title), \(download.summaryText)")
     }
 }
 

@@ -52,7 +52,7 @@ private struct UndoBar: ViewModifier {
     let offer: UndoOffer
 
     func body(content: Content) -> some View {
-        content.overlay(alignment: .bottom) {
+        content.overlayPreferenceValue(UndoBarInset.self, alignment: .bottom) { inset in
             if let message = offer.message {
                 HStack(spacing: 12) {
                     Text(message)
@@ -73,7 +73,7 @@ private struct UndoBar: ViewModifier {
                     RoundedRectangle(cornerRadius: 10).strokeBorder(.separator)
                 }
                 .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
-                .padding(.bottom, 16)
+                .padding(.bottom, 16 + inset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .onChange(of: message, initial: true) {
                     AccessibilityNotification.Announcement("\(message). Undo is available for ten seconds.").post()
@@ -84,9 +84,22 @@ private struct UndoBar: ViewModifier {
     }
 }
 
+private struct UndoBarInset: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 extension View {
     /// Shows at the bottom what was just deleted, with a button that brings it back.
     func undoBar(_ offer: UndoOffer) -> some View {
         modifier(UndoBar(offer: offer))
+    }
+
+    /// Keeps the undo bar above buttons at the bottom of a page.
+    func undoBarInset(_ height: CGFloat) -> some View {
+        preference(key: UndoBarInset.self, value: height)
     }
 }

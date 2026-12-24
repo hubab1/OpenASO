@@ -3,38 +3,29 @@ import Testing
 @testable import OpenASO
 
 struct AppleAdsConnectionStateTests {
-    @Test
-    func typedExpiredSessionErrorsMapToExpiredState() {
-        let state = AppleAdsConnectionState.classified(
-            error: AppleAdsWebSessionExpiredError(),
-            hasSession: true
-        )
+    private let checkedAt = Date(timeIntervalSince1970: 1_700_000_000)
 
-        #expect(state == .expiredSession("Apple Ads asked for sign-in again. Refresh the session to continue."))
+    // MARK: Saved state
+
+    @Test
+    func anExpiredSignInIsShownAsExpiredAlthoughItIsStillSaved() {
+        #expect(state(requiresReconnect: true) == .expiredSession)
     }
 
     @Test
-    func inferredStateShowsReconnectRequirementDespiteRetainedSession() {
-        let updatedAt = Date(timeIntervalSince1970: 1_700_000_000)
-
-        let state = AppleAdsConnectionState.inferred(
-            hasSession: true,
-            requiresReconnect: true,
-            updatedAt: updatedAt
-        )
-
-        #expect(state == .expiredSession(AppleAdsConnectionState.reconnectRequiredMessage))
+    func withoutASignInNothingIsConnected() {
+        #expect(state(hasSession: false, requiresReconnect: true) == .notConnected)
     }
 
     @Test
-    func inferredStateWithoutSessionRemainsNotConnected() {
-        let state = AppleAdsConnectionState.inferred(
-            hasSession: false,
-            requiresReconnect: true,
-            updatedAt: nil
-        )
+    func aSignInWithoutAnAppAsksForTheApp() {
+        #expect(state(hasApp: false) == .noLinkedApps)
+    }
 
-        #expect(state == .notConnected)
+    @Test
+    func onlyACheckedSignInIsConnected() {
+        #expect(state(checkedAt: checkedAt) == .connected(checkedAt: checkedAt))
+        #expect(state(checkedAt: nil) == .notChecked)
     }
 
     @Test
@@ -77,85 +68,74 @@ struct AppleAdsConnectionStateTests {
         )
     }
 
-    @Test
-    func expiredSessionErrorsMapToExpiredState() {
-        let state = AppleAdsConnectionState.classified(
-            error: OpenASOError.providerUnavailable("Apple Ads web session expired. Refresh it in Settings."),
-            hasSession: true
-        )
+    // MARK: Failed attempts
 
-        #expect(state == .expiredSession("Apple Ads asked for sign-in again. Refresh the session to continue."))
+    @Test
+    func anEndedSignInIsExpired() {
+        #expect(AppleAdsWebAccessFailure(AppleAdsWebSessionExpiredError()) == .state(.expiredSession))
     }
 
     @Test
-    func noLinkedAppsErrorsMapToDedicatedState() {
-        let state = AppleAdsConnectionState.classified(
-            error: OpenASOError.providerUnavailable("Apple Ads needs at least one app with an Apple Ads campaign linked to this account to fetch popularity and difficulty data."),
-            hasSession: true
-        )
+    func anAccountWithoutCampaignsAsksForTheApp() {
+        #expect(AppleAdsWebAccessFailure(AppleAdsAppMissingError()) == .state(.noLinkedApps))
+    }
 
-        #expect(state == .noLinkedApps)
-        #expect(state.message == AppleAdsConnectionState.noLinkedAppsMessage)
+    @Test(arguments: ["HTTP 500", "HTTP 403"])
+    func otherAnswersOfAppleAdsKeepTheirTechnicalTextBehindDetails(answer: String) {
+        guard case .state(.apiIssue(let text)) = AppleAdsWebAccessFailure(OpenASOError.providerUnavailable(answer))
+        else {
+            Issue.record("Expected a problem with Apple Ads")
+            return
+        }
+
+        #expect(!text.message.contains("HTTP"))
+        #expect(text.details == answer)
     }
 
     @Test
-    func validSessionApiFailuresMapToApiIssue() {
-        let state = AppleAdsConnectionState.classified(
-            error: OpenASOError.providerUnavailable("HTTP 500"),
-            hasSession: true
-        )
-
-        #expect(state == .apiIssue("HTTP 500"))
+    func closingTheSignInWindowChangesNothing() {
+        #expect(AppleAdsWebAccessFailure(AppleAdsWebLoginError.closedBeforeCapture) == .unchanged(nil))
+        #expect(AppleAdsWebAccessFailure(CancellationError()) == .unchanged(nil))
     }
 
     @Test
-    func genericForbiddenErrorsRemainAPIIssues() {
-        let state = AppleAdsConnectionState.classified(
-            error: OpenASOError.providerUnavailable("HTTP 403"),
-            hasSession: true
-        )
-
-        #expect(state == .apiIssue("HTTP 403"))
+    func aSlowSignInCanBeStartedAgain() {
+        #expect(AppleAdsWebAccessFailure(AppleAdsWebLoginError.timedOut)
+            == .unchanged(ErrorText("The sign-in took longer than five minutes. Start it again.")))
     }
 
     @Test
-    func closingTheSignInWindowWithoutASessionStaysNotConnected() {
-        let state = AppleAdsConnectionState.classified(
-            error: AppleAdsWebLoginError.closedBeforeCapture,
-            hasSession: false
-        )
-
-        #expect(state == .notConnected)
+    func theAppleAccountOfThisMacIsNotUsedByItself() {
+        #expect(AppleAdsWebAccessFailure(AppleAdsWebLoginError.explicitAccountRequired)
+            == .state(.accountSelectionRequired))
     }
 
     @Test
-    func closingTheSignInWindowKeepsAnExistingSessionConnected() {
-        let state = AppleAdsConnectionState.classified(
-            error: AppleAdsWebLoginError.closedBeforeCapture,
-            hasSession: true
-        )
-
-        #expect(state == .connected(updatedAt: nil))
+    func withoutInternetOrAKeychainTheSignInIsNotCalledBroken() {
+        for error in [
+            OpenASOError.networkUnavailable,
+            .rateLimited,
+            .providerUnavailable("Your Keychain didn't accept the sign-in. Unlock it and try again.")
+        ] {
+            guard case .unchanged(let text) = AppleAdsWebAccessFailure(error) else {
+                Issue.record("\(error) says nothing about the sign-in")
+                continue
+            }
+            #expect(text != nil)
+        }
     }
 
-    @Test
-    func signInTimeoutAsksForAnotherAttempt() {
-        let state = AppleAdsConnectionState.classified(
-            error: AppleAdsWebLoginError.timedOut,
-            hasSession: false
+    private func state(
+        hasSession: Bool = true,
+        requiresReconnect: Bool = false,
+        hasApp: Bool = true,
+        checkedAt: Date? = nil
+    ) -> AppleAdsConnectionState {
+        .inferred(
+            hasSession: hasSession,
+            requiresReconnect: requiresReconnect,
+            hasApp: hasApp,
+            checkedAt: checkedAt
         )
-
-        #expect(state == .expiredSession(AppleAdsWebLoginError.timedOut.localizedDescription))
-    }
-
-    @Test
-    func macAccountLoginRequiresExplicitAccountSelection() {
-        let state = AppleAdsConnectionState.classified(
-            error: AppleAdsWebLoginError.explicitAccountRequired,
-            hasSession: false
-        )
-
-        #expect(state == .accountSelectionRequired)
-        #expect(state.primaryActionTitle == "Choose Account")
     }
 }

@@ -208,7 +208,7 @@ final class AppCatalogService: Sendable {
         let storefrontMetadataFetchedAt = cache.storefrontMetadataByIdentityKey[storefrontMetadataIdentityKey].map {
             confirmedDates.latest(storefrontMetadataIdentityKey, stored: $0.lastFetchedAt)
         }
-        let metadataSource = metadataSource(for: rankingSource)
+        let metadataSource = metadataSource(for: item, from: rankingSource)
         let storeApp: StoreApp
         let isExisting: Bool
         if let existing = try cache.storeAppsByID[item.appStoreID] ?? fetchStoreApp(appStoreID: item.appStoreID, in: modelContext) {
@@ -1039,10 +1039,15 @@ final class AppCatalogService: Sendable {
         return normalized.isEmpty ? "default" : normalized
     }
 
-    private func metadataSource(for rankingSource: RankingSource) -> AppStorefrontMetadataSource {
+    private func metadataSource(
+        for item: SearchRankingItem,
+        from rankingSource: RankingSource
+    ) -> AppStorefrontMetadataSource {
         switch rankingSource {
         case .appStoreWeb:
             return .appStoreWebSearch
+        case .appStoreWebFirst:
+            return item.hasFullDetails ? .iTunesSearch : .appStoreWebSearch
         case .iTunesFallback:
             return .iTunesSearch
         }

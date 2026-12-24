@@ -91,6 +91,7 @@ final class AppServices {
     let keywordResearchProjectCopyService: KeywordResearchProjectCopyService?
     let keywordResearchRankingWorkflow: KeywordResearchRankingWorkflow?
     let keywordResearchMetricsWorkflow: KeywordResearchMetricsWorkflow?
+    let keywordResearchProjectSettings: KeywordResearchProjectSettings
     private(set) var backgroundModelStore: BackgroundModelStore?
     private(set) var backgroundModelStoreRevision = 0
 
@@ -139,7 +140,7 @@ final class AppServices {
         let backgroundRefreshAgentController = BackgroundRefreshAgentController(
             defaults: defaults
         )
-        let analyticsService = AnalyticsService(settingsStore: settingsStore)
+        let analyticsService = AnalyticsService(settingsStore: settingsStore, defaults: defaults)
         let appleAdsWebSessionStore = AppleAdsWebSessionStore(
             defaults: defaults,
             keychain: keychain,
@@ -226,6 +227,7 @@ final class AppServices {
             ?? backgroundModelStore.map {
                 KeywordResearchProjectCopyService(backgroundModelStore: $0)
             }
+        let keywordResearchProjectSettings = KeywordResearchProjectSettings(defaults: defaults)
         let metadataEnrichmentScheduler: (@Sendable ([RankingMetadataEnrichmentRequest]) -> Void)?
         if let backgroundModelStore {
             let metadataEnrichmentQueue = RankingMetadataEnrichmentWorkQueue(filter: { requests in
@@ -276,7 +278,7 @@ final class AppServices {
                             storefrontCode: request.storefront,
                             in: modelContext
                         )
-                        if webMetadata.ratingCount != nil || webMetadata.averageRating != nil || webMetadata.ratingCounts != nil {
+                        if webMetadata.ratingCount != nil {
                             let result = AppStorefrontRatingResult(
                                 appStoreID: webMetadata.appStoreID,
                                 storefront: request.storefront,
@@ -365,7 +367,9 @@ final class AppServices {
         let headlessRefreshService: HeadlessRefreshService?
         if let backgroundModelStore,
            let appMetadataRefreshService,
-           let appDetailRefreshService {
+           let appDetailRefreshService,
+           let keywordResearchRankingWorkflow,
+           let keywordResearchMetricsWorkflow {
             let planLoader = DailyRefreshPlanLoader(
                 backgroundModelStore: backgroundModelStore
             )
@@ -375,6 +379,20 @@ final class AppServices {
                 },
                 refreshDetail: { request in
                     try await appDetailRefreshService.refreshCancellable(request)
+                }
+            )
+            let researchAdapter = HeadlessRefreshResearchAdapter(
+                refreshRank: { project, keyword in
+                    _ = try await keywordResearchRankingWorkflow.refresh(
+                        projectGeneration: project,
+                        keywordGeneration: keyword
+                    )
+                },
+                refreshPopularity: { project, keywords in
+                    try await keywordResearchMetricsWorkflow.refresh(
+                        projectGeneration: project,
+                        keywordGenerations: keywords
+                    ).outcomes
                 }
             )
             headlessRefreshService = HeadlessRefreshService(
@@ -396,7 +414,9 @@ final class AppServices {
                                     .popularityContextAppStoreID,
                                 appleAdsWebSession: appleAdsWebSessionStore.recoverSessionIfNeeded(),
                                 appStoreConnectCredentials: appStoreConnectCredentialStore
-                                    .credentials
+                                    .credentials,
+                                researchProjectIDs: keywordResearchProjectSettings
+                                    .dailyRefreshProjectIDs
                             )
                         }
                         try Task.checkCancellation()
@@ -404,6 +424,9 @@ final class AppServices {
                     },
                     refreshApp: { plan in
                         try await appAdapter.refresh(plan)
+                    },
+                    refreshResearch: { batch in
+                        try await researchAdapter.refresh(batch)
                     },
                     recordObservation: { observation in
                         await headlessRefreshObservationRecorder.record(observation)
@@ -454,6 +477,7 @@ final class AppServices {
         self.keywordResearchProjectCopyService = keywordResearchProjectCopyService
         self.keywordResearchRankingWorkflow = keywordResearchRankingWorkflow
         self.keywordResearchMetricsWorkflow = keywordResearchMetricsWorkflow
+        self.keywordResearchProjectSettings = keywordResearchProjectSettings
         let mcpServerProvider = OpenASOMCPServerProvider {
             guard let backgroundModelStore, let keywordResearchProjectStore else {
                 throw OpenASOError.providerUnavailable("OpenASO MCP needs an initialized workspace store.")
@@ -553,7 +577,7 @@ final class AppServices {
 
     func recordHeadlessRefreshCompletion(_ summary: HeadlessRefreshRunSummary) {
         settingsStore.recordBackgroundRefreshRun(BackgroundRefreshRunRecord(summary: summary))
-        if summary.plannedAppCount > 0 {
+        if summary.plannedAppCount > 0 || summary.research.planned > 0 {
             markBackgroundModelStoreChanged()
         }
         if summary.ratingsReviewsFullySucceeded {
@@ -694,7 +718,13 @@ final class AppServices {
             BackgroundModelStore(modelContainer: $0)
         }
 
-        return AppServices(backgroundModelStore: backgroundModelStore)
+        let services = AppServices(backgroundModelStore: backgroundModelStore)
+        if let modelContainer {
+            services.analyticsService.skipNoticeForExistingUser {
+                try modelContainer.mainContext.fetchCount(FetchDescriptor<TrackedApp>()) > 0
+            }
+        }
+        return services
     }
 }
 

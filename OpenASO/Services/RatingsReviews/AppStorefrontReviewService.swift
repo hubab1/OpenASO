@@ -9,68 +9,10 @@ final class AppStorefrontReviewService: Sendable {
         self.fetcher = AppStorefrontReviewFetcher(httpClient: httpClient)
     }
 
-    @MainActor
-    func refreshReviews(
-        for storeApp: StoreApp,
-        storefronts: [String],
-        in modelContext: ModelContext,
-        progress: (@Sendable (_ completed: Int, _ total: Int, _ failureCount: Int) async -> Void)? = nil
-    ) async -> [AppStorefrontReviewRefreshOutcome] {
-        let targetStorefronts = Self.normalizedStorefronts(from: storefronts)
-
-        guard !targetStorefronts.isEmpty else {
-            return [
-                AppStorefrontReviewRefreshOutcome(storefront: "all", fetchedReviews: 0, storedReviews: 0, error: .providerUnavailable("No storefronts were available for reviews refresh."))
-            ]
-        }
-
-        var outcomes: [AppStorefrontReviewRefreshOutcome] = []
-        var completedCount = 0
-        var failureCount = 0
-        await progress?(0, targetStorefronts.count, 0)
-        for storefront in targetStorefronts {
-            do {
-                let counts = try await refreshStorefrontReviews(
-                    appStoreID: storeApp.appStoreID,
-                    storefront: storefront,
-                    storeApp: storeApp,
-                    in: modelContext
-                )
-                outcomes.append(AppStorefrontReviewRefreshOutcome(
-                    storefront: storefront,
-                    fetchedReviews: counts.fetched,
-                    storedReviews: counts.stored,
-                    error: nil
-                ))
-            } catch {
-                failureCount += 1
-                outcomes.append(AppStorefrontReviewRefreshOutcome(
-                    storefront: storefront,
-                    fetchedReviews: 0,
-                    storedReviews: 0,
-                    error: OpenASOError.map(error)
-                ))
-            }
-            completedCount += 1
-            await progress?(completedCount, targetStorefronts.count, failureCount)
-        }
-        return outcomes
-    }
-
     static func normalizedStorefronts(from storefronts: [String]) -> [String] {
         Array(Set(storefronts.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }.filter { !$0.isEmpty })).sorted()
-    }
-
-    func fetchReviews(
-        appStoreID: Int64,
-        storefront: String
-    ) async throws -> [AppStorefrontReviewResult] {
-        try await fetcher.fetchReviews(
-            appStoreID: appStoreID,
-            storefront: storefront
-        )
     }
 
     func fetchReviewPages(
@@ -83,48 +25,6 @@ final class AppStorefrontReviewService: Sendable {
             storefront: storefront,
             handlePage: handlePage
         )
-    }
-
-    @MainActor
-    func refreshStorefrontReviews(
-        appStoreID: Int64,
-        storefront: String,
-        storeApp: StoreApp,
-        in modelContext: ModelContext
-    ) async throws -> (fetched: Int, stored: Int) {
-        let normalizedStorefront = storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var seenReviewIDs = Set<String>()
-        var fetchedCount = 0
-        var storedCount = 0
-        var page = 1
-
-        while true {
-            let pageReviews = try await fetcher.fetchPage(
-                page: page,
-                appStoreID: appStoreID,
-                storefront: normalizedStorefront
-            )
-            guard !pageReviews.isEmpty else {
-                break
-            }
-
-            let newReviews = pageReviews.filter { review in
-                seenReviewIDs.insert(review.reviewID).inserted
-            }
-            guard !newReviews.isEmpty else {
-                break
-            }
-
-            fetchedCount += newReviews.count
-            let pageStoredCount = try upsert(newReviews, storeApp: storeApp, in: modelContext)
-            storedCount += pageStoredCount
-            try modelContext.save()
-            guard pageStoredCount == newReviews.count else {
-                break
-            }
-            page += 1
-        }
-        return (fetchedCount, storedCount)
     }
 
     func upsert(
@@ -287,18 +187,6 @@ private struct AppStorefrontReviewFetcher: Sendable {
         self.httpClient = httpClient
     }
 
-    func fetchReviews(
-        appStoreID: Int64,
-        storefront: String
-    ) async throws -> [AppStorefrontReviewResult] {
-        var results: [AppStorefrontReviewResult] = []
-        _ = try await fetchReviewPages(appStoreID: appStoreID, storefront: storefront) { pageReviews in
-            results.append(contentsOf: pageReviews)
-            return true
-        }
-        return results
-    }
-
     func fetchReviewPages(
         appStoreID: Int64,
         storefront: String,
@@ -307,32 +195,24 @@ private struct AppStorefrontReviewFetcher: Sendable {
         let normalizedStorefront = storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var seenReviewIDs = Set<String>()
         var fetchedCount = 0
-        var page = 1
 
-        while true {
+        for page in 1 ... PublicReviewFeed.pageCount {
             let pageReviews = try await fetchPage(
                 page: page,
                 appStoreID: appStoreID,
                 storefront: normalizedStorefront
             )
-            guard !pageReviews.isEmpty else {
-                break
-            }
-
             let newReviews = pageReviews.filter { review in
                 seenReviewIDs.insert(review.reviewID).inserted
             }
-
             guard !newReviews.isEmpty else {
                 break
             }
 
             fetchedCount += newReviews.count
-            let shouldContinue = try await handlePage(newReviews)
-            guard shouldContinue else {
+            guard try await handlePage(newReviews) else {
                 break
             }
-            page += 1
         }
 
         return fetchedCount

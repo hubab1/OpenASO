@@ -32,7 +32,7 @@ enum CSVTable {
             .joined(separator: "\n") + "\n"
     }
 
-    static func parse(_ csv: String) -> [[String]] {
+    static func parse(_ csv: String, delimiter: Character = ",") -> [[String]] {
         var rows: [[String]] = []
         var row: [String] = []
         var field = ""
@@ -67,7 +67,7 @@ enum CSVTable {
                     isInsideQuotedField = true
                 case "\"":
                     field.append(character)
-                case ",":
+                case delimiter:
                     row.append(field)
                     field = ""
                 case "\r\n":
@@ -95,66 +95,6 @@ enum CSVTable {
         return rows
     }
 
-    static func requiredColumnLookup(headers: [String], in row: [String]) throws -> [String: [Int]] {
-        let lookup = columnLookup(in: row)
-
-        for header in headers {
-            guard lookup[normalizedHeader(header)]?.isEmpty == false else {
-                throw CSVError.missingColumn(header)
-            }
-        }
-
-        return lookup
-    }
-
-    static func columnLookup(in row: [String]) -> [String: [Int]] {
-        var lookup: [String: [Int]] = [:]
-        for (index, column) in row.enumerated() {
-            let normalizedColumn = normalizedHeader(column)
-            guard !normalizedColumn.isEmpty else {
-                continue
-            }
-            lookup[normalizedColumn, default: []].append(index)
-        }
-        return lookup
-    }
-
-    static func containsAnyHeader(_ headers: [String], in lookup: [String: [Int]]) -> Bool {
-        headers.contains { lookup[normalizedHeader($0)]?.isEmpty == false }
-    }
-
-    static func value(_ headers: [String], in row: [String], lookup: [String: [Int]]) -> String {
-        for header in headers {
-            let value = value(header, in: row, lookup: lookup)
-            if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return value
-            }
-        }
-
-        guard let firstHeader = headers.first else {
-            return ""
-        }
-        return value(firstHeader, in: row, lookup: lookup)
-    }
-
-    static func value(_ header: String, in row: [String], lookup: [String: [Int]]) -> String {
-        guard let indexes = lookup[normalizedHeader(header)] else {
-            return ""
-        }
-
-        for index in indexes where row.indices.contains(index) {
-            let value = row[index]
-            if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return value
-            }
-        }
-
-        guard let firstIndex = indexes.first, row.indices.contains(firstIndex) else {
-            return ""
-        }
-        return row[firstIndex]
-    }
-
     static func string(from date: Date?) -> String {
         guard let date else { return "" }
         return dateFormatter.string(from: date)
@@ -177,10 +117,6 @@ enum CSVTable {
         return "\"\(field.replacingOccurrences(of: "\"", with: "\"\""))\""
     }
 
-    private static func normalizedHeader(_ header: String) -> String {
-        header.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -191,108 +127,79 @@ enum CSVTable {
 }
 
 enum CSVError: LocalizedError, Equatable {
-    case missingColumn(String)
-    case noKeywordRows(parsedRowCount: Int, headers: [String])
+    case missingColumns(found: [String])
+    case noKeywords
+    case noCountries
 
     var errorDescription: String? {
         switch self {
-        case .missingColumn(let column):
-            return "The CSV is missing the required column: \(column)."
-        case .noKeywordRows(let parsedRowCount, let headers):
-            let headerList = headers
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .prefix(8)
-                .joined(separator: ", ")
-            let headerMessage = headerList.isEmpty ? "No headers were found." : "Detected headers: \(headerList)."
-            return "No keyword rows were found in the CSV. Parsed \(parsedRowCount) data row\(parsedRowCount == 1 ? "" : "s"). \(headerMessage)"
+        case .missingColumns(let names):
+            "This file has the columns \(Self.list(of: names)). OpenASO needs the columns Keyword and Country."
+        case .noKeywords:
+            "This file has no keywords."
+        case .noCountries:
+            "This file names no countries. Add a column Country, or paste the keywords into Add Keywords."
         }
+    }
+
+    private static func list(of names: [String]) -> String {
+        let names = names.filter { !$0.isEmpty }
+        var list = names.prefix(8).map(\.shortenedForMessage)
+        if names.count > list.count { list.append("\(names.count - list.count) more") }
+        return list.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
     }
 }
 
 struct TrackedKeywordCSVRow: Equatable {
-    var appName: String
-    var appID: String
-    var platform: String
-    var keyword: String
-    var storeDomain: String
-    var store: String
-    var note: String
-    var lastUpdate: String
-    var ranking: String
-    var change: String
-    var popularity: String
-    var difficulty: String
-    var appsInRanking: String
-    var tags: String
+    var appName = ""
+    var appID = ""
+    var platform = ""
+    var keyword = ""
+    var storeDomain = ""
+    var store = ""
+    var note = ""
+    var lastUpdate = ""
+    var ranking = ""
+    var change = ""
+    var popularity = ""
+    var difficulty = ""
+    var appsInRanking = ""
+    var tags = ""
 }
 
 enum TrackedKeywordCSVFormat {
-    private static let headers = [
-        "App Name",
-        "App Id",
-        "Platform",
-        "Keyword",
-        "Store Domain",
-        "Store",
-        "Note",
-        "Last Update",
-        "Ranking",
-        "Change",
-        "Popularity",
-        "Difficulty",
-        "Apps in Ranking",
-        "Tags"
+    typealias Field = WritableKeyPath<TrackedKeywordCSVRow, String> & Sendable
+
+    /// Files are written with the first name of a column and read with all of them.
+    static let columns: [(field: Field, names: [String])] = [
+        (\.appName, ["App Name"]),
+        (\.appID, ["App Id", "AppID"]),
+        (\.platform, ["Platform", "Device"]),
+        (\.keyword, ["Keyword", "Keywords"]),
+        (\.storeDomain, ["Store Domain", "Country", "Country Code", "Country or Region", "Storefront"]),
+        (\.store, ["Store"]),
+        (\.note, ["Note", "Notes"]),
+        (\.lastUpdate, ["Last Update"]),
+        (\.ranking, ["Ranking"]),
+        (\.change, ["Change"]),
+        (\.popularity, ["Popularity"]),
+        (\.difficulty, ["Difficulty"]),
+        (\.appsInRanking, ["Apps in Ranking"]),
+        (\.tags, ["Tags"])
     ]
-    private static let requiredHeaders = [
-        "Keyword"
-    ]
-    private static let appIDHeaders = ["App Id", "AppID"]
-    private static let storeDomainHeaders = ["Store Domain", "Country"]
 
     static func encode(rows: [TrackedKeywordCSVRow]) -> String {
-        CSVTable.encode(headers: headers, rows: rows.map(fields))
+        CSVTable.encode(
+            headers: columns.map { $0.names[0] },
+            rows: rows.map { row in columns.map { row[keyPath: $0.field] } }
+        )
     }
 
+    /// For an import that doesn't show which rows it skips: they come back
+    /// empty, so it counts them as invalid.
     static func decode(_ csv: String) throws -> [TrackedKeywordCSVRow] {
-        let table = CSVTable.parse(csv)
-        guard let header = table.first else {
-            return []
-        }
-
-        let lookup = try CSVTable.requiredColumnLookup(headers: requiredHeaders, in: header)
-        guard CSVTable.containsAnyHeader(storeDomainHeaders, in: lookup) else {
-            throw CSVError.missingColumn("Store Domain")
-        }
-
-        let rows = table.dropFirst().compactMap { row in
-            let csvRow = TrackedKeywordCSVRow(
-                appName: CSVTable.value("App Name", in: row, lookup: lookup),
-                appID: CSVTable.value(appIDHeaders, in: row, lookup: lookup),
-                platform: CSVTable.value("Platform", in: row, lookup: lookup),
-                keyword: CSVTable.value("Keyword", in: row, lookup: lookup),
-                storeDomain: CSVTable.value(storeDomainHeaders, in: row, lookup: lookup),
-                store: CSVTable.value("Store", in: row, lookup: lookup),
-                note: CSVTable.value("Note", in: row, lookup: lookup),
-                lastUpdate: CSVTable.value("Last Update", in: row, lookup: lookup),
-                ranking: CSVTable.value("Ranking", in: row, lookup: lookup),
-                change: CSVTable.value("Change", in: row, lookup: lookup),
-                popularity: CSVTable.value("Popularity", in: row, lookup: lookup),
-                difficulty: CSVTable.value("Difficulty", in: row, lookup: lookup),
-                appsInRanking: CSVTable.value("Apps in Ranking", in: row, lookup: lookup),
-                tags: CSVTable.value("Tags", in: row, lookup: lookup)
-            )
-
-            return csvRow.keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : csvRow
-        }
-
-        if rows.isEmpty, table.dropFirst().contains(where: { row in
-            row.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        }) {
-            throw CSVError.noKeywordRows(parsedRowCount: table.dropFirst().count, headers: header)
-        }
-
-        return rows
+        guard case .keywords(let rows, let skipped) = try KeywordFile(text: csv) else { throw CSVError.noCountries }
+        return rows + skipped.map { _ in TrackedKeywordCSVRow() }
     }
 
     static func debugImportSummary(
@@ -327,25 +234,6 @@ enum TrackedKeywordCSVFormat {
 
     static func date(from string: String) -> Date? {
         CSVTable.date(from: string)
-    }
-
-    private static func fields(for row: TrackedKeywordCSVRow) -> [String] {
-        [
-            row.appName,
-            row.appID,
-            row.platform,
-            row.keyword,
-            row.storeDomain,
-            row.store,
-            row.note,
-            row.lastUpdate,
-            row.ranking,
-            row.change,
-            row.popularity,
-            row.difficulty,
-            row.appsInRanking,
-            row.tags
-        ]
     }
 
     private static func debugJoinedFields(_ fields: [String]) -> String {

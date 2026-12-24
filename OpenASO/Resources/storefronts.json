@@ -1216,5 +1216,12 @@
     "alpha3Code": "zmb",
     "flagEmoji": "🇿🇲",
     "languageCode": "en-ZM"
+  },
+  {
+    "code": "xk",
+    "name": "Kosovo",
+    "alpha3Code": "xkx",
+    "flagEmoji": "🇽🇰",
+    "languageCode": "en-XK"
   }
 ]

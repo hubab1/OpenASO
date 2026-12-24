@@ -155,7 +155,7 @@ struct RankingCatalogEvidenceFingerprint: Hashable, Sendable {
 
     private init(item: SearchRankingItem, pageResult: RankingRefreshPageResult, storefront: String) {
         self.storefront = storefront
-        self.sourceRaw = pageResult.page.source.rawValue
+        self.sourceRaw = pageResult.page.source.dayKey
         self.requestedPlatformRaw = pageResult.request.platform.rawValue
         self.appStoreID = item.appStoreID
         var hasher = Hasher()
@@ -178,6 +178,7 @@ struct RankingCatalogEvidenceFingerprint: Hashable, Sendable {
         hasher.combine(item.ratingCount)
         hasher.combine(item.averageRating)
         hasher.combine(item.platform)
+        hasher.combine(item.hasFullDetails)
         self.metadataDigest = hasher.finalize()
     }
 }
@@ -698,7 +699,8 @@ final class RankingRefreshCoordinator: Sendable {
                 in: modelContext,
                 cache: &catalogCache
             )
-            if !observation.storefront.isEmpty && (item.ratingCount != nil || item.averageRating != nil) {
+            if item.hasFullDetails, !observation.storefront.isEmpty,
+               item.ratingCount != nil || item.averageRating != nil {
                 ratingObservations.append(.init(.init(
                     appStoreID: item.appStoreID, storefront: pageResult.request.storefront,
                     ratingCount: item.ratingCount, averageRating: item.averageRating, ratingCounts: nil,
@@ -938,7 +940,7 @@ final class RankingRefreshCoordinator: Sendable {
         switch rankingSource {
         case .appStoreWeb:
             return .appStorePage
-        case .iTunesFallback:
+        case .appStoreWebFirst, .iTunesFallback:
             return .iTunesSearch
         }
     }

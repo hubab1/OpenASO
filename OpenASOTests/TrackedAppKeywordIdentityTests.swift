@@ -29,17 +29,18 @@ struct TrackedAppKeywordIdentityTests {
     }
 
     @Test
-    func bundledStorefrontCatalogMatchesAstroCoverage() throws {
+    func bundledStorefrontCatalogHasEveryAppStoreCountry() throws {
         let url = try #require(Bundle.main.url(forResource: "storefronts", withExtension: "json"))
         let data = try Data(contentsOf: url)
         let storefronts = try JSONDecoder().decode([StorefrontSeed].self, from: data)
         let codes = Set(storefronts.map(\.code))
 
-        #expect(storefronts.count == 174)
+        #expect(storefronts.count == 175)
         #expect(codes.count == storefronts.count)
         #expect(codes.contains("us"))
         #expect(codes.contains("gb"))
         #expect(codes.contains("zm"))
+        #expect(codes.contains("xk"))
     }
 }
 

@@ -1,92 +1,14 @@
 import Foundation
 import SwiftData
 
-struct KeywordResearchCopyTargetSnapshot: Equatable, Hashable, Identifiable, Sendable {
-    /// Canonically encoded store-row identity. Direct `PersistentIdentifier`
-    /// equality is container-instance-sensitive even when its durable Core
-    /// Data URI is unchanged after reopening the same store.
-    let persistentIdentifierToken: Data
-    let appStoreID: Int64
-    let createdAt: Date
-    let name: String
-    let bundleID: String?
-    let subtitle: String?
-    let sellerName: String?
-    let iconURLString: String?
-    let defaultPlatform: AppPlatform
-
-    var id: Int64 { appStoreID }
-}
-
-enum KeywordResearchBundleCompatibility: Equatable, Hashable, Sendable {
-    case matches
-    case mismatch
-    case unavailable
-}
-
-enum KeywordResearchProjectCopyDisposition: Equatable, Hashable, Sendable {
-    case add
-    case alreadyPresent
-}
-
-struct KeywordResearchProjectCopyItem: Equatable, Hashable, Identifiable, Sendable {
-    let keyword: KeywordResearchKeywordSnapshot
-    let trackIdentityKey: String
-    let disposition: KeywordResearchProjectCopyDisposition
-
-    var id: KeywordResearchKeywordGeneration { keyword.generation }
-}
-
-struct KeywordResearchProjectCopyPreview: Equatable, Hashable, Sendable {
-    let project: KeywordResearchProjectSnapshot
-    let target: KeywordResearchCopyTargetSnapshot
-    let bundleCompatibility: KeywordResearchBundleCompatibility
-    let items: [KeywordResearchProjectCopyItem]
-
-    var totalKeywordCount: Int { items.count }
-    var additionCount: Int { items.lazy.filter { $0.disposition == .add }.count }
-    var duplicateCount: Int { items.count - additionCount }
-    var trackIdentityKeys: [String] { items.map(\.trackIdentityKey) }
-}
-
-struct KeywordResearchProjectCopyResult: Equatable, Sendable {
-    let project: KeywordResearchProjectSnapshot
-    let target: KeywordResearchCopyTargetSnapshot
-    let trackIdentityKeys: [String]
-    let insertedTrackIdentityKeys: [String]
-    let alreadyPresentTrackIdentityKeys: [String]
-    /// True when every formerly missing track already satisfied the copy
-    /// postcondition before this attempt. This is semantic convergence, not a
-    /// claim that a particular earlier process executed the operation.
-    let convergedCompletedCopy: Bool
-
-    var totalKeywordCount: Int { trackIdentityKeys.count }
-    var insertedCount: Int { insertedTrackIdentityKeys.count }
-    var alreadyPresentCount: Int { alreadyPresentTrackIdentityKeys.count }
-}
-
-enum KeywordResearchProjectCopyError: Error, Equatable, Sendable {
-    case invalidOffset
-    case invalidLimit
-    case targetNotFound(Int64)
-    case staleTarget(Int64)
-    case stalePreview
-    case projectKeywordLimitExceeded(maximum: Int)
-    case sharedQueryNotFound(String)
-    case sharedQueryMismatch(String)
-    case targetTrackMismatch(String)
-}
-
-/// Previews and atomically copies a research project's current memberships to
-/// one existing tracked App Store app.
+/// Previews and atomically copies all or some of a research project's current
+/// memberships to one existing tracked App Store app.
 ///
 /// The copy creates only missing `TrackedAppKeyword` rows. It keeps the
 /// research project, never overwrites an existing track, points new tracks at
 /// the existing shared `KeywordQuery`, and deliberately creates no tracked
 /// ranking, refresh-status, or refresh-attempt history.
 actor KeywordResearchProjectCopyService {
-    static let maximumTargetPageLimit = 200
-
     private let modelStore: BackgroundModelStore
     private let now: @Sendable () -> Date
     private let mutationCheckpoint: @Sendable (_ insertedCount: Int) throws -> Void
@@ -101,36 +23,23 @@ actor KeywordResearchProjectCopyService {
         self.mutationCheckpoint = mutationCheckpoint
     }
 
-    func listTargets(
-        offset: Int = 0,
-        limit: Int = 50
-    ) async throws -> KeywordResearchPage<KeywordResearchCopyTargetSnapshot> {
-        try Self.validatePagination(offset: offset, limit: limit)
-
-        return try await modelStore.read { modelContext in
-            var descriptor = FetchDescriptor<TrackedApp>(sortBy: [
-                SortDescriptor(\TrackedApp.createdAt, order: .forward),
-                SortDescriptor(\TrackedApp.appStoreID, order: .forward)
-            ])
-            descriptor.fetchOffset = offset
-            descriptor.fetchLimit = limit + 1
-            let targets = try modelContext.fetch(descriptor).map { target in
-                guard target.storeApp.appStoreID == target.appStoreID else {
-                    throw KeywordResearchProjectCopyError.staleTarget(target.appStoreID)
+    /// All tracked apps: pinned ones first, then from A to Z.
+    func listTargets() async throws -> [KeywordResearchCopyTargetSnapshot] {
+        try await modelStore.read { modelContext in
+            try modelContext.fetch(FetchDescriptor<TrackedApp>())
+                .sorted(by: Self.isListedBefore)
+                .map { target in
+                    guard target.storeApp.appStoreID == target.appStoreID else {
+                        throw KeywordResearchProjectCopyError.staleTarget(target.appStoreID)
+                    }
+                    return try Self.targetSnapshot(target)
                 }
-                return try Self.targetSnapshot(target)
-            }
-            let hasMore = targets.count > limit
-            let pageItems = Array(targets.prefix(limit))
-            return KeywordResearchPage(
-                items: pageItems,
-                nextOffset: hasMore ? offset + pageItems.count : nil
-            )
         }
     }
 
+    /// Compares the project as it is now with the keywords of the app.
     func preview(
-        projectRevision: KeywordResearchProjectRevision,
+        project generation: KeywordResearchProjectGeneration,
         targetAppStoreID: Int64
     ) async throws -> KeywordResearchProjectCopyPreview {
         try Task.checkCancellation()
@@ -138,7 +47,7 @@ actor KeywordResearchProjectCopyService {
         return try await modelStore.read { modelContext in
             try Task.checkCancellation()
             let project = try Self.requireProject(
-                revision: projectRevision,
+                generation: generation,
                 in: modelContext
             )
             let target = try Self.requireTarget(
@@ -167,6 +76,7 @@ actor KeywordResearchProjectCopyService {
             // Of keywords that only differ in the bytes of their accents, the
             // app gets the first one.
             var trackedIdentityKeys = Set(existingTracks.map(\.identityKey))
+            let popularity = try Self.popularityByQueryKey(for: keywords, in: modelContext)
             let projectSnapshot = Self.projectSnapshot(project)
             let targetSnapshot = try Self.targetSnapshot(target)
 
@@ -183,13 +93,17 @@ actor KeywordResearchProjectCopyService {
                         trackIdentityKey: identityKey,
                         disposition: trackedIdentityKeys.insert(identityKey).inserted
                             ? .add
-                            : .alreadyPresent
+                            : .alreadyPresent,
+                        popularity: popularity[keyword.queryKey]
                     )
                 }
             )
         }
     }
 
+    /// Copies the keywords of a preview, which may hold only some of the
+    /// project's keywords. Refuses when the project, one of these keywords, or
+    /// their tracks in the app have changed since the preview.
     func copy(
         preview: KeywordResearchProjectCopyPreview
     ) async throws -> KeywordResearchProjectCopyResult {
@@ -216,11 +130,11 @@ actor KeywordResearchProjectCopyService {
                 throw KeywordResearchProjectCopyError.staleTarget(target.appStoreID)
             }
 
-            let keywords = try Self.requireBoundedKeywords(
+            let projectKeywords = try Self.requireBoundedKeywords(
                 projectID: project.id,
                 in: modelContext
             )
-            guard Self.matchesPreview(keywords: keywords, preview: preview) else {
+            guard let keywords = Self.keywords(of: preview, in: projectKeywords) else {
                 throw KeywordResearchProjectCopyError.stalePreview
             }
             let queries = try Self.requireQueries(for: keywords, in: modelContext)
@@ -305,33 +219,38 @@ actor KeywordResearchProjectCopyService {
 }
 
 private extension KeywordResearchProjectCopyService {
-    static func validatePagination(offset: Int, limit: Int) throws {
-        guard (1...maximumTargetPageLimit).contains(limit) else {
-            throw KeywordResearchProjectCopyError.invalidLimit
-        }
-        guard offset >= 0, offset <= Int.max - limit else {
-            throw KeywordResearchProjectCopyError.invalidOffset
-        }
+    static func isListedBefore(_ first: TrackedApp, _ second: TrackedApp) -> Bool {
+        if first.isPinned != second.isPinned { return first.isPinned }
+        let order = first.name.localizedStandardCompare(second.name)
+        return order == .orderedSame ? first.appStoreID < second.appStoreID : order == .orderedAscending
     }
 
     static func requireProject(
-        revision: KeywordResearchProjectRevision,
+        generation: KeywordResearchProjectGeneration,
         in modelContext: ModelContext
     ) throws -> KeywordResearchProject {
-        let projectID = revision.generation.id
+        let projectID = generation.id
         var descriptor = FetchDescriptor<KeywordResearchProject>(
             predicate: #Predicate { project in
                 project.id == projectID
             }
         )
         descriptor.fetchLimit = 1
-        guard let project = try modelContext.fetch(descriptor).first else {
+        guard let project = try modelContext.fetch(descriptor).first,
+              project.incarnationID == generation.incarnationID
+        else {
             throw KeywordResearchProjectStoreError.projectNotFound(projectID)
         }
-        guard project.incarnationID == revision.generation.incarnationID,
-              project.updatedAt == revision.updatedAt
-        else {
-            throw KeywordResearchProjectStoreError.staleProjectRevision(projectID)
+        return project
+    }
+
+    static func requireProject(
+        revision: KeywordResearchProjectRevision,
+        in modelContext: ModelContext
+    ) throws -> KeywordResearchProject {
+        let project = try requireProject(generation: revision.generation, in: modelContext)
+        guard project.updatedAt == revision.updatedAt else {
+            throw KeywordResearchProjectStoreError.staleProjectRevision(project.id)
         }
         return project
     }
@@ -409,6 +328,13 @@ private extension KeywordResearchProjectCopyService {
         return queriesByKey
     }
 
+    static func popularityByQueryKey(
+        for keywords: [KeywordResearchKeyword],
+        in modelContext: ModelContext
+    ) throws -> [String: Int] {
+        try KeywordDailyMetric.byQueryKey(keywords.map(\.queryKey), in: modelContext).compactMapValues(\.popularityScore)
+    }
+
     static func requireTargetTracks(
         target: TrackedApp,
         identityKeys: [String],
@@ -460,20 +386,27 @@ private extension KeywordResearchProjectCopyService {
         }
     }
 
-    static func matchesPreview(
-        keywords: [KeywordResearchKeyword],
-        preview: KeywordResearchProjectCopyPreview
-    ) -> Bool {
-        guard keywords.count == preview.items.count else { return false }
-        return zip(keywords, preview.items).allSatisfy { keyword, item in
-            keywordSnapshot(keyword) == item.keyword
-                && item.trackIdentityKey == TrackedAppKeyword.makeIdentityKey(
+    /// The previewed keywords, or nil if one of them is missing, changed, or
+    /// listed twice.
+    static func keywords(
+        of preview: KeywordResearchProjectCopyPreview,
+        in projectKeywords: [KeywordResearchKeyword]
+    ) -> [KeywordResearchKeyword]? {
+        var remaining = Dictionary(uniqueKeysWithValues: projectKeywords.map { ($0.id, $0) })
+        var keywords: [KeywordResearchKeyword] = []
+        for item in preview.items {
+            guard let keyword = remaining.removeValue(forKey: item.keyword.id),
+                  keywordSnapshot(keyword) == item.keyword,
+                  item.trackIdentityKey == TrackedAppKeyword.makeIdentityKey(
                     appStoreID: preview.target.appStoreID,
                     term: keyword.term,
                     storefront: keyword.storefront,
                     platform: keyword.platform
-                )
+                  )
+            else { return nil }
+            keywords.append(keyword)
         }
+        return keywords
     }
 
     static func hasConvergedCopyPostcondition(

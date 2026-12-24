@@ -193,6 +193,81 @@ struct DailyRefreshSchedulerTests {
     }
 
     @Test
+    func nextRefreshIsTodayUntilTodaysHasRunAndTomorrowAfterThat() {
+        let calendar = utcCalendar()
+        func day(_ day: Int, hour: Int) -> Date {
+            date(year: 2026, month: 1, day: day, hour: hour, calendar: calendar)
+        }
+        func nextRefresh(claimedAt: Date?, now: Date) -> Date? {
+            DailyRefreshDuePolicy.nextRefresh(
+                configuration: DailyRefreshScheduleConfiguration(
+                    isAutomaticRefreshEnabled: true, refreshTimeMinutes: 7 * 60
+                ),
+                lastClaimedAt: claimedAt,
+                now: now,
+                calendar: calendar,
+                startsOnFullHours: true
+            )
+        }
+
+        #expect(nextRefresh(claimedAt: day(4, hour: 7), now: day(5, hour: 6)) == day(5, hour: 7))
+        #expect(nextRefresh(claimedAt: day(5, hour: 7), now: day(5, hour: 9)) == day(6, hour: 7))
+    }
+
+    /// Today's refresh ran at 07:00 and the time was then changed to 20:00: the refresh of today is done.
+    @Test
+    func nextRefreshSkipsALaterTimeOnADayThatIsDone() {
+        let calendar = utcCalendar()
+
+        let next = DailyRefreshDuePolicy.nextRefresh(
+            configuration: DailyRefreshScheduleConfiguration(
+                isAutomaticRefreshEnabled: true, refreshTimeMinutes: 20 * 60
+            ),
+            lastClaimedAt: date(year: 2026, month: 1, day: 5, hour: 7, calendar: calendar),
+            now: date(year: 2026, month: 1, day: 5, hour: 9, calendar: calendar),
+            calendar: calendar,
+            startsOnFullHours: true
+        )
+
+        #expect(next == date(year: 2026, month: 1, day: 6, hour: 20, calendar: calendar))
+    }
+
+    /// The background item looks once per hour, OpenASO itself at once.
+    @Test
+    func aDueRefreshWaitsForTheNextFullHourOnlyInTheBackground() {
+        let calendar = utcCalendar()
+        let now = date(year: 2026, month: 1, day: 5, hour: 9, minute: 20, calendar: calendar)
+        func nextRefresh(startsOnFullHours: Bool) -> Date? {
+            DailyRefreshDuePolicy.nextRefresh(
+                configuration: DailyRefreshScheduleConfiguration(
+                    isAutomaticRefreshEnabled: true, refreshTimeMinutes: 7 * 60
+                ),
+                lastClaimedAt: nil,
+                now: now,
+                calendar: calendar,
+                startsOnFullHours: startsOnFullHours
+            )
+        }
+
+        #expect(nextRefresh(startsOnFullHours: true)
+            == date(year: 2026, month: 1, day: 5, hour: 10, calendar: calendar))
+        #expect(nextRefresh(startsOnFullHours: false) == now)
+    }
+
+    @Test
+    func thereIsNoNextRefreshWhileItIsOff() {
+        #expect(DailyRefreshDuePolicy.nextRefresh(
+            configuration: DailyRefreshScheduleConfiguration(
+                isAutomaticRefreshEnabled: false, refreshTimeMinutes: 7 * 60
+            ),
+            lastClaimedAt: nil,
+            now: .now,
+            calendar: utcCalendar(),
+            startsOnFullHours: true
+        ) == nil)
+    }
+
+    @Test
     func policyUsesCalendarDSTRulesForMissingAndRepeatedWallTimes() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
@@ -584,6 +659,49 @@ struct DailyRefreshSchedulerTests {
 
         #expect(await recorder.evaluationCount() == 1)
         #expect(await recorder.runs().isEmpty)
+    }
+
+    /// Closing the window or changing the time stops the schedule. The started refresh is the only one of the
+    /// day, so it has to finish.
+    @Test
+    func aStartedRefreshFinishesWhenTheScheduleStops() async throws {
+        let now = date(year: 2026, month: 1, day: 2, hour: 7, calendar: utcCalendar())
+        let refreshStarted = DailyRefreshOneShotSignal()
+        let refreshGate = DailyRefreshOneShotSignal()
+        let recorder = DailyRefreshLifecycleRecorder()
+        let scheduler = DailyRefreshScheduler(
+            evaluateAndClaim: { _, _ in
+                await recorder.recordEvaluation()
+                return DailyRefreshClaimEvaluation(
+                    claim: DailyRefreshScheduleClaim(
+                        claimedAt: now, scheduledFor: now, refreshRatingsAndReviews: false
+                    ),
+                    nextCheckAt: now.addingTimeInterval(24 * 60 * 60)
+                )
+            },
+            runHeadlessRefresh: { request in
+                refreshStarted.signal()
+                do {
+                    try await refreshGate.wait()
+                    await recorder.recordRun(request, claimWasPersisted: true)
+                } catch {
+                    Issue.record("The started refresh was cancelled")
+                }
+                return makeSummary(for: request, at: now, disposition: .success)
+            },
+            now: { now },
+            sleepUntil: { date in await recorder.recordSleep(date) }
+        )
+
+        let task = Task { await scheduler.run() }
+        try await refreshStarted.wait()
+        task.cancel()
+        refreshGate.signal()
+        await task.value
+
+        #expect(await recorder.runs().count == 1)
+        #expect(await recorder.evaluationCount() == 1)
+        #expect(await recorder.sleepDates().isEmpty)
     }
 }
 

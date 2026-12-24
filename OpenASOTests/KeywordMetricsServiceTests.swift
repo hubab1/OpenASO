@@ -889,7 +889,7 @@ struct KeywordMetricsServiceTests {
         #expect(result.outcomes.first?.disposition == .failed)
         #expect(result.skippedCount == 0)
         #expect(result.failureCount == 1)
-        #expect(result.firstErrorMessage?.contains("Connect your Apple Ads account") == true)
+        #expect(result.firstErrorMessage?.contains(AppleAdsPopularityFallbackMessaging.webConnectionRequired) == true)
         #expect(stored.popularityScore == 74)
         #expect(stored.statusMessage == "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)")
         #expect(progressUpdates == [
@@ -913,7 +913,7 @@ struct KeywordMetricsServiceTests {
 
         #expect(secondResult.outcomes.first?.disposition == .failed)
         #expect(secondResult.failureCount == 1)
-        #expect(retainedFallbackPrompt?.contains("Connect your Apple Ads account") == true)
+        #expect(retainedFallbackPrompt?.contains(AppleAdsPopularityFallbackMessaging.webConnectionRequired) == true)
     }
 
     @Test
@@ -2348,7 +2348,8 @@ struct KeywordMetricsServiceTests {
         let progressUpdates = await progressRecorder.snapshot()
 
         #expect(outcomes.count == tracks.count)
-        #expect(outcomes.allSatisfy { $0.errorMessage?.contains("HTTP 503") == true })
+        let message = OpenASOError.serversFailed.localizedDescription
+        #expect(outcomes.allSatisfy { $0.errorMessage?.hasSuffix(message) == true })
         #expect(requestBodies.snapshot().count == 2)
         #expect(Set(requestBodies.snapshot().flatMap(\.storefronts)) == ["US", "GB"])
         #expect(progressUpdates.count == tracks.count + 1)

@@ -307,6 +307,14 @@ final class AppleAdsWebLoginController: NSObject, AppleAdsWebLoginCapturing {
         .default()
     }
 
+    /// Signs the Apple Account out of the sign-in window.
+    static func removeWebsiteData(from dataStore: WKWebsiteDataStore = makeWebsiteDataStore()) async {
+        await dataStore.removeData(
+            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+            modifiedSince: .distantPast
+        )
+    }
+
     private func dismissWindow() {
         webView?.configuration.userContentController.removeScriptMessageHandler(
             forName: Self.explicitAccountMessageHandler

@@ -124,7 +124,7 @@ actor KeywordResearchRankingWorkflow {
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
-            throw OpenASOError.map(error)
+            throw Self.plainError(error)
         }
         try Task.checkCancellation()
 
@@ -174,6 +174,32 @@ actor KeywordResearchRankingWorkflow {
             rankingCoordinator.scheduleTopRankingMetadataEnrichment(for: pageResult)
         }
         return commit.snapshot
+    }
+
+    /// The App Store is asked in two ways. When both failed, this keeps apart
+    /// what people can solve: no internet connection, and too many requests.
+    /// Other connection problems, such as a timeout, can be over right away.
+    static func plainError(_ error: any Error) -> OpenASOError {
+        let categories: [SearchRankingFailureCategory]
+        switch error {
+        case SearchRankingProviderError.allProvidersFailed(let primary, let fallback):
+            categories = [primary.category, fallback.category]
+        case SearchRankingProviderError.fallbackUnavailable(_, let failure),
+             SearchRankingProviderError.restUnavailable(_, let failure):
+            categories = [failure.category]
+        case let error as URLError:
+            categories = [.transport(code: error.errorCode)]
+        default:
+            return OpenASOError.map(error)
+        }
+        if categories.contains(.transport(code: URLError.Code.notConnectedToInternet.rawValue)) {
+            return .offline
+        }
+        // The App Store also answers with 403 when it gets too many requests.
+        if categories.contains(.httpStatus(429)) || categories.contains(.httpStatus(403)) {
+            return .rateLimited
+        }
+        return .providerUnavailable(error.localizedDescription)
     }
 }
 

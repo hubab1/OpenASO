@@ -61,6 +61,7 @@ final class ScreenshotDownloadService: Sendable {
         self.dataProvider = dataProvider
     }
 
+    /// When it is cancelled, the result only has the screenshots that were finished by then.
     func download(
         jobs: [ScreenshotDownloadJob],
         to destinationRoot: URL,
@@ -81,8 +82,9 @@ final class ScreenshotDownloadService: Sendable {
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<workerCount {
                 group.addTask {
-                    while let job = await queue.next() {
+                    while !Task.isCancelled, let job = await queue.next() {
                         let outcome = await self.download(job: job, to: destinationRoot)
+                        if case .failed = outcome, Task.isCancelled { return }
                         await sink.record(outcome)
                     }
                 }

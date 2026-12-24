@@ -56,12 +56,9 @@ final class AppStorefrontRatingService: Sendable {
         let targetStorefronts = Self.normalizedStorefronts(from: storefronts)
 
         guard !targetStorefronts.isEmpty else {
-            let error = OpenASOError.providerUnavailable("No storefronts were available for ratings refresh.")
-            OpenASOLog.ratings.error(
-                "Ratings refresh aborted appStoreID=\(appStoreID, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
-            )
+            OpenASOLog.ratings.error("Ratings refresh aborted appStoreID=\(appStoreID, privacy: .public) without a country")
             return [
-                AppStorefrontRatingRefreshOutcome(storefront: "all", result: nil, error: error)
+                AppStorefrontRatingRefreshOutcome(storefront: "all", result: nil, error: .noCountry)
             ]
         }
 
@@ -143,7 +140,10 @@ final class AppStorefrontRatingService: Sendable {
             )
         } catch let mismatch as AppStorefrontRatingStorefrontMismatch {
             try Task.checkCancellation()
-            let mappedError = OpenASOError.providerUnavailable(mismatch.localizedDescription)
+            let mappedError = OpenASOError.unexpectedResponse(ErrorText(
+                "The App Store answered for another country. Try again in a few minutes.",
+                details: mismatch.localizedDescription
+            ))
             OpenASOLog.ratings.error(
                 "Ratings storefront mismatch storefront=\(storefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) actualStorefront=\(mismatch.actual, privacy: .public) finalURL=\(mismatch.finalURL ?? "nil", privacy: .public)"
             )
@@ -158,7 +158,7 @@ final class AppStorefrontRatingService: Sendable {
             }
             let mappedError = OpenASOError.map(error)
             OpenASOLog.ratings.error(
-                "Ratings refresh failed storefront=\(storefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) error=\(mappedError.localizedDescription, privacy: .public)"
+                "Ratings refresh failed storefront=\(storefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) error=\(mappedError.fullDescription, privacy: .public)"
             )
             return AppStorefrontRatingRefreshOutcome(
                 storefront: storefront,
@@ -215,6 +215,7 @@ private struct AppStorefrontRatingFetcher: Sendable {
         storefront: String
     ) async throws -> AppStorefrontRatingResult {
         let normalizedStorefront = storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let lookupError: any Error
 
         do {
             return try await fetchRatingsOnce(
@@ -232,16 +233,23 @@ private struct AppStorefrontRatingFetcher: Sendable {
             throw error
         } catch {
             OpenASOLog.ratings.warning(
-                "iTunes Lookup ratings fetch failed storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) error=\(OpenASOError.map(error).localizedDescription, privacy: .public); falling back to App Store page"
+                "iTunes Lookup ratings fetch failed storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) error=\(OpenASOError.map(error).fullDescription, privacy: .public); falling back to App Store page"
             )
+            lookupError = error
         }
 
-        return try await fetchRatingsOnce(
-            request: try makeAppStoreRequest(appStoreID: appStoreID, storefront: normalizedStorefront),
-            appStoreID: appStoreID,
-            storefront: normalizedStorefront,
-            source: .appStorePage
-        )
+        do {
+            return try await fetchRatingsOnce(
+                request: try makeAppStoreRequest(appStoreID: appStoreID, storefront: normalizedStorefront),
+                appStoreID: appStoreID,
+                storefront: normalizedStorefront,
+                source: .appStorePage
+            )
+        } catch OpenASOError.decodingFailed {
+            // The lookup is the main source. Its problem says more than a
+            // page without star counts.
+            throw lookupError
+        }
     }
 
     private func fetchRatingsOnce(
@@ -261,7 +269,9 @@ private struct AppStorefrontRatingFetcher: Sendable {
         OpenASOLog.ratings.debug(
             "Ratings response source=\(source.rawValue, privacy: .public) storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) status=\(httpResponse.statusCode, privacy: .public) bytes=\(data.count, privacy: .public) finalURL=\(finalURL?.absoluteString ?? "nil", privacy: .public)"
         )
-        try validateRatingResponse(httpResponse)
+        guard (200 ..< 300).contains(httpResponse.statusCode) else {
+            throw OpenASOError.status(httpResponse.statusCode, from: request.url?.host())
+        }
 
         switch source {
         case .iTunesSearch:
@@ -306,14 +316,14 @@ private struct AppStorefrontRatingFetcher: Sendable {
             throw OpenASOError.unexpectedResponse
         }
 
-        guard payload.userRatingCount != nil || payload.averageUserRating != nil else {
-            throw OpenASOError.providerUnavailable("iTunes Lookup did not include ratings.")
+        guard let ratingCount = payload.userRatingCount else {
+            throw OpenASOError.unexpectedResponse.with(details: "The lookup has no rating count.")
         }
 
         return AppStorefrontRatingResult(
             appStoreID: appStoreID,
             storefront: normalizedStorefront,
-            ratingCount: payload.userRatingCount,
+            ratingCount: ratingCount,
             averageRating: payload.averageUserRating,
             ratingCounts: nil,
             observedAt: .now,
@@ -331,7 +341,7 @@ private struct AppStorefrontRatingFetcher: Sendable {
             OpenASOLog.ratings.error(
                 "Ratings response was not UTF-8 storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) bytes=\(data.count, privacy: .public)"
             )
-            throw OpenASOError.unexpectedResponse
+            throw OpenASOError.decodingFailed
         }
 
         let parser = AppStorefrontRatingParser()
@@ -344,22 +354,22 @@ private struct AppStorefrontRatingFetcher: Sendable {
             )
         }
 
-        guard let parsed = parser.parse(html: html) else {
+        guard let counts = parser.ratingCounts(in: html) else {
             OpenASOLog.ratings.error(
                 "Ratings parser found no values storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) htmlBytes=\(data.count, privacy: .public) sample=\(String(html.prefix(240)), privacy: .private)"
             )
-            throw OpenASOError.providerUnavailable("App Store page did not include parseable ratings.")
+            throw OpenASOError.decodingFailed
         }
         OpenASOLog.ratings.debug(
-            "Parsed ratings storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) ratingCount=\(parsed.ratingCount.map(String.init) ?? "nil", privacy: .public) averageRating=\(parsed.averageRating.map { String(format: "%.2f", $0) } ?? "nil", privacy: .public)"
+            "Parsed ratings storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) ratingCount=\(counts.total.map(String.init) ?? "nil", privacy: .public) averageRating=\(counts.average.map { String(format: "%.2f", $0) } ?? "nil", privacy: .public)"
         )
 
         return AppStorefrontRatingResult(
             appStoreID: appStoreID,
             storefront: normalizedStorefront,
-            ratingCount: parsed.ratingCount,
-            averageRating: parsed.averageRating,
-            ratingCounts: parsed.ratingCounts,
+            ratingCount: counts.total,
+            averageRating: counts.average,
+            ratingCounts: counts,
             observedAt: .now,
             source: .appStorePage
         )
@@ -406,21 +416,6 @@ private struct AppStorefrontRatingFetcher: Sendable {
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         return request
     }
-
-    private func validateRatingResponse(_ response: HTTPURLResponse) throws {
-        switch response.statusCode {
-        case 200 ..< 300:
-            return
-        case 404:
-            throw OpenASOError.appNotFound
-        case 429:
-            throw OpenASOError.rateLimited
-        case 500 ..< 600:
-            throw OpenASOError.providerUnavailable("HTTP \(response.statusCode)")
-        default:
-            throw OpenASOError.providerUnavailable("HTTP \(response.statusCode)")
-        }
-    }
 }
 
 private func isRefreshCancellation(_ error: any Error) -> Bool {
@@ -436,7 +431,7 @@ private struct AppStorefrontRatingStorefrontMismatch: LocalizedError {
     let finalURL: String?
 
     var errorDescription: String? {
-        "App Store served \(actual.uppercased()) ratings for \(expected.uppercased())."
+        "The App Store served \(actual.uppercased()) ratings for \(expected.uppercased())."
     }
 }
 

@@ -7,6 +7,8 @@ struct DailyRefreshPlanConfiguration: Equatable, Sendable {
     let popularityContextAppStoreID: Int64?
     let appleAdsWebSession: AppleAdsWebSession?
     let appStoreConnectCredentials: AppStoreConnectCredentials
+    /// Research projects with "Refresh daily". Some of them may be deleted already.
+    var researchProjectIDs: Set<UUID> = []
 }
 
 struct HeadlessRefreshAppPlan: Sendable {
@@ -32,8 +34,13 @@ struct HeadlessRefreshAppPlan: Sendable {
 
 struct HeadlessRefreshPlan: Sendable {
     let apps: [HeadlessRefreshAppPlan]
+    /// Keywords of research projects. They come after the apps.
+    let research: [HeadlessRefreshResearchBatch]
 
-    init(apps: [HeadlessRefreshAppPlan]) {
+    var researchKeywordCount: Int { research.reduce(0) { $0 + $1.keywords.count } }
+
+    init(apps: [HeadlessRefreshAppPlan], research: [HeadlessRefreshResearchBatch] = []) {
+        self.research = research
         var seenAppStoreIDs = Set<Int64>()
         self.apps = apps
             .sorted { first, second in
@@ -56,6 +63,8 @@ enum DailyRefreshPlanLoaderError: Error, Equatable, Sendable {
 }
 
 final class DailyRefreshPlanLoader: Sendable {
+    static let researchBatchSize = 50
+
     private let backgroundModelStore: BackgroundModelStore
 
     init(backgroundModelStore: BackgroundModelStore) {
@@ -77,7 +86,7 @@ final class DailyRefreshPlanLoader: Sendable {
                 grouping: try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>()), by: \.appStoreID
             )
             let fallbackStorefrontCodes = configuration.fallbackStorefrontCodes
-            return try HeadlessRefreshPlan(apps: apps.map { app in
+            let appPlans = try apps.map { app in
                 guard app.storeApp.appStoreID == app.appStoreID else {
                     throw DailyRefreshPlanLoaderError.inconsistentTrackedApp
                 }
@@ -148,7 +157,43 @@ final class DailyRefreshPlanLoader: Sendable {
                     metadataRequest: metadataRequest,
                     appDetailRequest: detailRequest
                 )
-            })
+            }
+            return HeadlessRefreshPlan(
+                apps: appPlans,
+                research: try Self.researchBatches(
+                    projectIDs: configuration.researchProjectIDs,
+                    checkedQueryKeys: Set(apps.flatMap(\.keywordTracks).map(\.queryKey)),
+                    in: modelContext
+                )
+            )
+        }
+    }
+
+    /// Apps and projects share the results of a keyword, so each one is checked once per run.
+    private static func researchBatches(
+        projectIDs: Set<UUID>,
+        checkedQueryKeys: Set<String>,
+        in modelContext: ModelContext
+    ) throws -> [HeadlessRefreshResearchBatch] {
+        guard !projectIDs.isEmpty else { return [] }
+        let projects = try modelContext.fetch(FetchDescriptor<KeywordResearchProject>(
+            sortBy: [SortDescriptor(\.createdAt), SortDescriptor(\.id)]
+        ))
+        var checkedQueryKeys = checkedQueryKeys
+        return try projects.filter { projectIDs.contains($0.id) }.flatMap { project in
+            let projectID = project.id
+            // Apple Ads is asked for one country at a time.
+            let keywords = try modelContext.fetch(FetchDescriptor<KeywordResearchKeyword>(
+                predicate: #Predicate { $0.projectID == projectID },
+                sortBy: [SortDescriptor(\.storefront), SortDescriptor(\.createdAt), SortDescriptor(\.id)]
+            )).filter { checkedQueryKeys.insert($0.queryKey).inserted }
+
+            return stride(from: 0, to: keywords.count, by: researchBatchSize).map { start in
+                HeadlessRefreshResearchBatch(
+                    project: project.generation,
+                    keywords: keywords[start..<min(start + researchBatchSize, keywords.count)].map(\.generation)
+                )
+            }
         }
     }
 }

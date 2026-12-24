@@ -219,8 +219,11 @@ struct KeywordTrendCell: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: 46, alignment: .trailing)
 
-            KeywordTrendSparklineView(points: row.trendPoints, color: row.trendColor)
-                .frame(width: 58, height: 22)
+            KeywordTrendSparklineView(
+                checks: row.trendSnapshots.map { CheckedRank(rank: $0.rank, source: $0.source) },
+                color: row.trendColor
+            )
+            .frame(width: 58, height: 22)
         }
         .padding(.vertical, 3)
     }
@@ -575,11 +578,11 @@ private struct KeywordPopularityIndicatorPopover: View {
         case .none:
             return "Popularity is up to date."
         case .stale(let lastUpdatedAt):
-            return "Popularity was last updated on \(lastUpdatedAt.formatted(date: .abbreviated, time: .shortened)). Refresh your Apple Ads web session so OpenASO can update this value."
+            return "Popularity was last updated on \(lastUpdatedAt.formatted(date: .abbreviated, time: .shortened)). Check your connection to Apple Ads in Settings to update it."
         case .reconnectRequired:
-            return "Refresh your Apple Ads session before requesting new popularity data. Existing cached values remain available."
+            return "Your sign-in for Web Access has expired. Sign in again in Settings to get new values. The saved ones stay."
         case .needsSetup:
-            return "Apple's primary service did not return a score for this keyword. Connect your Apple Ads account so OpenASO can check Apple's web service too."
+            return "There is no popularity for this keyword yet. Settings has two ways to get it: the Platform API and Web Access."
         case .unavailable:
             return "Apple Ads keyword popularity is not available for this keyword's storefront."
         }

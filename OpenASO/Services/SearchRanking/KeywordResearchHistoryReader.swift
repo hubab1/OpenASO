@@ -134,9 +134,9 @@ private extension KeywordResearchHistoryReader {
             sortBy: sortDescriptors
         )
         // The write pipeline has at most one crawl per query/day/source slot.
-        boundaryDescriptor.fetchLimit = RankingSource.allCases.count
+        boundaryDescriptor.fetchLimit = RankingSource.checksPerDay
         var rows = try modelContext.fetch(boundaryDescriptor).filter {
-            !cursor.consumedSourceIDs.contains($0.sourceRaw)
+            !cursor.consumedSourceIDs.contains($0.source.dayKey)
         }
 
         let remainingLookahead = limit + 1 - rows.count
@@ -185,7 +185,7 @@ private extension KeywordResearchHistoryReader {
                     RankingCrawlRecord.utcDayBucket(for: $0.observedAt)
                         == dayBucket
                 }
-                .map(\.sourceRaw)
+                .map(\.source.dayKey)
         )
         return KeywordResearchRankingHistoryCursor(
             dayBucket: dayBucket,

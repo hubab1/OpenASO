@@ -220,7 +220,8 @@ enum AppDetailRatingsCSVExporter {
         return delta > 0 ? "+\(delta)" : String(delta)
     }
 
+    /// Other programs read the file, so it has a decimal point in every country.
     private static func ratingDecimalString(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...4)))
+        value.formatted(.number.precision(.fractionLength(0...4)).grouping(.never).locale(Locale(identifier: "en_US")))
     }
 }

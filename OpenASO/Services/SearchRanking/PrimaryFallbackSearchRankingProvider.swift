@@ -44,9 +44,10 @@ final class PrimaryFallbackSearchRankingProvider: SearchRankingProvider {
             limit: limit
         )
 
+        let page: SearchRankingPage
         do {
             try Task.checkCancellation()
-            return try await primary.search(
+            page = try await primary.search(
                 keyword: request.keyword,
                 storefrontCode: request.storefrontCode,
                 platform: request.platform,
@@ -54,64 +55,136 @@ final class PrimaryFallbackSearchRankingProvider: SearchRankingProvider {
             )
         } catch {
             try Task.checkCancellation()
+            return try await searchFallback(for: request, after: error)
+        }
+
+        guard case .appStoreWebFirst = page.source, page.items.count < request.limit else {
+            return page
+        }
+        return try await addingRest(to: page, for: request)
+    }
+
+    private func searchFallback(for request: ValidatedSearchRankingRequest) async throws -> SearchRankingPage {
+        try Task.checkCancellation()
+        let page = try await fallback.search(
+            keyword: request.keyword,
+            storefrontCode: request.storefrontCode,
+            platform: request.platform,
+            limit: request.limit
+        )
+        try Task.checkCancellation()
+        return page
+    }
+
+    /// The page can't be used, so all ranks come from the fallback.
+    private func searchFallback(
+        for request: ValidatedSearchRankingRequest,
+        after primaryError: any Error
+    ) async throws -> SearchRankingPage {
+        if Self.mustPropagate(primaryError) {
+            throw primaryError
+        }
+        guard let primaryContext = Self.fallbackContext(
+            for: primaryError,
+            provider: .appStoreWeb,
+            requiresRecognizedFallbackFailure: true
+        ) else {
+            throw primaryError
+        }
+        guard fallbackSupportsPlatform(request.platform) else {
+            throw SearchRankingProviderError.fallbackUnavailable(
+                platform: request.platform,
+                primary: primaryContext
+            )
+        }
+
+        do {
+            let page = try await searchFallback(for: request)
+            return SearchRankingPage(
+                items: page.items,
+                source: page.source,
+                fallbackContext: primaryContext
+            )
+        } catch {
+            try Task.checkCancellation()
             if Self.mustPropagate(error) {
                 throw error
             }
-            guard let primaryContext = Self.fallbackContext(
-                for: error,
-                provider: .appStoreWeb,
-                requiresRecognizedFallbackFailure: true
-            ) else {
-                throw error
-            }
-            guard fallbackSupportsPlatform(request.platform) else {
-                throw SearchRankingProviderError.fallbackUnavailable(
-                    platform: request.platform,
-                    primary: primaryContext
-                )
-            }
-
-            do {
-                try Task.checkCancellation()
-                let page = try await fallback.search(
-                    keyword: request.keyword,
-                    storefrontCode: request.storefrontCode,
-                    platform: request.platform,
-                    limit: request.limit
-                )
-                try Task.checkCancellation()
-                return SearchRankingPage(
-                    items: page.items,
-                    source: page.source,
-                    fallbackContext: primaryContext
-                )
-            } catch {
-                try Task.checkCancellation()
-                if Self.mustPropagate(error) {
-                    throw error
-                }
-                let fallbackContext = Self.fallbackContext(
-                    for: error,
-                    provider: .iTunesFallback,
-                    requiresRecognizedFallbackFailure: false
-                ) ?? SearchRankingFailureContext(
-                    provider: .iTunesFallback,
-                    category: .other
-                )
-                throw SearchRankingProviderError.allProvidersFailed(
-                    primary: primaryContext,
-                    fallback: fallbackContext
-                )
-            }
+            throw SearchRankingProviderError.allProvidersFailed(
+                primary: primaryContext,
+                fallback: Self.fallbackFailure(error)
+            )
         }
     }
 
+    /// The page shows only its first apps. The apps after them come from the
+    /// fallback in its order.
+    private func addingRest(
+        to page: SearchRankingPage,
+        for request: ValidatedSearchRankingRequest
+    ) async throws -> SearchRankingPage {
+        do {
+            return Self.join(page, rest: try await searchFallback(for: request), limit: request.limit)
+        } catch {
+            try Task.checkCancellation()
+            if Self.isCancellation(error) {
+                throw error
+            }
+            let cause = Self.fallbackFailure(error)
+            throw SearchRankingProviderError.restUnavailable(
+                firstApps: SearchRankingPage(items: page.items, source: page.source, fallbackContext: cause),
+                cause: cause
+            )
+        }
+    }
+
+    /// Puts the apps of the page in front. The fallback knows more about most
+    /// of them, only the subtitle is on the page alone.
+    private static func join(
+        _ page: SearchRankingPage,
+        rest: SearchRankingPage,
+        limit: Int
+    ) -> SearchRankingPage {
+        let detailsByID = Dictionary(
+            rest.items.map { ($0.appStoreID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let firstApps = page.items.map { app in
+            guard var details = detailsByID[app.appStoreID] else { return app }
+            details.subtitle = app.subtitle ?? details.subtitle
+            return details
+        }
+
+        var seenIDs = Set<Int64>()
+        var items = Array(
+            (firstApps + rest.items)
+                .filter { seenIDs.insert($0.appStoreID).inserted }
+                .prefix(limit)
+        )
+        for index in items.indices {
+            items[index].position = index + 1
+        }
+        return SearchRankingPage(items: items, source: page.source)
+    }
+
+    private static func fallbackFailure(_ error: any Error) -> SearchRankingFailureContext {
+        fallbackContext(
+            for: error,
+            provider: .iTunesFallback,
+            requiresRecognizedFallbackFailure: false
+        ) ?? SearchRankingFailureContext(provider: .iTunesFallback, category: .other)
+    }
+
+    private static func isCancellation(_ error: any Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
     private static func mustPropagate(_ error: any Error) -> Bool {
-        if error is CancellationError {
+        if isCancellation(error) {
             return true
         }
         if let urlError = error as? URLError {
-            return urlError.code == .cancelled || urlError.code == .timedOut
+            return urlError.code == .timedOut
         }
         if let error = error as? OpenASOError {
             switch error {
@@ -122,7 +195,6 @@ final class PrimaryFallbackSearchRankingProvider: SearchRankingProvider {
                  .rateLimited,
                  .decodingFailed,
                  .unexpectedResponse,
-                 .primaryProviderUnavailable,
                  .providerUnavailable:
                 return false
             }
@@ -131,8 +203,8 @@ final class PrimaryFallbackSearchRankingProvider: SearchRankingProvider {
             switch error {
             case .invalidStorefront,
                  .invalidLimit,
-                 .unsupportedPlatform,
                  .fallbackUnavailable,
+                 .restUnavailable,
                  .allProvidersFailed:
                 return true
             case .httpStatus, .responseFailure:
@@ -158,8 +230,8 @@ final class PrimaryFallbackSearchRankingProvider: SearchRankingProvider {
                 category = .response(failure)
             case .invalidStorefront,
                  .invalidLimit,
-                 .unsupportedPlatform,
                  .fallbackUnavailable,
+                 .restUnavailable,
                  .allProvidersFailed:
                 return nil
             }
@@ -175,7 +247,7 @@ final class PrimaryFallbackSearchRankingProvider: SearchRankingProvider {
                 category = .response(.decodingFailed)
             case .unexpectedResponse:
                 category = .response(.nonHTTPResponse)
-            case .primaryProviderUnavailable, .providerUnavailable:
+            case .providerUnavailable:
                 category = .provider
             case .emptyQuery, .invalidAppStoreID:
                 return nil

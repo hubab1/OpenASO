@@ -1,296 +1,165 @@
 import Foundation
 import Observation
 
-struct KeywordResearchProjectsDependencies: Sendable {
-    let loadPage: @Sendable (
-        _ offset: Int,
-        _ limit: Int
-    ) async throws -> KeywordResearchProjectPresentationPage
-    let createProject: @Sendable (
-        _ draft: KeywordResearchProjectDraft
-    ) async throws -> KeywordResearchProjectSnapshot
-    let updateProject: @Sendable (
-        _ revision: KeywordResearchProjectRevision,
-        _ draft: KeywordResearchProjectDraft
-    ) async throws -> KeywordResearchProjectSnapshot
-    let deleteProject: @Sendable (
-        _ revision: KeywordResearchProjectRevision
-    ) async throws -> Void
-}
-
-@Observable
+/// All research projects and the open one. It stays while another page is open.
 @MainActor
+@Observable
 final class KeywordResearchProjectsModel {
+    /// From A to Z.
     private(set) var projects: [KeywordResearchProjectSnapshot] = []
-    private(set) var nextOffset: Int?
-    private(set) var loadState: KeywordResearchPageLoadState = .idle
-    private(set) var mutationState: KeywordResearchMutationState = .idle
-    private(set) var requiresReload = false
+    private(set) var openProject: KeywordResearchProjectDetailModel?
+    private(set) var hasLoaded = false
+    private(set) var loadFailure: ErrorText?
+    /// Why a project could not be deleted or brought back.
+    private(set) var changeFailure: ErrorText?
 
-    @ObservationIgnored private let dependencies: KeywordResearchProjectsDependencies
-    @ObservationIgnored private let pageSize: Int
-    @ObservationIgnored private var loadGeneration = 0
-    @ObservationIgnored private var activeLoadGeneration: Int?
-    @ObservationIgnored private var hasLoadedInitialPage = false
+    @ObservationIgnored private let store: KeywordResearchProjectStore
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let makeDetailModel: (KeywordResearchProjectSnapshot) -> KeywordResearchProjectDetailModel
+    /// Keeps the refresh, the search, and the ticks of projects that are not open.
+    @ObservationIgnored private var detailModels: [KeywordResearchProjectGeneration: KeywordResearchProjectDetailModel] = [:]
+    @ObservationIgnored private var changeCount = 0
+
+    private static let lastProjectKey = "keywordResearch.lastProjectID"
 
     init(
-        pageSize: Int = 50,
-        dependencies: KeywordResearchProjectsDependencies
+        store: KeywordResearchProjectStore,
+        defaults: UserDefaults = .openASOShared,
+        makeDetailModel: @escaping (KeywordResearchProjectSnapshot) -> KeywordResearchProjectDetailModel
     ) {
-        precondition(pageSize > 0)
-        self.pageSize = pageSize
-        self.dependencies = dependencies
+        self.store = store
+        self.defaults = defaults
+        self.makeDetailModel = makeDetailModel
     }
 
-    var hasMoreProjects: Bool { !requiresReload && nextOffset != nil }
-
-    func reload() async {
-        guard activeLoadGeneration == nil else { return }
-
-        loadGeneration &+= 1
-        let generation = loadGeneration
-        activeLoadGeneration = generation
-        loadState = .loading
-        defer {
-            if activeLoadGeneration == generation {
-                activeLoadGeneration = nil
-            }
-        }
-
+    /// Loads the projects, and loads them again after changes elsewhere.
+    func load() async {
+        let changeCount = changeCount
         do {
-            let page = try await dependencies.loadPage(0, pageSize)
-            try Task.checkCancellation()
-            guard generation == loadGeneration else { return }
-
-            projects = Self.deduplicated(page.projects)
-            nextOffset = page.nextOffset
-            hasLoadedInitialPage = true
-            requiresReload = false
-            loadState = .loaded
-        } catch is CancellationError {
-            guard generation == loadGeneration else { return }
-            loadState = projects.isEmpty ? .idle : .loaded
+            let projects = try await store.listProjects(limit: KeywordResearchProjectStore.maximumPageLimit)
+            // A project may have come or gone since then.
+            guard changeCount == self.changeCount else { return await load() }
+            hasLoaded = true
+            loadFailure = nil
+            show(projects)
         } catch {
-            guard generation == loadGeneration else { return }
-            guard !Task.isCancelled else {
-                loadState = projects.isEmpty ? .idle : .loaded
-                return
-            }
-            loadState = .failed(.presenting(error))
+            if !Task.isCancelled { loadFailure = .research(error) }
         }
     }
 
-    func loadNextPage() async {
-        guard !requiresReload,
-              activeLoadGeneration == nil,
-              let offset = nextOffset
-        else { return }
-
-        loadGeneration &+= 1
-        let generation = loadGeneration
-        activeLoadGeneration = generation
-        loadState = .loadingNextPage
-        defer {
-            if activeLoadGeneration == generation {
-                activeLoadGeneration = nil
-            }
+    func open(_ project: KeywordResearchProjectSnapshot) {
+        let model = detailModels[project.generation] ?? makeDetailModel(project)
+        detailModels[project.generation] = model
+        if let openProject, openProject !== model {
+            model.sortOrder = openProject.sortOrder
         }
-
-        do {
-            let page = try await dependencies.loadPage(offset, pageSize)
-            try Task.checkCancellation()
-            guard generation == loadGeneration else { return }
-
-            projects = Self.merging(projects, with: page.projects)
-            nextOffset = page.nextOffset
-            loadState = .loaded
-        } catch is CancellationError {
-            guard generation == loadGeneration else { return }
-            loadState = projects.isEmpty ? .idle : .loaded
-        } catch {
-            guard generation == loadGeneration else { return }
-            guard !Task.isCancelled else {
-                loadState = projects.isEmpty ? .idle : .loaded
-                return
-            }
-            loadState = .failed(.presenting(error))
-        }
+        openProject = model
+        defaults.set(project.id.uuidString, forKey: Self.lastProjectKey)
     }
 
-    /// The draft owns the idempotency UUID. Retrying the same draft passes the
-    /// same UUID to persistence; this model never synthesizes a replacement.
-    @discardableResult
-    func create(_ draft: KeywordResearchProjectDraft) async -> KeywordResearchProjectSnapshot? {
-        let action = KeywordResearchMutationAction.createProject(draft.id)
-        guard begin(action) else { return nil }
+    // MARK: Changes
 
-        do {
-            try Task.checkCancellation()
-            let project = try await dependencies.createProject(draft)
-
-            // Returning from the dependency is the mutation commit point. A
-            // cancellation check here could report failure after durable data.
-            invalidatePendingLoad(
-                markReloadRequired: activeLoadGeneration != nil || !hasLoadedInitialPage
-            )
-            projects = Self.upserting(project, in: projects)
-            loadState = .loaded
-            mutationState = .succeeded(action)
-            return project
-        } catch is CancellationError {
-            mutationState = .idle
-            return nil
-        } catch {
-            mutationState = Task.isCancelled
-                ? .idle
-                : .failed(action, .presenting(error))
-            return nil
-        }
-    }
-
-    @discardableResult
-    func update(
-        revision: KeywordResearchProjectRevision,
-        with draft: KeywordResearchProjectDraft
-    ) async -> KeywordResearchProjectSnapshot? {
-        let action = KeywordResearchMutationAction.updateProject(revision.generation.id)
-        guard begin(action) else { return nil }
-
-        do {
-            try Task.checkCancellation()
-            let project = try await dependencies.updateProject(revision, draft)
-
-            // Always thread the returned revision into the visible snapshot.
-            invalidatePendingLoad(
-                markReloadRequired: activeLoadGeneration != nil || !hasLoadedInitialPage
-            )
-            projects = Self.upserting(project, in: projects)
-            mutationState = .succeeded(action)
-            return project
-        } catch is CancellationError {
-            mutationState = .idle
-            return nil
-        } catch {
-            mutationState = Task.isCancelled
-                ? .idle
-                : .failed(action, .presenting(error))
-            return nil
-        }
-    }
-
-    @discardableResult
-    func delete(_ project: KeywordResearchProjectSnapshot) async -> Bool {
-        let action = KeywordResearchMutationAction.deleteProject(project.id)
-        guard begin(action) else { return false }
-
-        do {
-            try Task.checkCancellation()
-            try await dependencies.deleteProject(project.revision)
-
-            // A successful return means deletion committed. Do not turn a
-            // post-commit cancellation into an error or retry the deletion.
-            invalidatePendingLoad(
-                markReloadRequired: activeLoadGeneration != nil || !hasLoadedInitialPage
-            )
-            let removedLoadedProject = projects.contains {
-                $0.generation == project.generation
-            }
-            projects.removeAll { $0.generation == project.generation }
-            if removedLoadedProject, let offset = nextOffset {
-                nextOffset = max(0, offset - 1)
-            }
-            mutationState = .succeeded(action)
-            return true
-        } catch is CancellationError {
-            mutationState = .idle
-            return false
-        } catch {
-            mutationState = Task.isCancelled
-                ? .idle
-                : .failed(action, .presenting(error))
-            return false
-        }
-    }
-
-    func clearMutationResult() {
-        guard !mutationState.isRunning else { return }
-        mutationState = .idle
-    }
-
-    /// Reconciles a snapshot returned by a project-scoped mutation, such as
-    /// adding or removing a keyword. A late detail result cannot replace a
-    /// newer revision or a same-ID project incarnation loaded by this model.
-    @discardableResult
-    func recordAuthoritativeProject(
-        _ project: KeywordResearchProjectSnapshot
-    ) -> Bool {
-        if let existing = projects.first(where: { $0.id == project.id }) {
-            guard existing.generation == project.generation,
-                  existing.updatedAt <= project.updatedAt
-            else { return false }
-        }
-
-        invalidatePendingLoad(
-            markReloadRequired: activeLoadGeneration != nil || !hasLoadedInitialPage
+    func create(_ draft: KeywordResearchProjectDraft) async throws -> KeywordResearchProjectSnapshot {
+        let project = try await store.createProject(
+            id: draft.id,
+            name: draft.name,
+            bundleID: draft.bundleID,
+            defaultStorefront: draft.defaultStorefront,
+            defaultPlatform: draft.defaultPlatform,
+            notes: draft.notes
         )
-        projects = Self.upserting(project, in: projects)
-        loadState = .loaded
-        return true
+        add(project)
+        return project
     }
 
-    func cancelLoading() {
-        guard activeLoadGeneration != nil else { return }
-        invalidatePendingLoad(markReloadRequired: true)
-    }
-
-    private func begin(_ action: KeywordResearchMutationAction) -> Bool {
-        guard !mutationState.isRunning else { return false }
-        mutationState = .running(action)
-        return true
-    }
-
-    private func invalidatePendingLoad(markReloadRequired: Bool) {
-        loadGeneration &+= 1
-        activeLoadGeneration = nil
-        requiresReload = requiresReload || markReloadRequired
-        loadState = projects.isEmpty ? .idle : .loaded
-    }
-}
-
-private extension KeywordResearchProjectsModel {
-    static func deduplicated(
-        _ projects: [KeywordResearchProjectSnapshot]
-    ) -> [KeywordResearchProjectSnapshot] {
-        merging([], with: projects)
-    }
-
-    static func merging(
-        _ existing: [KeywordResearchProjectSnapshot],
-        with incoming: [KeywordResearchProjectSnapshot]
-    ) -> [KeywordResearchProjectSnapshot] {
-        incoming.reduce(existing) { result, project in
-            upserting(project, in: result)
-        }
-    }
-
-    static func upserting(
+    func update(
         _ project: KeywordResearchProjectSnapshot,
-        in projects: [KeywordResearchProjectSnapshot]
-    ) -> [KeywordResearchProjectSnapshot] {
-        var result = projects
-        if let index = result.firstIndex(where: { $0.id == project.id }) {
-            result[index] = project
-        } else {
-            result.append(project)
-        }
-        return result.sorted(by: orderedBefore)
+        with draft: KeywordResearchProjectDraft
+    ) async throws -> KeywordResearchProjectSnapshot {
+        // Its keywords may have changed since the form was opened.
+        let current = try await store.loadProject(generation: project.generation)
+        let updated = try await store.updateProject(
+            revision: current.revision,
+            name: draft.name,
+            bundleID: draft.bundleID,
+            defaultStorefront: draft.defaultStorefront,
+            defaultPlatform: draft.defaultPlatform,
+            notes: draft.notes
+        )
+        changeCount += 1
+        show(projects.filter { $0.id != updated.id } + [updated])
+        return updated
     }
 
-    static func orderedBefore(
-        _ lhs: KeywordResearchProjectSnapshot,
-        _ rhs: KeywordResearchProjectSnapshot
-    ) -> Bool {
-        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
-        return lhs.id.uuidString < rhs.id.uuidString
+    /// Deletes a project and returns it for `restore`. Nil after a failure.
+    func delete(_ project: KeywordResearchProjectSnapshot) async -> KeywordResearchDeletedProject? {
+        do {
+            let current = try await store.loadProject(generation: project.generation)
+            let deleted = try await store.deleteProject(revision: current.revision)
+            changeCount += 1
+            changeFailure = nil
+            show(projects.filter { $0.id != project.id })
+            return deleted
+        } catch {
+            changeFailure = .research(error)
+            return nil
+        }
+    }
+
+    func restore(_ deleted: KeywordResearchDeletedProject) async {
+        do {
+            add(try await store.restoreProject(deleted))
+            changeFailure = nil
+        } catch {
+            changeFailure = .research(error)
+        }
+    }
+
+    func closeChangeFailure() {
+        changeFailure = nil
+    }
+
+    // MARK: List
+
+    private func add(_ project: KeywordResearchProjectSnapshot) {
+        changeCount += 1
+        show(projects.filter { $0.id != project.id } + [project])
+        open(project)
+    }
+
+    private func show(_ projects: [KeywordResearchProjectSnapshot]) {
+        let oldIndex = openProject.flatMap { model in
+            self.projects.firstIndex { $0.generation == model.project.generation }
+        }
+        self.projects = projects.sorted { first, second in
+            switch first.name.localizedStandardCompare(second.name) {
+            case .orderedAscending: true
+            case .orderedDescending: false
+            case .orderedSame: first.createdAt < second.createdAt
+            }
+        }
+
+        let generations = Set(projects.map(\.generation))
+        for (generation, model) in detailModels where !generations.contains(generation) {
+            model.refresher.stop()
+            detailModels[generation] = nil
+        }
+        for project in projects {
+            detailModels[project.generation]?.update(project)
+        }
+
+        if let openProject, generations.contains(openProject.project.generation) { return }
+        openProject = nil
+        let lastID = defaults.string(forKey: Self.lastProjectKey)
+        if let next = self.projects.first(where: { $0.id.uuidString == lastID })
+            ?? oldIndex.flatMap(neighbour(at:))
+            ?? self.projects.max(by: { $0.updatedAt < $1.updatedAt }) {
+            open(next)
+        }
+    }
+
+    /// The project that takes the place of a deleted one.
+    private func neighbour(at index: Int) -> KeywordResearchProjectSnapshot? {
+        projects.isEmpty ? nil : projects[min(index, projects.count - 1)]
     }
 }

@@ -1243,7 +1243,7 @@ struct OpenASOMCPServiceTests {
                 makeRankingItem(position: 2, appStoreID: 123, name: "Cal AI", ratingCount: 50_000)
             ], source: .iTunesFallback, fallbackContext: SearchRankingFailureContext(
                 provider: .appStoreWeb,
-                category: .response(.truncatedResults)
+                category: .response(.pageShapeChanged)
             ))
         ])
         let context = try MCPTestContext(rankingProvider: rankingProvider)
@@ -1265,7 +1265,7 @@ struct OpenASOMCPServiceTests {
             category: "response",
             transportCode: nil,
             httpStatus: nil,
-            responseFailure: SearchRankingResponseFailure.truncatedResults.rawValue
+            responseFailure: SearchRankingResponseFailure.pageShapeChanged.rawValue
         ))
     }
 
@@ -1418,6 +1418,50 @@ struct OpenASOMCPServiceTests {
 
         #expect(await rankingProvider.searchedKeysSnapshot().count == 16)
         #expect(result.errors.contains { $0.error.code == "verification_budget_exceeded" })
+    }
+
+    @Test(arguments: [(2, RankingSource.appStoreWeb), (1, .iTunesFallback)])
+    func keywordSummaryTellsWhereItsOwnRankComesFrom(firstApps: Int, origin: RankingSource) async throws {
+        let rankingProvider = StubMCPRankingProvider(pages: [
+            "calorie tracker::us::iphone": SearchRankingPage(items: [
+                makeRankingItem(position: 1, appStoreID: 456, name: "MyFitnessPal", ratingCount: 3_000_000),
+                makeRankingItem(position: 2, appStoreID: 123, name: "Cal AI", ratingCount: 50_000)
+            ], source: .appStoreWebFirst(firstApps))
+        ])
+        let context = try MCPTestContext(rankingProvider: rankingProvider)
+        try context.insertTrackedApp(appStoreID: 123, name: "Cal AI")
+        _ = try await context.service.addKeywords(
+            appStoreID: 123, keywords: ["calorie tracker"], storefronts: ["us"], platform: "iphone"
+        )
+
+        let refresh = try await context.service.refreshKeywordRankings(
+            appStoreID: 123, storefronts: ["us"], platform: "iphone"
+        )
+        let outcome = try #require(refresh.outcomes.first)
+        #expect(outcome.track.latestRank == 2)
+        #expect(outcome.track.latestRankingSource == origin.rawValue)
+        #expect(outcome.rankingProvenance?.source == "appStoreWebFirst\(firstApps)")
+    }
+
+    @Test
+    func keywordSummaryCountsNoChangeBetweenDifferentSources() async throws {
+        let context = try MCPTestContext()
+        let app = try context.insertTrackedApp(appStoreID: 123, name: "Cal AI").storeApp
+        let track = try context.insertKeyword("calorie tracker", trackedApp: app, storefront: "us")
+        let checks: [(day: String, rank: Int, source: RankingSource)] = [
+            ("01", 9, .appStoreWebFirst(11)), ("02", 4, .appStoreWebFirst(12)), ("03", 7, .iTunesFallback)
+        ]
+
+        var changes: [Int?] = []
+        for check in checks {
+            try context.insertDailyRanking(
+                track: track, rank: check.rank, resultCount: 100,
+                searchedAt: isoDate("2026-05-\(check.day)T10:00:00Z"), source: check.source
+            )
+            let keywords = try await context.service.listKeywords(appStoreID: 123, storefronts: ["us"], platform: "iphone")
+            changes.append(try #require(keywords.items.first).rankDelta)
+        }
+        #expect(changes == [nil, 5, nil])
     }
 
     @Test
@@ -1605,7 +1649,7 @@ struct OpenASOMCPServiceTests {
     @Test
     func refreshKeywordRankingsRotatesFailedAttemptsWithoutChangingSuccessfulFreshness() async throws {
         let terms = ["alpha", "beta", "gamma"]
-        let failures = Dictionary(
+        let failures: [String: OpenASOError] = Dictionary(
             uniqueKeysWithValues: terms.map { (rankingQueryKey($0), OpenASOError.networkUnavailable) }
         )
         let rankingProvider = StubMCPRankingProvider(pages: [:], failures: failures)
@@ -1643,7 +1687,7 @@ struct OpenASOMCPServiceTests {
     @Test
     func durableRankingAttemptsPreserveFairnessAcrossServiceRelaunch() async throws {
         let terms = ["alpha", "beta", "gamma"]
-        let failures = Dictionary(
+        let failures: [String: OpenASOError] = Dictionary(
             uniqueKeysWithValues: terms.map {
                 (rankingQueryKey($0), OpenASOError.networkUnavailable)
             }
@@ -1941,7 +1985,7 @@ struct OpenASOMCPServiceTests {
     @Test
     func refreshKeywordRankingsClampsLimitsAndCoversMoreThanTwentyFiveFailedTracks() async throws {
         let terms = (0..<30).map { String(format: "keyword-%02d", $0) }
-        let failures = Dictionary(
+        let failures: [String: OpenASOError] = Dictionary(
             uniqueKeysWithValues: terms.map { (rankingQueryKey($0), OpenASOError.networkUnavailable) }
         )
         let rankingProvider = StubMCPRankingProvider(pages: [:], failures: failures)

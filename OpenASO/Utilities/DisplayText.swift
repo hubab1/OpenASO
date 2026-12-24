@@ -10,6 +10,13 @@ enum DisplayText {
         "\(count.formatted()) \(count == 1 ? singular : plural ?? singular + "s")"
     }
 
+    /// "Granola" for "Granola - AI Meeting Notes", for titles and buttons.
+    static func shortAppName(_ name: String) -> String {
+        let ends = [" - ", " – ", " — ", " | ", ": "].compactMap { name.range(of: $0)?.lowerBound }
+        let shortName = name[..<(ends.min() ?? name.endIndex)].trimmingCharacters(in: .whitespaces)
+        return shortName.isEmpty ? name : shortName
+    }
+
     /// A calendar day such as "17 Feb 2018".
     static func day(_ date: Date) -> String {
         date.formatted(date: .abbreviated, time: .omitted)
@@ -18,6 +25,43 @@ enum DisplayText {
     /// Day and time, for the tooltip of an age.
     static func moment(_ date: Date) -> String {
         date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// A full hour of the day in the time format of the Mac: "05:00" or "5 AM".
+    static func hour(_ hour: Int, locale: Locale = .autoupdatingCurrent) -> String {
+        // A day without clock changes, because on some real days an hour is missing.
+        let date = Date(timeIntervalSinceReferenceDate: TimeInterval(hour * 60 * 60))
+        let style = Date.FormatStyle(locale: locale, timeZone: .gmt)
+        switch locale.hourCycle {
+        case .oneToTwelve, .zeroToEleven:
+            return date.formatted(style.hour(.defaultDigits(amPM: .abbreviated)))
+        default:
+            return date.formatted(style.hour().minute())
+        }
+    }
+
+    /// "today at 05:04", "yesterday at 22:04", "23 Dec at 22:04" or, in another year, "23 Dec 2025 at 22:04".
+    static func dayAndTime(
+        _ date: Date,
+        now: Date = .now,
+        calendar: Calendar = .autoupdatingCurrent,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        let time = date.formatted(style.hour().minute())
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)
+        ).day
+        let day = switch days {
+        case -1: "yesterday"
+        case 0: "today"
+        case 1: "tomorrow"
+        default:
+            calendar.isDate(date, equalTo: now, toGranularity: .year)
+                ? date.formatted(style.day().month(.abbreviated))
+                : date.formatted(style.day().month(.abbreviated).year())
+        }
+        return "\(day) at \(time)"
     }
 
     /// "23m ago". Counts only full minutes, so that the text does not have to change every second.

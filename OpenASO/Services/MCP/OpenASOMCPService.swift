@@ -2037,7 +2037,7 @@ final class OpenASOMCPService: Sendable {
 
     let data = try await validatedData(for: request, using: httpClient)
     guard let markdown = String(data: data, encoding: .utf8) else {
-      throw OpenASOError.decodingFailed
+      throw OpenASOError.providerUnavailable("The website's text could not be read, because it is not UTF-8.")
     }
     return OpenASOMCPWebsiteMarkdownResult(
       sourceURLString: sourceURL.absoluteString,
@@ -2264,11 +2264,12 @@ final class OpenASOMCPService: Sendable {
     )
     let targetAppStoreID = try targetAppStoreID.map(OpenASOMCPValidation.appStoreID)
     let page = try await Self.withRankingSearchTimeout {
-      try await provider.search(
+      try await provider.searchForList(
         keyword: keyword,
         storefrontCode: storefront,
         platform: platform,
-        limit: limit
+        limit: limit,
+        rankOf: targetAppStoreID
       )
     }
     return Self.keywordRankingEvidence(
@@ -2620,7 +2621,7 @@ final class OpenASOMCPService: Sendable {
         )
       }
     } else {
-      let message = "Popularity failed to fetch. Connect Apple Ads using either the Platform API or Web Access in Settings."
+      let message = "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.anyConnectionRequired)"
       try await backgroundModelStore.write { modelContext in
         for track in try Self.trackedKeywords(identityKeys: trackIdentityKeys, in: modelContext) {
           try TrackedKeywordRefreshStatusStore.set(
@@ -3128,6 +3129,7 @@ final class OpenASOMCPService: Sendable {
       batchPageCount: batchPageCount,
       notes: [
         "This tool exhausts each selected storefront and can be slow for large apps. Use refresh_reviews for a bounded most-recent sample.",
+        PublicReviewFeed.limitText,
         "Review pages are persisted in batches so large downloads do not need to remain in memory.",
       ]
     )
@@ -4875,12 +4877,9 @@ extension OpenASOMCPService {
   {
     let latest = recentRankings.first
     let previous = recentRankings.dropFirst().first
-    let rankDelta: Int?
-    if let latestRank = latest?.validRank, let previousRank = previous?.validRank {
-      rankDelta = previousRank - latestRank
-    } else {
-      rankDelta = nil
-    }
+    let change = RankChange.over([previous, latest].compactMap { check in
+      check.map { CheckedRank(rank: $0.validRank, source: $0.source) }
+    })
 
     let resolvedStatus = TrackedKeywordRefreshStatusStore.snapshot(
       for: track,
@@ -4896,7 +4895,7 @@ extension OpenASOMCPService {
       platform: track.platform.rawValue,
       latestRank: latest?.validRank,
       previousRank: previous?.validRank,
-      rankDelta: rankDelta,
+      rankDelta: change?.places,
       resultCount: latest?.resultCount ?? track.rankingAppCount,
       popularityScore: resolvedStatus.popularityMessage?.hasPrefix("Popularity unavailable.") == true
         ? nil
@@ -4907,7 +4906,7 @@ extension OpenASOMCPService {
       popularityStatusMessage: resolvedStatus.popularityMessage,
       statusMessage: resolvedStatus.preferredMessage,
       lastRefreshAt: track.lastRefreshAt,
-      latestRankingSource: latest?.source.rawValue,
+      latestRankingSource: latest.map { $0.source.origin(ofRank: $0.rank).rawValue },
       latestRankingObservedAt: latest?.searchedAt,
       createdAt: track.createdAt
     )
@@ -5337,6 +5336,7 @@ extension OpenASOMCPService {
       track.snapshots.append(snapshot)
     }
     snapshot.rank = RankingMatcher.rank(for: trackedApp, in: page.items)
+    snapshot.source = source
     snapshot.searchedAt = observedAt
     snapshot.resultCount = page.resultCount
     snapshot.errorMessage = nil
@@ -5365,6 +5365,7 @@ extension OpenASOMCPService {
     if observation.modelContext == nil {
       modelContext.insert(observation)
     }
+    observation.source = source
     observation.resultCount = page.resultCount
 
     try RankingResultStore.replaceList(
@@ -5619,7 +5620,7 @@ private struct CompetitorAccumulator {
         bestRank: ranks.bestRank,
         latestRank: ranks.app.position,
         latestObservedAt: ranks.latestObservedAt,
-        source: ranks.latestSource.rawValue
+        source: ranks.latestSource.origin(ofRank: ranks.app.position).rawValue
       )
     )
   }

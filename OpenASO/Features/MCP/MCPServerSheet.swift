@@ -1,432 +1,205 @@
-import AppKit
 import SwiftUI
 
+/// Shows how to connect an AI assistant to OpenASO. Below it, for the few who need it, the HTTP server.
 struct MCPServerSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    private static let guideURL = URL(string: "https://openaso.thirdtechapps.com/docs/mcp/setup#if-it-does-not-connect")!
+    private static let width: CGFloat = 680
 
-    let controller: OpenASOMCPServerController
-    let settingsStore: AppSettingsStore
+    @Environment(AppServices.self) private var services
+    @AppStorage("mcp.client", store: .openASOShared) private var client = MCPClient.codex
+    @State private var showsServer = false
+    @State private var scrollPosition = ScrollPosition()
 
-    @State private var selectedTransport = MCPServerTransport.stdio
-    @State private var selectedClient = MCPClient.codex
-    @State private var didCopyConfiguration = false
+    private let executablePath: String?
+    private let home: URL
+
+    /// - Parameters:
+    ///   - executablePath: The program inside the app, `nil` if the app can't stay where it is.
+    ///   - home: The folder with the settings files of the assistants.
+    init(executablePath: String? = MCPAppLocation.executablePath, home: URL = .homeDirectory) {
+        self.executablePath = executablePath
+        self.home = home
+    }
+
+    private var controller: OpenASOMCPServerController { services.mcpServerController }
+    private var settingsStore: AppSettingsStore { services.settingsStore }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            header
-            Divider()
-            transportPicker
-            clientPicker
-            recommendation
-            configurationBlock
-
-            if selectedTransport == .http {
-                httpControls
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
+                SheetHeader(
+                    "Connect an AI Assistant",
+                    subtitle: "OpenASO's MCP server lets it answer questions about your apps, keywords, ranks and reviews."
+                )
+                assistantPicker
             }
+            .padding([.horizontal, .top], 24)
+            .padding(.bottom, 12)
 
-            footer
-        }
-        .padding(24)
-        .frame(width: 600)
-    }
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.title2)
-                .foregroundStyle(selectedTransport == .stdio ? .accentColor : statusTint)
-                .frame(width: 28)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("MCP Server")
-                    .font(.title2.weight(.semibold))
-                Text("Copy this into your AI client to connect OpenASO tools.")
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            if selectedTransport == .http && controller.state.isBusy {
-                ProgressView()
-                    .controlSize(.small)
-            }
-        }
-    }
-
-    private var transportPicker: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Connection")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            CustomSegmentedPicker(
-                segments: MCPServerTransport.allCases.map { transport in
-                    CustomSegmentedPicker<MCPServerTransport>.Segment(transport.title, value: transport)
-                },
-                selection: $selectedTransport
-            )
-
-            Text(selectedTransport.description)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var clientPicker: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Client")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            CustomSegmentedPicker(
-                segments: MCPClient.allCases.map { client in
-                    CustomSegmentedPicker<MCPClient>.Segment(client.title, value: client)
-                },
-                selection: $selectedClient
-            )
-        }
-    }
-
-    private var recommendation: some View {
-        Label {
-            Text(selectedTransport.recommendation)
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: selectedTransport == .stdio ? "sparkles" : "power")
-        }
-        .font(.caption)
-        .foregroundStyle(selectedTransport == .stdio ? .primary : .secondary)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(selectedTransport == .stdio ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.08))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(selectedTransport == .stdio ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12))
-        }
-    }
-
-    private var configurationBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Configuration")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                Button {
-                    copyConfiguration()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: didCopyConfiguration ? "checkmark" : "doc.on.doc")
-                            .font(.caption.weight(.medium))
-                            .frame(width: 14, height: 14)
-                        Text(didCopyConfiguration ? "Copied" : "Copy")
-                            .frame(width: 42, alignment: .leading)
+            ScrollingMiddle(width: Self.width, position: $scrollPosition) {
+                VStack(alignment: .leading, spacing: 0) {
+                    steps
+                    Divider()
+                        .padding(.top, 20)
+                        .padding(.bottom, 10)
+                    DisclosureGroup("Advanced: HTTP server", isExpanded: $showsServer) {
+                        MCPHTTPServerView(client: client)
                     }
-                    .frame(height: 18)
+                    .disclosureGroupStyle(WholeLineDisclosureStyle())
                 }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .help("Copy configuration")
+                .padding(.horizontal, 24)
+                .padding(.vertical, 10)
             }
 
-            ScrollView(.horizontal, showsIndicators: true) {
-                Text(configurationSnippet)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, minHeight: 122, alignment: .topLeading)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(NSColor.textBackgroundColor).opacity(0.72))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.16))
-            }
-        }
-    }
-
-    private var httpControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(statusTitle, systemImage: statusImage)
-                .font(.headline)
-                .foregroundStyle(statusTint)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("HTTP Port")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(String(settingsStore.mcpServerPort))
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-            }
-
-            if let endpointURL = controller.state.endpointURL {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Endpoint")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(endpointURL.absoluteString)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
+            SheetFooter {
+                CloseButton()
+            } leading: {
+                HStack(spacing: 4) {
+                    Text("Not working?").captionText()
+                    Link("Read the Guide", destination: Self.guideURL)
+                        .buttonStyle(.link)
+                        .font(.subheadline)
                 }
             }
-
-            Text(statusDetail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 10)
+            .padding([.horizontal, .bottom], 24)
         }
-        .padding(.top, 2)
-    }
-
-    private var footer: some View {
-        HStack {
-            Button("Close") {
-                dismiss()
-            }
-
-            Spacer()
-
-            if selectedTransport == .http {
-                Button(primaryActionTitle) {
-                    toggleServer()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(controller.state.isBusy)
-            }
+        .frame(width: Self.width)
+        .onAppear {
+            // A running server can only be stopped there, and a failed one explains itself there.
+            let state = services.mcpServerController.state
+            showsServer = state.isRunning || state.failure != nil
+        }
+        .onChange(of: showsServer) {
+            // In a small window it opens below the part that can be seen.
+            if showsServer { scrollPosition.scrollTo(edge: .bottom) }
         }
     }
 
-    private var configurationSnippet: String {
-        switch (selectedClient, selectedTransport) {
-        case (.codex, .stdio):
-            return """
-            [mcp_servers.openaso]
-            enabled = true
-            command = "\(Self.stdioCommand)"
-            args = ["--mcp-stdio"]
-            """
-        case (.codex, .http):
-            return """
-            [mcp_servers.openaso]
-            enabled = true
-            url = "\(httpEndpoint)"
-            """
-        case (.claude, .stdio), (.antigravity, .stdio):
-            return """
-            {
-              "mcpServers": {
-                "openaso": {
-                  "command": "\(Self.stdioCommand)",
-                  "args": ["--mcp-stdio"]
-                }
-              }
-            }
-            """
-        case (.claude, .http), (.antigravity, .http):
-            return """
-            {
-              "mcpServers": {
-                "openaso": {
-                  "type": "http",
-                  "url": "\(httpEndpoint)"
-                }
-              }
-            }
-            """
-        case (.vsCode, .stdio):
-            return """
-            {
-              "servers": {
-                "openaso": {
-                  "type": "stdio",
-                  "command": "\(Self.stdioCommand)",
-                  "args": ["--mcp-stdio"]
-                }
-              }
-            }
-            """
-        case (.vsCode, .http):
-            return """
-            {
-              "servers": {
-                "openaso": {
-                  "type": "http",
-                  "url": "\(httpEndpoint)"
-                }
-              }
-            }
-            """
-        }
-    }
-
-    private var httpEndpoint: String {
-        controller.state.endpointURL?.absoluteString ?? "http://127.0.0.1:\(settingsStore.mcpServerPort)/mcp"
-    }
-
-    private var primaryActionTitle: String {
-        switch controller.state {
-        case .running, .stopping:
-            return "Stop MCP Server"
-        case .stopped, .starting, .failed:
-            return "Start MCP Server"
-        }
-    }
-
-    private var statusTitle: String {
-        switch controller.state {
-        case .stopped:
-            return "MCP server is stopped"
-        case .starting:
-            return "MCP server is starting"
-        case .running:
-            return "MCP server is running"
-        case .stopping:
-            return "MCP server is stopping"
-        case .failed:
-            return "MCP server failed to start"
-        }
-    }
-
-    private var statusDetail: String {
-        switch controller.state {
-        case .stopped:
-            return "Ready to accept local MCP HTTP connections once started."
-        case .starting:
-            return "Opening a local loopback server."
-        case .running(let endpointURL):
-            return endpointURL.absoluteString
-        case .stopping:
-            return "Closing the local server."
-        case .failed(let message):
-            return message
-        }
-    }
-
-    private var statusImage: String {
-        switch controller.state {
-        case .stopped:
-            return "power"
-        case .starting, .stopping:
-            return "hourglass"
-        case .running:
-            return "checkmark.circle.fill"
-        case .failed:
-            return "exclamationmark.triangle.fill"
-        }
-    }
-
-    private var statusTint: Color {
-        switch controller.state {
-        case .stopped:
-            return .secondary
-        case .starting, .stopping:
-            return .orange
-        case .running:
-            return .green
-        case .failed:
-            return .red
-        }
-    }
-
-    private func toggleServer() {
-        if controller.state.isRunning {
-            controller.stop()
+    @ViewBuilder
+    private var steps: some View {
+        if let setup = MCPClientSetup(client: client, executablePath: executablePath) {
+            MCPSetupStepsView(setup: setup, home: home)
+                .id(client)
+                // Sheets stay centered when their height changes. The same height for most assistants
+                // keeps the picker under the pointer while people click through them.
+                .frame(minHeight: 234, alignment: .top)
         } else {
-            controller.start()
+            MessageRow(.needsYou, """
+            Move OpenASO to your Applications folder first. Your assistant has to find it there each time. \
+            Quit OpenASO, drag it to Applications and open it there.
+            """)
         }
     }
 
-    private func copyConfiguration() {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(configurationSnippet, forType: .string)
-
-        didCopyConfiguration = true
-
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.4))
-            didCopyConfiguration = false
+    private var assistantPicker: some View {
+        Picker("Assistant", selection: $client) {
+            ForEach(MCPClient.allCases) { client in
+                Text(client.name).tag(client)
+            }
         }
-    }
-
-    private static let stdioCommand = "/Applications/OpenASO.app/Contents/MacOS/OpenASO"
-}
-
-private enum MCPServerTransport: CaseIterable, Hashable {
-    case stdio
-    case http
-
-    var title: String {
-        switch self {
-        case .stdio:
-            return "STDIO"
-        case .http:
-            return "HTTP"
-        }
-    }
-
-    var recommendation: String {
-        switch self {
-        case .stdio:
-            return "Recommended. Your AI client starts OpenASO's MCP process automatically; no Start button needed."
-        case .http:
-            return "For clients that connect to an already-running OpenASO app. Start the server before using this URL."
-        }
-    }
-
-    var description: String {
-        switch self {
-        case .stdio:
-            return "Best for everyday use. The client launches OpenASO's MCP process when it needs tools."
-        case .http:
-            return "Use when a client needs a URL for an already-running OpenASO app."
-        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fillingWidth()
+        // Purple is for "Copy".
+        .tint(Color(white: 0.45))
     }
 }
 
-private enum MCPClient: CaseIterable, Hashable {
-    case codex
-    case claude
-    case vsCode
-    case antigravity
+/// The part between the top and the bottom of the sheet. It scrolls only if the window is too small for all of it.
+/// Lines show then that there is more.
+private struct ScrollingMiddle<Content: View>: View {
+    let width: CGFloat
+    @Binding var position: ScrollPosition
+    @ViewBuilder var content: Content
 
-    var title: String {
-        switch self {
-        case .codex:
-            return "Codex"
-        case .claude:
-            return "Claude"
-        case .vsCode:
-            return "VS Code"
-        case .antigravity:
-            return "Antigravity"
+    @State private var isCut = false
+
+    var body: some View {
+        ScrollingMiddleLayout {
+            ScrollView {
+                content
+                    // A scroll bar that is always visible takes its room from the margin. No line wraps because of it.
+                    .frame(width: width)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollPosition($position)
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { isCut = $1 }
+        }
+        .overlay(alignment: .top) { line }
+        .overlay(alignment: .bottom) { line }
+    }
+
+    @ViewBuilder
+    private var line: some View {
+        if isCut {
+            Divider()
         }
     }
 }
 
-#Preview("MCP Server Sheet") {
-    let previewContainer = OpenASOPreviewContainer<Void> { _ in }
-    let services = AppServices.mocked(
-        httpClient: PreviewHTTPClient(),
-        modelContainer: previewContainer.modelContainer
-    )
+/// As tall as the content, or lower if the window is too small for that, but always tall enough for the steps.
+///
+/// macOS makes a sheet fit into its window as long as it can get smaller. The Settings window would leave room for
+/// one line. With this the sheet hangs over the edge there, the way sheets that can't scroll do.
+private struct ScrollingMiddleLayout: Layout {
+    /// The steps of every assistant fit in it, and the sheet still fits into the smallest main window.
+    private static let smallestHeight: CGFloat = 428
 
-    MCPServerSheet(
-        controller: services.mcpServerController,
-        settingsStore: services.settingsStore
-    )
-    .openASOPreviewEnvironment(previewContainer)
-    .padding(32)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let whole = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let height = max(proposal.height ?? whole.height, Self.smallestHeight)
+        return CGSize(width: whole.width, height: min(whole.height, height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// The whole line opens and closes it, not only the small arrow.
+private struct WholeLineDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.right")
+                        .imageScale(.small)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.caption)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .frame(width: 14, alignment: .leading)
+                    configuration.label
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            if configuration.isExpanded {
+                configuration.content
+                    .padding(.leading, 24)
+            }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func fillingWidth() -> some View {
+        if #available(macOS 26.0, *) {
+            buttonSizing(.flexible)
+        } else {
+            self
+        }
+    }
+}
+
+#Preview("Connect an AI Assistant") {
+    MCPServerSheet(executablePath: "/Applications/OpenASO.app/Contents/MacOS/OpenASO")
+        .openASOPreviewEnvironment(OpenASOPreviewContainer<Void> { _ in })
 }

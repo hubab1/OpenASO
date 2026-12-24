@@ -4,15 +4,19 @@ struct HeadlessRefreshRunRequest: Hashable, Sendable {
     let id: UUID
     let scheduledFor: Date
     let refreshRatingsAndReviews: Bool
+    /// The only apps to refresh. Nil stands for all apps.
+    let appStoreIDs: Set<Int64>?
 
     init(
         id: UUID = UUID(),
         scheduledFor: Date,
-        refreshRatingsAndReviews: Bool
+        refreshRatingsAndReviews: Bool,
+        appStoreIDs: Set<Int64>? = nil
     ) {
         self.id = id
         self.scheduledFor = scheduledFor
         self.refreshRatingsAndReviews = refreshRatingsAndReviews
+        self.appStoreIDs = appStoreIDs
     }
 }
 
@@ -37,6 +41,7 @@ struct HeadlessRefreshIssue: Hashable, Sendable {
     enum Kind: String, Hashable, Sendable {
         case planUnavailable
         case appRefreshFailed
+        case researchRefreshFailed
         case requestIdentityConflict
     }
 
@@ -48,6 +53,8 @@ struct HeadlessRefreshIssue: Hashable, Sendable {
             "Refresh plan unavailable"
         case .appRefreshFailed:
             "App refresh failed"
+        case .researchRefreshFailed:
+            "Research refresh failed"
         case .requestIdentityConflict:
             "Refresh request rejected"
         }
@@ -59,6 +66,8 @@ struct HeadlessRefreshIssue: Hashable, Sendable {
             "The automatic refresh plan could not be prepared."
         case .appRefreshFailed:
             "One app could not complete its automatic refresh."
+        case .researchRefreshFailed:
+            "Some keywords of your research projects could not be checked."
         case .requestIdentityConflict:
             "A refresh request reused an existing run identifier with different settings."
         }
@@ -70,6 +79,7 @@ struct HeadlessRefreshAppExecutionResult: Hashable, Sendable {
     let ratingsReviewsAttempted: Bool
     let ratingsReviewsFullySucceeded: Bool
     let issue: HeadlessRefreshIssue?
+    var failedApp: FailedAppRefresh?
 
     init(
         disposition: HeadlessRefreshAppDisposition,
@@ -199,37 +209,43 @@ struct HeadlessRefreshAppAdapter: Sendable {
         _ plan: HeadlessRefreshAppPlan
     ) async throws -> HeadlessRefreshAppExecutionResult {
         try Task.checkCancellation()
-        let metadataStatus: AppMetadataRefreshStatus
+        let metadata: Result<AppMetadataRefreshResult, OpenASOError>
         do {
-            metadataStatus = try await refreshMetadata(plan.metadataRequest).status
+            metadata = .success(try await refreshMetadata(plan.metadataRequest))
         } catch {
             if error is CancellationError || Task.isCancelled {
                 throw CancellationError()
             }
-            metadataStatus = .failed
+            metadata = .failure(.map(error))
         }
 
         try Task.checkCancellation()
-        let detailResult: AppDetailRefreshResult?
+        let detail: Result<AppDetailRefreshResult, OpenASOError>
         do {
             let result = try await refreshDetail(plan.appDetailRequest)
             if result.wasCancelled {
                 throw CancellationError()
             }
-            detailResult = result
+            detail = .success(result)
         } catch {
             if error is CancellationError || Task.isCancelled {
                 throw CancellationError()
             }
-            detailResult = nil
+            detail = .failure(.map(error))
         }
         try Task.checkCancellation()
 
-        return HeadlessRefreshAppResultAdapter.map(
-            metadataStatus: metadataStatus,
-            detailResult: detailResult,
+        var result = HeadlessRefreshAppResultAdapter.map(
+            metadataStatus: (try? metadata.get().status) ?? .failed,
+            detailResult: try? detail.get(),
             request: plan.appDetailRequest
         )
+        result.failedApp = FailedAppRefresh(
+            app: plan.appDetailRequest.app,
+            metadata: metadata,
+            detail: detail
+        )
+        return result
     }
 }
 
@@ -248,6 +264,8 @@ struct HeadlessRefreshRunSummary: Hashable, Sendable {
     let ratingsReviewsAttempted: Bool
     let ratingsReviewsFullySucceeded: Bool
     let issue: HeadlessRefreshIssue?
+    var research = HeadlessRefreshResearchCounts()
+    var failedApps: [FailedAppRefresh] = []
 
     var redactedLogMessage: String {
         let elapsedSeconds = finishedAt.timeIntervalSince(startedAt)
@@ -261,7 +279,10 @@ struct HeadlessRefreshRunSummary: Hashable, Sendable {
         }
         let unfinishedAppCount = max(0, plannedAppCount - completedAppCount)
         let issueKind = issue?.kind.rawValue ?? "none"
-        return "Headless refresh completed runID=\(runID.uuidString) disposition=\(disposition.rawValue) durationMs=\(durationMilliseconds) planned=\(plannedAppCount) completed=\(completedAppCount) success=\(successfulAppCount) partialFailure=\(partialFailureAppCount) failure=\(failedAppCount) unfinished=\(unfinishedAppCount) ratingsReviewsAttempted=\(ratingsReviewsAttempted) ratingsReviewsFullySucceeded=\(ratingsReviewsFullySucceeded) issue=\(issueKind)"
+        let researchCounts = research.planned == 0
+            ? ""
+            : " researchPlanned=\(research.planned) researchCompleted=\(research.completed) researchFailure=\(research.failed)"
+        return "Headless refresh completed runID=\(runID.uuidString) disposition=\(disposition.rawValue) durationMs=\(durationMilliseconds) planned=\(plannedAppCount) completed=\(completedAppCount) success=\(successfulAppCount) partialFailure=\(partialFailureAppCount) failure=\(failedAppCount) unfinished=\(unfinishedAppCount) ratingsReviewsAttempted=\(ratingsReviewsAttempted) ratingsReviewsFullySucceeded=\(ratingsReviewsFullySucceeded)\(researchCounts) issue=\(issueKind)"
     }
 }
 
@@ -279,6 +300,7 @@ struct HeadlessRefreshActiveSnapshot: Hashable, Sendable {
     let plannedAppCount: Int?
     let completedAppCount: Int
     let currentAppStoreID: Int64?
+    var research = HeadlessRefreshResearchCounts()
 }
 
 struct HeadlessRefreshSnapshot: Hashable, Sendable {
@@ -304,6 +326,7 @@ enum HeadlessRefreshEvent: Hashable, Sendable {
         total: Int,
         disposition: HeadlessRefreshAppDisposition
     )
+    case researchProgressed(runID: UUID, HeadlessRefreshResearchCounts)
     case runFinished(HeadlessRefreshRunSummary)
     case runSkipped(requestRunID: UUID, activeRunID: UUID, at: Date)
     case completedRunReused(
@@ -317,7 +340,7 @@ enum HeadlessRefreshEvent: Hashable, Sendable {
         switch self {
         case .runStarted(let runID, _, _):
             "Headless refresh started runID=\(runID.uuidString)"
-        case .planLoaded, .appStarted, .appFinished:
+        case .planLoaded, .appStarted, .appFinished, .researchProgressed:
             nil
         case .runFinished(let summary):
             summary.redactedLogMessage
@@ -343,6 +366,9 @@ struct HeadlessRefreshDependencies: Sendable {
     let refreshApp: @Sendable (
         _ plan: HeadlessRefreshAppPlan
     ) async throws -> HeadlessRefreshAppExecutionResult
+    let refreshResearch: @Sendable (
+        _ batch: HeadlessRefreshResearchBatch
+    ) async throws -> HeadlessRefreshResearchResult
     let now: @Sendable () -> Date
     let recordObservation: @Sendable (
         _ observation: HeadlessRefreshObservation
@@ -355,6 +381,11 @@ struct HeadlessRefreshDependencies: Sendable {
         refreshApp: @escaping @Sendable (
             _ plan: HeadlessRefreshAppPlan
         ) async throws -> HeadlessRefreshAppExecutionResult,
+        refreshResearch: @escaping @Sendable (
+            _ batch: HeadlessRefreshResearchBatch
+        ) async throws -> HeadlessRefreshResearchResult = { batch in
+            HeadlessRefreshResearchResult(completed: batch.keywords.count, failed: 0)
+        },
         now: @escaping @Sendable () -> Date = { .now },
         recordEvent: @escaping @Sendable (
             _ event: HeadlessRefreshEvent
@@ -363,6 +394,7 @@ struct HeadlessRefreshDependencies: Sendable {
         self.init(
             loadPlan: loadPlan,
             refreshApp: refreshApp,
+            refreshResearch: refreshResearch,
             now: now,
             recordObservation: { observation in
                 await recordEvent(observation.event)
@@ -377,6 +409,11 @@ struct HeadlessRefreshDependencies: Sendable {
         refreshApp: @escaping @Sendable (
             _ plan: HeadlessRefreshAppPlan
         ) async throws -> HeadlessRefreshAppExecutionResult,
+        refreshResearch: @escaping @Sendable (
+            _ batch: HeadlessRefreshResearchBatch
+        ) async throws -> HeadlessRefreshResearchResult = { batch in
+            HeadlessRefreshResearchResult(completed: batch.keywords.count, failed: 0)
+        },
         now: @escaping @Sendable () -> Date = { .now },
         recordObservation: @escaping @Sendable (
             _ observation: HeadlessRefreshObservation
@@ -384,6 +421,7 @@ struct HeadlessRefreshDependencies: Sendable {
     ) {
         self.loadPlan = loadPlan
         self.refreshApp = refreshApp
+        self.refreshResearch = refreshResearch
         self.now = now
         self.recordObservation = recordObservation
     }
@@ -397,6 +435,7 @@ actor HeadlessRefreshService {
         var plannedAppCount: Int?
         var appResults: [HeadlessRefreshAppExecutionResult]
         var currentAppStoreID: Int64?
+        var research = HeadlessRefreshResearchCounts()
 
         var snapshot: HeadlessRefreshActiveSnapshot {
             HeadlessRefreshActiveSnapshot(
@@ -406,7 +445,8 @@ actor HeadlessRefreshService {
                 phase: phase,
                 plannedAppCount: plannedAppCount,
                 completedAppCount: appResults.count,
-                currentAppStoreID: currentAppStoreID
+                currentAppStoreID: currentAppStoreID,
+                research: research
             )
         }
     }
@@ -497,11 +537,15 @@ actor HeadlessRefreshService {
 
         do {
             try Task.checkCancellation()
-            let plan = try await dependencies.loadPlan(request)
+            var plan = try await dependencies.loadPlan(request)
+            if let appStoreIDs = request.appStoreIDs {
+                plan = HeadlessRefreshPlan(apps: plan.apps.filter { appStoreIDs.contains($0.appStoreID) })
+            }
             try Task.checkCancellation()
             updateActiveRun(id: request.id) { activeRun in
                 activeRun.phase = .refreshing
                 activeRun.plannedAppCount = plan.apps.count
+                activeRun.research.planned = plan.researchKeywordCount
             }
             await publish(.planLoaded(
                 runID: request.id,
@@ -534,7 +578,7 @@ actor HeadlessRefreshService {
                     throw error
                 }
 
-                let result: HeadlessRefreshAppExecutionResult
+                var result: HeadlessRefreshAppExecutionResult
                 do {
                     result = try await dependencies.refreshApp(appPlan)
                 } catch {
@@ -551,6 +595,11 @@ actor HeadlessRefreshService {
                     result = HeadlessRefreshAppExecutionResult(
                         disposition: .failure,
                         issue: HeadlessRefreshIssue(kind: .appRefreshFailed)
+                    )
+                    result.failedApp = FailedAppRefresh(
+                        appStoreID: appPlan.appStoreID,
+                        name: appPlan.appDetailRequest.app.name,
+                        error: .map(error)
                     )
                 }
 
@@ -578,16 +627,20 @@ actor HeadlessRefreshService {
                 ))
                 try Task.checkCancellation()
             }
+            try await refreshResearch(plan.research, runID: request.id)
 
+            let research = activeRun?.research ?? HeadlessRefreshResearchCounts()
             return await finish(
                 request: request,
                 startedAt: startedAt,
                 plannedAppCount: plan.apps.count,
                 disposition: Self.completedDisposition(
                     plannedAppCount: plan.apps.count,
-                    results: activeRun?.appResults ?? []
+                    results: activeRun?.appResults ?? [],
+                    research: research
                 ),
                 issue: activeRun?.appResults.compactMap(\.issue).first
+                    ?? (research.failed > 0 ? HeadlessRefreshIssue(kind: .researchRefreshFailed) : nil)
             )
         } catch {
             let cancelled = Self.isCancellation(error)
@@ -599,6 +652,30 @@ actor HeadlessRefreshService {
                 issue: cancelled ? nil : HeadlessRefreshIssue(kind: .planUnavailable)
             )
         }
+    }
+
+    private func refreshResearch(_ batches: [HeadlessRefreshResearchBatch], runID: UUID) async throws {
+        for batch in batches {
+            try Task.checkCancellation()
+            let result: HeadlessRefreshResearchResult
+            do {
+                result = try await dependencies.refreshResearch(batch)
+            } catch {
+                if Self.isCancellation(error) { throw CancellationError() }
+                result = HeadlessRefreshResearchResult(
+                    completed: batch.keywords.count,
+                    failed: batch.keywords.count
+                )
+            }
+            updateActiveRun(id: runID) { activeRun in
+                activeRun.research.completed += result.completed
+                activeRun.research.failed += result.failed
+            }
+            if let research = activeRun?.research {
+                await publish(.researchProgressed(runID: runID, research))
+            }
+        }
+        try Task.checkCancellation()
     }
 
     private func publish(_ event: HeadlessRefreshEvent) async {
@@ -651,9 +728,12 @@ actor HeadlessRefreshService {
             failedAppCount: results.count { $0.disposition == .failure },
             ratingsReviewsAttempted: !ratingsReviewsResults.isEmpty,
             ratingsReviewsFullySucceeded: !ratingsReviewsResults.isEmpty
+                && request.appStoreIDs == nil
                 && ratingsReviewsResults.count == plannedAppCount
                 && ratingsReviewsResults.allSatisfy(\.ratingsReviewsFullySucceeded),
-            issue: issue
+            issue: issue,
+            research: activeRun?.research ?? HeadlessRefreshResearchCounts(),
+            failedApps: results.compactMap(\.failedApp)
         )
         recentRuns.insert(summary, at: 0)
         completedRunsByID[request.id] = CompletedRun(
@@ -699,15 +779,16 @@ actor HeadlessRefreshService {
 
     private static func completedDisposition(
         plannedAppCount: Int,
-        results: [HeadlessRefreshAppExecutionResult]
+        results: [HeadlessRefreshAppExecutionResult],
+        research: HeadlessRefreshResearchCounts
     ) -> HeadlessRefreshRunDisposition {
-        guard plannedAppCount > 0 else { return .noWork }
+        guard plannedAppCount > 0 || research.planned > 0 else { return .noWork }
         let failureCount = results.count { $0.disposition == .failure }
         let partialFailureCount = results.count { $0.disposition == .partialFailure }
-        if failureCount == plannedAppCount {
+        if failureCount == plannedAppCount, research.failed == research.planned {
             return .failure
         }
-        if failureCount > 0 || partialFailureCount > 0 {
+        if failureCount > 0 || partialFailureCount > 0 || research.failed > 0 {
             return .partialFailure
         }
         return .success

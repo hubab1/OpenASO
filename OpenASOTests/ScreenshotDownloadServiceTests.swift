@@ -57,6 +57,34 @@ struct ScreenshotDownloadServiceTests {
     }
 
     @Test
+    func cancellingStopsTheOtherDownloads() async throws {
+        let rootURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OpenASO-ScreenshotDownloadServiceTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let service = ScreenshotDownloadService { url in
+            (Data("screenshot".utf8), try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"]
+            )))
+        }
+        let jobs = (1 ... 50).map { number in
+            ScreenshotDownloadJob(
+                id: "\(number)", urlString: "https://example.com/\(number)", relativeDirectoryComponents: ["app"],
+                filenameStem: "\(number)"
+            )
+        }
+
+        let result = await Task {
+            await service.download(jobs: jobs, to: rootURL, maxConcurrentDownloads: 1) { completed, _, _ in
+                if completed == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }.value
+
+        // What was finished stays, and what was cancelled is no failure.
+        #expect(result.completed.count == 2)
+        #expect(result.failed.isEmpty)
+    }
+
+    @Test
     func sanitizesUnsafePathComponents() {
         #expect(ScreenshotDownloadService.sanitizedPathComponent(" Calm / Sleep: Stories? ") == "Calm - Sleep- Stories")
         #expect(ScreenshotDownloadService.sanitizedPathComponent("...") == "Untitled")

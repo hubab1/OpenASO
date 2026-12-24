@@ -6,11 +6,9 @@ struct KeywordResearchCopyContext: Identifiable {
     var id: KeywordResearchProjectRevision { project.revision }
 }
 
+/// Copies keywords of a research project to an app in the sidebar. The project keeps them.
 struct KeywordResearchProjectCopySheet: View {
-    @Environment(\.dismiss) private var dismiss
-
     @State private var model: KeywordResearchProjectCopyModel
-    @State private var confirmationPreview: KeywordResearchProjectCopyPreview?
 
     private let reconcileProject: @MainActor (KeywordResearchProjectSnapshot) -> Bool
 
@@ -25,708 +23,297 @@ struct KeywordResearchProjectCopySheet: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            targetSidebar
-                .frame(width: 320)
-
-            Divider()
-
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(alignment: .leading, spacing: 20) {
+            if let result = model.result {
+                CopiedKeywordsView(model: model, result: result)
+            } else {
+                CopyKeywordsView(model: model)
+            }
         }
-        .frame(minWidth: 860, minHeight: 580)
-        .task {
-            guard model.targetLoadState == .idle else { return }
-            await model.reloadTargets()
-        }
-        .onDisappear {
-            model.cancelTransientOperations()
-        }
+        .padding(20)
+        .frame(width: 680, height: 560)
+        .task(id: model.selectedAppStoreID) { await model.load() }
         .onChange(of: model.project) { _, project in
             _ = reconcileProject(project)
         }
-        .interactiveDismissDisabled(model.blocksDismissal)
-        .confirmationDialog(
-            confirmation?.title ?? "Copy research keywords?",
-            isPresented: Binding(
-                get: { confirmationPreview != nil },
-                set: { if !$0 { confirmationPreview = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let confirmation {
-                Button(confirmation.actionTitle) {
-                    confirmationPreview = nil
-                    Task { await model.confirmCopy() }
-                }
+        .interactiveDismissDisabled(model.isCopying)
+    }
+}
+
+/// Which app gets the keywords, and which keywords it gets.
+private struct CopyKeywordsView: View {
+    @Bindable var model: KeywordResearchProjectCopyModel
+
+    @State private var asksToConfirm = false
+    @State private var isAddingApp = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if let app = model.selectedApp {
+                AppIconView(appStoreID: app.appStoreID, preferredIconURLString: app.iconURLString)
+                    .accessibilityHidden(true)
             }
+            SheetHeader(
+                model.selectedApp.map { "Copy Keywords to \($0.shortName)" } ?? "Copy Keywords",
+                subtitle: "From “\(model.project.name)”. The project keeps its keywords."
+            )
+        }
+
+        if let apps = model.apps, apps.count > 1 {
+            FormField("App") {
+                AppMenu(apps: apps, selection: $model.selectedAppStoreID)
+            }
+            .disabled(model.isCopying)
+        }
+
+        message
+
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        SheetFooter {
+            if showsCopyButton {
+                CancelButton()
+                    .disabled(model.isCopying)
+                Button(copyTitle) {
+                    if model.otherAppName == nil {
+                        copy()
+                    } else {
+                        asksToConfirm = true
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!model.canCopy)
+            } else {
+                CloseButton()
+            }
+        } leading: {
+            if showsCopyButton, !model.newKeywords.isEmpty {
+                Text("\(model.tickedCount.formatted()) of \(model.newKeywords.count.formatted()) selected")
+                    .captionText()
+            }
+        }
+        .confirmationDialog(
+            "\(copyTitle) to \(model.selectedApp?.shortName ?? "")?",
+            isPresented: $asksToConfirm
+        ) {
+            Button(copyTitle, action: copy)
             Button("Cancel", role: .cancel) {}
         } message: {
-            if let confirmation {
-                Text(confirmation.message)
-            }
+            Text(otherAppText)
+        }
+        .sheet(isPresented: $isAddingApp) {
+            Task { await model.reloadApps() }
+        } content: {
+            // A new app opens in the main window. With a navigation of its own,
+            // the sheet stays on this page, where the app is needed.
+            AddAppSheet().environment(MainNavigation())
         }
     }
 
-    private var confirmation: KeywordResearchCopyConfirmationPresentation? {
-        confirmationPreview.map {
-            KeywordResearchCopyConfirmationPresentation(preview: $0)
-        }
-    }
-
-    private var targetSelection: Binding<KeywordResearchCopyTargetGeneration?> {
-        Binding(
-            get: { model.selectedTargetGeneration },
-            set: { selection in
-                model.selectTarget(selection)
-                guard selection != nil else { return }
-                Task { await model.reviewSelectedTarget() }
-            }
-        )
-    }
-
-    private var targetSidebar: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Tracked Apps")
-                    .font(.headline)
-                Spacer()
-                Button("Reload Tracked Apps", systemImage: "arrow.clockwise") {
-                    Task { await model.reloadTargets() }
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Reload Tracked Apps")
-                .disabled(
-                    model.targetLoadState.isLoading
-                        || model.blocksDismissal
-                        || model.workflowState.isComplete
-                )
-
-                Button(
-                    model.workflowState.isComplete ? "Done" : "Cancel",
-                    systemImage: model.workflowState.isComplete ? "checkmark" : "xmark"
-                ) {
-                    dismiss()
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .keyboardShortcut(.cancelAction)
-                .help(model.workflowState.isComplete ? "Done" : "Cancel")
-                .disabled(model.blocksDismissal)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            if model.targets.isEmpty {
-                emptyTargetState
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(selection: targetSelection) {
-                    ForEach(model.targets) { target in
-                        KeywordResearchCopyTargetRow(target: target)
-                            .tag(target.generation)
-                    }
-                }
-                .disabled(model.blocksDismissal || model.workflowState.isComplete)
-
-                targetListFooter
-            }
-        }
-        .background(.background)
-    }
+    // MARK: Messages
 
     @ViewBuilder
-    private var emptyTargetState: some View {
-        switch model.targetLoadState {
-        case .loading:
-            ProgressView("Loading tracked apps…")
-                .controlSize(.small)
-        case .failed(let error):
-            ContentUnavailableView {
-                Label(error.title, systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(error.message)
-            } actions: {
-                Button("Try Again") {
-                    Task { await model.retryFailedTargetLoad() }
-                }
-            }
-            .accessibilityLabel(error.accessibilityLabel)
-        case .idle, .loaded, .loadingNextPage:
-            ContentUnavailableView {
-                Label("No Tracked Apps", systemImage: "square.stack.3d.up.slash")
-            } description: {
-                Text("Add a live App Store app before copying research keywords.")
-            }
+    private var message: some View {
+        switch model.problem {
+        case .appRemoved(let name):
+            MessageRow(.needsYou, "\(name) was deleted from the sidebar in the meantime.")
+        case .changedMeanwhile:
+            MessageRow(.needsYou, "The project or the app changed in the meantime. Check the list, then copy again.")
+        case .copyingFailed(let error):
+            MessageRow(.failed, "The keywords couldn't be copied. Try again.", details: error.details ?? error.message)
+        case .loadingFailed, .projectDeleted, nil:
+            EmptyView()
+        }
+        if model.otherAppName != nil {
+            MessageRow(.needsYou, otherAppText)
+        }
+        if model.hasOnlyExistingSelection, !model.newKeywords.isEmpty, let app = model.selectedApp {
+            MessageRow(.info, "\(app.shortName) already has the keywords you selected in the project.")
         }
     }
 
-    @ViewBuilder
-    private var targetListFooter: some View {
-        if case .failed(let error) = model.targetLoadState {
-            KeywordResearchStatusRow(
-                title: error.title,
-                message: error.message,
-                systemImage: "exclamationmark.triangle",
-                actionTitle: "Try Again"
-            ) {
-                Task { await model.retryFailedTargetLoad() }
-            }
-            .accessibilityLabel(error.accessibilityLabel)
-        } else if model.targetLoadState == .loadingNextPage {
-            ProgressView("Loading more tracked apps…")
-                .controlSize(.small)
-                .frame(maxWidth: .infinity)
-                .padding(10)
-        } else if model.hasMoreTargets {
-            Button("Load More Tracked Apps") {
-                Task { await model.loadNextTargetsPage() }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(10)
-            .disabled(model.blocksDismissal || model.workflowState.isComplete)
-        }
+    private var otherAppText: String {
+        "This project belongs to another app: \(model.otherAppName ?? "")."
     }
 
+    // MARK: List
+
     @ViewBuilder
-    private var detail: some View {
-        switch model.workflowState {
-        case .copied(let preview, let result):
-            KeywordResearchCopyCompletionView(
-                preview: preview,
-                result: result,
-                refreshState: model.refreshState,
-                refresh: {
-                    Task { await model.refreshCopiedKeywords() }
-                },
-                close: { dismiss() }
+    private var content: some View {
+        if model.problem == .projectDeleted {
+            ContentUnavailableView(
+                "Project Deleted", systemImage: "trash",
+                description: Text("“\(model.project.name)” was deleted in the meantime.")
             )
-        case .previewing:
-            ProgressView("Building exact copy preview…")
-                .controlSize(.small)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .idle:
-            if model.selectedTarget != nil {
+        } else if case .loadingFailed(let error) = model.problem {
+            ContentUnavailableView {
+                Label("Keywords Couldn't Be Loaded", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text("Try again. If that doesn't help, quit OpenASO and open it again.")
+                Text(error.details ?? error.message).captionText()
+            } actions: {
+                Button("Try Again") { Task { await model.load() } }
+            }
+        } else if let apps = model.apps, model.selectedApp == nil {
+            if apps.isEmpty {
                 ContentUnavailableView {
-                    Label("Preview Not Loaded", systemImage: "doc.text.magnifyingglass")
+                    Label("No Apps Yet", systemImage: "square.stack.3d.up")
                 } description: {
-                    Text("Review the selected tracked app before copying.")
+                    Text("Add your app first, then copy keywords to it.")
                 } actions: {
-                    Button("Review Copy") {
-                        Task { await model.reviewSelectedTarget() }
-                    }
+                    Button("Add App") { isAddingApp = true }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
                 }
             } else {
                 ContentUnavailableView(
-                    "Select a Tracked App",
-                    systemImage: "square.stack.3d.up",
-                    description: Text(
-                        "Choose the exact live app that should receive this project's keywords."
-                    )
+                    "Choose an App", systemImage: "square.stack.3d.up",
+                    description: Text("Then select the keywords to copy.")
                 )
             }
-        case .ready(let preview):
-            previewDetail(preview, mode: .ready)
-        case .copying(let preview):
-            previewDetail(preview, mode: .copying)
-        case .stale(let preview, let error):
-            previewDetail(preview, mode: .requiresReview(error))
-        case .failed(let preview?, let error):
-            previewDetail(preview, mode: .failed(error))
-        case .failed(nil, let error):
-            ContentUnavailableView {
-                Label(error.title, systemImage: "exclamationmark.triangle")
-            } description: {
-                Text([error.message, error.recoverySuggestion]
-                    .compactMap { $0 }
-                    .joined(separator: "\n\n"))
-            } actions: {
-                if model.selectedTargetGeneration == nil {
-                    Button("Reload Tracked Apps") {
-                        Task { await model.reloadTargets() }
-                    }
-                } else {
-                    Button("Review Again") {
-                        Task { await model.reviewSelectedTarget() }
-                    }
-                }
-            }
-            .accessibilityLabel(error.accessibilityLabel)
-        }
-    }
-
-    private func previewDetail(
-        _ preview: KeywordResearchProjectCopyPreview,
-        mode: KeywordResearchCopyPreviewMode
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    KeywordResearchCopyDestinationHeader(preview: preview)
-
-                    if let error = mode.error {
-                        KeywordResearchCopyNotice(
-                            title: error.title,
-                            message: error.message,
-                            systemImage: "exclamationmark.triangle",
-                            color: .orange
-                        )
-                        .accessibilityLabel(error.accessibilityLabel)
-                    }
-
-                    KeywordResearchCopyBundleNotice(
-                        advisory: KeywordResearchCopyBundleAdvisory(
-                            preview.bundleCompatibility
-                        )
-                    )
-                    KeywordResearchCopyCounts(preview: preview)
-
-                    Text(
-                        "The project remains separate. Existing tracked keywords and their "
-                            + "history stay unchanged; new tracks reuse shared query evidence "
-                            + "without inventing refresh history."
-                    )
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(20)
-            }
-
-            Divider()
-
-            Text("Exact project scope")
-                .font(.headline)
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-
-            List(preview.items) { item in
-                KeywordResearchCopyItemRow(item: item)
-            }
-            .frame(minHeight: 220)
-
-            Divider()
-
-            HStack(spacing: 12) {
-                if mode.isCopying {
-                    ProgressView("Copying keywords atomically…")
-                        .controlSize(.small)
-                } else if mode.requiresReview {
-                    Button("Refresh Preview") {
-                        Task { await model.reviewSelectedTarget() }
-                    }
-                } else if preview.totalKeywordCount == 0 {
-                    Label("This project has no keywords to copy.", systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
-                } else if preview.additionCount == 0 {
-                    Label(
-                        "All project keywords are already tracked by this app.",
-                        systemImage: "checkmark.circle"
-                    )
-                    .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                if mode.isReady, preview.totalKeywordCount > 0 {
-                    if preview.additionCount > 0 {
-                        Button("Copy \(preview.additionCount) New Keywords") {
-                            confirmationPreview = preview
-                        }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!model.canConfirmCopy)
-                    } else {
-                        Button("Continue to Optional Refresh") {
-                            Task { await model.confirmCopy() }
-                        }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!model.canConfirmCopy)
-                    }
-                }
-            }
-            .padding(16)
-        }
-        .disabled(mode.isCopying)
-    }
-}
-
-private enum KeywordResearchCopyPreviewMode {
-    case ready
-    case copying
-    case requiresReview(KeywordResearchErrorPresentation)
-    case failed(KeywordResearchErrorPresentation)
-
-    var isReady: Bool {
-        if case .ready = self { return true }
-        return false
-    }
-
-    var isCopying: Bool {
-        if case .copying = self { return true }
-        return false
-    }
-
-    var requiresReview: Bool {
-        switch self {
-        case .requiresReview, .failed:
-            return true
-        case .ready, .copying:
-            return false
-        }
-    }
-
-    var error: KeywordResearchErrorPresentation? {
-        switch self {
-        case .requiresReview(let error), .failed(let error):
-            return error
-        case .ready, .copying:
-            return nil
-        }
-    }
-}
-
-private struct KeywordResearchCopyTargetRow: View {
-    let target: KeywordResearchCopyTargetSnapshot
-
-    var body: some View {
-        HStack(spacing: 10) {
-            AppIconView(
-                appStoreID: target.appStoreID,
-                preferredIconURLString: target.iconURLString,
-                size: 40,
-                cornerRadius: 9
-            )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(target.name)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                Text(target.bundleID ?? "Bundle identifier unavailable")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Text(verbatim: "App ID \(target.appStoreID)")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(target.keywordResearchCopyAccessibilityLabel)
-    }
-}
-
-private struct KeywordResearchCopyDestinationHeader: View {
-    let preview: KeywordResearchProjectCopyPreview
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Copy destination")
-                .font(.headline)
-            HStack(alignment: .center, spacing: 12) {
-                AppIconView(
-                    appStoreID: preview.target.appStoreID,
-                    preferredIconURLString: preview.target.iconURLString,
-                    size: 52,
-                    cornerRadius: 12
+        } else if let preview = model.preview, let app = model.selectedApp {
+            if preview.items.isEmpty {
+                ContentUnavailableView(
+                    "No Keywords", systemImage: "character.magnify",
+                    description: Text("This project has no keywords yet.")
                 )
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(preview.target.name)
-                        .font(.title3)
-                        .fontWeight(.semibold)
-                    Text(preview.target.bundleID ?? "Bundle identifier unavailable")
-                        .foregroundStyle(.secondary)
-                    Text("From research project \(preview.project.name)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct KeywordResearchCopyBundleNotice: View {
-    let advisory: KeywordResearchCopyBundleAdvisory
-
-    var body: some View {
-        KeywordResearchCopyNotice(
-            title: advisory.title,
-            message: advisory.message,
-            systemImage: advisory.systemImage,
-            color: color
-        )
-    }
-
-    private var color: Color {
-        switch advisory.kind {
-        case .match:
-            return .green
-        case .warning:
-            return .orange
-        case .unavailable:
-            return .secondary
-        }
-    }
-}
-
-private struct KeywordResearchCopyNotice: View {
-    let title: String
-    let message: String
-    let systemImage: String
-    let color: Color
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: systemImage)
-                .foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).fontWeight(.medium)
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(color.opacity(0.08))
-        )
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct KeywordResearchCopyCounts: View {
-    let preview: KeywordResearchProjectCopyPreview
-
-    var body: some View {
-        HStack(spacing: 12) {
-            count(
-                title: "Will Add",
-                value: preview.additionCount,
-                systemImage: "plus.circle"
-            )
-            count(
-                title: "Already Tracked",
-                value: preview.duplicateCount,
-                systemImage: "checkmark.circle"
-            )
-            count(
-                title: "Project Total",
-                value: preview.totalKeywordCount,
-                systemImage: "number.circle"
-            )
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            "\(preview.additionCount) will be added, "
-                + "\(preview.duplicateCount) already tracked, "
-                + "\(preview.totalKeywordCount) project keywords total"
-        )
-    }
-
-    private func count(title: String, value: Int, systemImage: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(title, systemImage: systemImage)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value, format: .number)
-                .font(.title2)
-                .fontWeight(.semibold)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.secondary.opacity(0.08))
-        )
-    }
-}
-
-private struct KeywordResearchCopyItemRow: View {
-    let item: KeywordResearchProjectCopyItem
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.keyword.term)
-                    .fontWeight(.medium)
-                HStack(spacing: 6) {
-                    Text(item.keyword.storefront.uppercased())
-                    Text(item.keyword.platform.displayName)
-                    if !item.keyword.notes.isEmpty {
-                        Text(item.keyword.notes)
-                            .lineLimit(1)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Label(dispositionTitle, systemImage: dispositionImage)
-                .font(.caption)
-                .foregroundStyle(
-                    item.disposition == .add ? Color.primary : Color.secondary
+            } else if model.newKeywords.isEmpty {
+                let keywords = preview.items.count == 1 ? "the keyword" : "all \(preview.items.count.formatted()) keywords"
+                ContentUnavailableView(
+                    "Nothing to Copy", systemImage: "checkmark.circle",
+                    description: Text("\(app.shortName) already has \(keywords) of this project.")
                 )
+            } else {
+                KeywordResearchCopyKeywordList(model: model, appName: app.shortName)
+            }
+        } else {
+            DelayedProgressView(title: "Loading keywords…")
         }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel)
     }
 
-    private var dispositionTitle: String {
-        item.disposition == .add ? "Will add" : "Already tracked"
+    // MARK: Copying
+
+    /// Without anything to copy, now or after another choice, there is only "Close".
+    private var showsCopyButton: Bool {
+        if model.problem == .projectDeleted || model.apps?.isEmpty == true { return false }
+        return model.preview == nil || !model.newKeywords.isEmpty
     }
 
-    private var dispositionImage: String {
-        item.disposition == .add ? "plus.circle" : "checkmark.circle"
+    private var copyTitle: String {
+        model.tickedCount == 0 ? "Copy Keywords" : "Copy \(DisplayText.count(model.tickedCount, "Keyword"))"
     }
 
-    private var accessibilityLabel: String {
-        var label = "\(item.keyword.keywordResearchAccessibilityLabel), \(dispositionTitle)"
-        let notes = item.keyword.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !notes.isEmpty {
-            label += ", notes \(notes)"
-        }
-        return label
+    private func copy() {
+        Task { await model.copy() }
     }
 }
 
-private struct KeywordResearchCopyCompletionView: View {
-    let preview: KeywordResearchProjectCopyPreview
+/// All apps in the sidebar as a pop-up menu.
+private struct AppMenu: View {
+    let apps: [KeywordResearchCopyTargetSnapshot]
+    @Binding var selection: Int64?
+
+    var body: some View {
+        Picker("App", selection: $selection) {
+            if selection == nil {
+                Text("Choose an App").tag(Int64?.none)
+            }
+            ForEach(apps) { app in
+                Text(title(of: app)).tag(Int64?.some(app.appStoreID))
+            }
+        }
+        .fixedSize()
+    }
+
+    /// The same app for iPhone and Mac can be there twice with the same name.
+    private func title(of app: KeywordResearchCopyTargetSnapshot) -> String {
+        let isUnique = apps.count { $0.name == app.name } == 1
+        return isUnique ? app.name : "\(app.name) (\(app.defaultPlatform.displayName))"
+    }
+}
+
+/// Says what was copied while the ranks of these keywords load.
+private struct CopiedKeywordsView: View {
+    let model: KeywordResearchProjectCopyModel
     let result: KeywordResearchProjectCopyResult
-    let refreshState: KeywordResearchRefreshState<KeywordResearchPostCopyRefreshSummary>
-    let refresh: () -> Void
-    let close: () -> Void
+
+    @Environment(MainNavigation.self) private var navigation
+    @Environment(\.dismiss) private var dismiss
+
+    private var resultText: String {
+        "\(DisplayText.count(result.totalKeywordCount, "keyword")) added to \(result.target.shortName)."
+    }
+
+    private var rankCheckText: String {
+        switch model.rankCheck {
+        case .running:
+            return "Ranks are loading."
+        case .finished:
+            return "Ranks are loaded."
+        case .failed(let count, let error):
+            let ranks = count == result.totalKeywordCount
+                ? "The ranks"
+                : "\(count.formatted()) of \(DisplayText.count(result.totalKeywordCount, "rank"))"
+            return "\(ranks) couldn't be loaded. \(error.message)"
+        }
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Label(completionTitle, systemImage: "checkmark.circle.fill")
-                    .font(.title2)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.green)
-
-                Text(resultMessage)
-                    .font(.title3)
-
-                Text(
-                    "The research project is still available and remains separate from the "
-                        + "tracked app. Future project changes will not synchronize automatically."
-                )
-                .foregroundStyle(.secondary)
-
-                if result.convergedCompletedCopy {
-                    KeywordResearchCopyNotice(
-                        title: "Destination already satisfied the copy",
-                        message: "Another completed change produced the same safe target state "
-                            + "before this attempt returned.",
-                        systemImage: "arrow.triangle.2.circlepath.circle",
-                        color: .secondary
-                    )
-                }
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Optional network refresh")
-                        .font(.headline)
-                    Text(
-                        "Fetch current rankings and popularity for all "
-                            + "\(result.totalKeywordCount) project keywords at "
-                            + "\(result.target.name), including already-tracked keywords. "
-                            + "Ratings and reviews are not refreshed."
-                    )
-                    .foregroundStyle(.secondary)
-
-                    refreshContent
-                }
-
-                HStack {
-                    Spacer()
-                    Button("Done", action: close)
-                        .keyboardShortcut(.defaultAction)
-                }
-            }
-            .padding(28)
-            .frame(maxWidth: 720, alignment: .leading)
-            .frame(maxWidth: .infinity)
+        VStack(spacing: 12) {
+            AppIconView(
+                appStoreID: result.target.appStoreID,
+                preferredIconURLString: result.target.iconURLString,
+                size: 64, cornerRadius: 14
+            )
+            .accessibilityHidden(true)
+            Text(resultText)
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            // The height keeps the text in place when the ranks are loaded.
+            VStack(spacing: 8) { rankCheck }
+                .frame(minHeight: 40, alignment: .top)
         }
-        .accessibilityElement(children: .contain)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { announce("\(resultText) \(rankCheckText)") }
+        .onChange(of: model.rankCheck) { announce(rankCheckText) }
+
+        SheetFooter {
+            CloseButton()
+            Button("Show \(result.target.shortName)") {
+                navigation.openApp(withID: result.target.appStoreID)
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+        }
     }
 
     @ViewBuilder
-    private var refreshContent: some View {
-        switch refreshState {
-        case .idle:
-            Button("Refresh \(result.totalKeywordCount) Tracked Keywords", action: refresh)
-                .disabled(result.totalKeywordCount == 0)
-        case .refreshing(let previous):
+    private var rankCheck: some View {
+        switch model.rankCheck {
+        case .running:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(previous.map(refreshSummary) ?? "Refreshing tracked keywords…")
+                Text(rankCheckText)
             }
-        case .current(let summary):
-            Label(
-                refreshSummary(summary),
-                systemImage: summary.isFullySuccessful
-                    ? "checkmark.circle"
-                    : "exclamationmark.triangle"
-            )
-            if let issue = summary.issue {
-                Text(issue.accessibilityLabel)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Button("Refresh Again", action: refresh)
+            Text("You can close this window. The check goes on.").captionText()
+        case .finished:
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.positive)
+                    .accessibilityHidden(true)
+                Text(rankCheckText)
             }
-        case .failed(let previous, let error):
-            Label(error.title, systemImage: "exclamationmark.triangle")
-            Text(error.message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            if let previous {
-                Text(refreshSummary(previous))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Button("Try Refresh Again", action: refresh)
+        case .failed(_, let error):
+            MessageRow(.failed, rankCheckText, details: error.details, action: .tryAgain { model.checkRanks() })
+                .frame(maxWidth: 440)
         }
     }
 
-    private var resultMessage: String {
-        if result.insertedCount == 0,
-           result.alreadyPresentCount == result.totalKeywordCount {
-            return "All \(result.totalKeywordCount) project keyword"
-                + (result.totalKeywordCount == 1 ? " was" : "s were")
-                + " already tracked by \(result.target.name). No keyword rows were changed."
-        }
-        return "Added \(result.insertedCount) new keyword"
-            + (result.insertedCount == 1 ? "" : "s")
-            + " to \(result.target.name). "
-            + "\(result.alreadyPresentCount) already-tracked keyword"
-            + (result.alreadyPresentCount == 1 ? " was" : "s were")
-            + " left unchanged."
-    }
-
-    private var completionTitle: String {
-        result.insertedCount == 0 ? "Tracked Keywords Ready" : "Copy Complete"
-    }
-
-    private func refreshSummary(
-        _ summary: KeywordResearchPostCopyRefreshSummary
-    ) -> String {
-        let rankingSummary = "Refreshed rankings for \(summary.succeededTrackCount) of "
-            + "\(summary.requestedTrackCount) tracked keywords"
-        if summary.failedTrackCount > 0 {
-            return rankingSummary + "; \(summary.failedTrackCount) ranking refresh"
-                + (summary.failedTrackCount == 1 ? " failed." : "es failed.")
-        }
-        if summary.issue != nil {
-            return rankingSummary + "; the popularity refresh reported an issue."
-        }
-        return rankingSummary + "."
+    private func announce(_ text: String) {
+        AccessibilityNotification.Announcement(text).post()
     }
 }

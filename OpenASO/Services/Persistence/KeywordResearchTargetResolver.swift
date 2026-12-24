@@ -60,6 +60,47 @@ struct KeywordResearchTargetResolver: Sendable {
         )
     }
 
+    /// The targets of all keywords that are still in the project. Throws like
+    /// `requireTarget` when the project or every one of the keywords is gone.
+    func availableTargets(
+        projectGeneration: KeywordResearchProjectGeneration,
+        keywordGenerations: [KeywordResearchKeywordGeneration],
+        in modelContext: ModelContext
+    ) throws -> [KeywordResearchKeywordGeneration: KeywordResearchTarget] {
+        guard let first = keywordGenerations.first else { return [:] }
+        let requested = Set(keywordGenerations)
+        let projectID = projectGeneration.id
+        let keywords = try modelContext.fetch(FetchDescriptor<KeywordResearchKeyword>(
+            predicate: #Predicate { $0.projectID == projectID }
+        )).filter { requested.contains($0.generation) }
+
+        guard keywords.first?.project.incarnationID == projectGeneration.incarnationID else {
+            // Its error says what is gone.
+            _ = try requireTarget(
+                projectGeneration: projectGeneration,
+                keywordGeneration: first,
+                in: modelContext
+            )
+            return [:]
+        }
+
+        let queryKeys = keywords.map(\.queryKey)
+        let queries = try modelContext.fetch(FetchDescriptor<KeywordQuery>(
+            predicate: #Predicate { queryKeys.contains($0.queryKey) }
+        ))
+        let knownQueryKeys = Set(queries.map(\.queryKey))
+        guard knownQueryKeys.isSuperset(of: queryKeys) else { throw OpenASOError.unexpectedResponse }
+
+        return Dictionary(uniqueKeysWithValues: keywords.map { keyword in
+            (keyword.generation, KeywordResearchTarget(
+                queryKey: keyword.queryKey,
+                term: keyword.term,
+                storefront: keyword.storefront,
+                platform: keyword.platform
+            ))
+        })
+    }
+
     func requireQuery(
         for target: KeywordResearchTarget,
         in modelContext: ModelContext

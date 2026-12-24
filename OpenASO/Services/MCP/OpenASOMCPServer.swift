@@ -654,7 +654,7 @@ private extension OpenASOMCPServerFactory {
                     "cursor": .string
                 ]) { current, _ in current }
             ), readOnly: true),
-            tool("list_keywords", "List tracked keywords with latest rank and metrics.", schema(
+            tool("list_keywords", "List tracked keywords with latest rank and metrics. rankDelta is missing when the latest and the previous rank come from different sources, because they can't be compared.", schema(
                 required: ["appStoreID"],
                 optional: commonAppFilters.merging(["limit": .integer, "cursor": .string]) { current, _ in current }
             ), readOnly: true),
@@ -730,7 +730,7 @@ private extension OpenASOMCPServerFactory {
                     "evidence_limit": .integer
                 ]) { current, _ in current }
             ), readOnly: true),
-            tool("get_ranked_apps_for_keyword", "Search live App Store rankings for one keyword and return top apps, ratings, screenshots, and optional target-app rank.", schema(
+            tool("get_ranked_apps_for_keyword", "Search live App Store rankings for one keyword and return top apps, ratings, screenshots, and optional target-app rank. \(rankingSourceNote)", schema(
                 required: ["keyword"],
                 optional: [
                     "keyword": .string,
@@ -752,7 +752,7 @@ private extension OpenASOMCPServerFactory {
                 required: ["appStoreID"],
                 optional: commonAppFilters.merging(["limit": .integer]) { current, _ in current }
             ), readOnly: false, destructive: false, idempotent: false, openWorld: true),
-            tool("list_keyword_ranking_history", "List stored daily per-app keyword rank snapshots, including failed or not-ranked observations and bounded top results.", schema(
+            tool("list_keyword_ranking_history", "List stored daily per-app keyword rank snapshots, including failed or not-ranked observations and bounded top results. \(rankingSourceNote)", schema(
                 required: ["appStoreID"],
                 optional: commonAppFilters.merging([
                     "keyword": .string,
@@ -765,7 +765,7 @@ private extension OpenASOMCPServerFactory {
                     "cursor": .string
                 ]) { current, _ in current }
             ), readOnly: true),
-            tool("list_keyword_ranking_results", "List stored shared ranking crawls only for queries currently tracked by the requested app, with bounded ranked-app rows.", schema(
+            tool("list_keyword_ranking_results", "List stored shared ranking crawls only for queries currently tracked by the requested app, with bounded ranked-app rows. \(rankingSourceNote)", schema(
                 required: ["appStoreID"],
                 optional: commonAppFilters.merging([
                     "keyword": .string,
@@ -978,6 +978,7 @@ private extension OpenASOMCPServerFactory {
     }
 
     static let appIDSchema = schema(required: ["appStoreID"], optional: ["appStoreID": .integer])
+    static let rankingSourceNote = "source appStoreWebFirst11 means that positions 1 to 11 are the App Store page's own order and all others come from iTunesFallback, Apple's search service, which can order apps differently."
     static let commonAppFilters: [String: JSONSchemaType] = [
         "appStoreID": .integer,
         "storefronts": .stringArray,

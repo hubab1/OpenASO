@@ -85,7 +85,7 @@ struct KeywordTargetingRanking: Codable, Sendable {
     let source: String
     let observedAt: Date
     let sampledResults: Int
-    var isNative: Bool { source == RankingSource.appStoreWeb.rawValue }
+    var isNative: Bool { RankingSource(rawValue: source)?.isFromAppStorePage(rank: rank) == true }
 }
 
 struct KeywordTargetingItem: Codable, Sendable {
@@ -114,7 +114,8 @@ struct KeywordTargetingCompetition: Codable, Sendable {
     let notes: [String]
 
     static func analyze(_ row: OpenASOMCPKeywordRankingEvidence) -> Self {
-        guard row.source == RankingSource.appStoreWeb.rawValue else {
+        let lastRank = min(row.topApps.count, KeywordDifficultyEstimator.maximumResultCount)
+        guard RankingSource(rawValue: row.source)?.isFromAppStorePage(rank: lastRank) == true else {
             return .init(score: nil, confidence: nil, confidenceScore: nil,
                          unavailableReason: "native_ranking_required", source: row.source,
                          observedAt: row.observedAt, algorithmIdentifier: KeywordDifficultyEstimator.algorithmIdentifier,

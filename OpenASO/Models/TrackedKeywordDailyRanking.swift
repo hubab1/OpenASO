@@ -43,7 +43,7 @@ final class TrackedKeywordDailyRanking {
         [
             trackIdentityKey,
             String(KeywordRankingCrawl.utcDayBucket(for: searchedAt)),
-            source.rawValue
+            source.dayKey
         ].joined(separator: "::")
     }
 

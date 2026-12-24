@@ -5,94 +5,58 @@ import Testing
 
 @MainActor
 struct KeywordResearchModelFactoryTests {
-    @Test
-    func adaptersPersistProjectAndMembershipSnapshots() async throws {
-        let modelContainer = try ModelContainerFactory.makeModelContainer(
-            isStoredInMemoryOnly: true
-        )
-        let services = AppServices.mocked(
+    private func makeServices() throws -> AppServices {
+        AppServices.mocked(
             httpClient: PreviewHTTPClient(),
-            modelContainer: modelContainer
+            modelContainer: try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
         )
+    }
+
+    private func makeProjectsModel(_ factory: KeywordResearchModelFactory) throws -> KeywordResearchProjectsModel {
+        let name = "KeywordResearchModelFactoryTests.\(UUID().uuidString)"
+        return factory.makeProjectsModel(defaults: try #require(UserDefaults(suiteName: name)))
+    }
+
+    /// The pages of all apps load again after such a mark, so small changes must not set it.
+    @Test
+    func changesInTheResearchPageDoNotReloadTheOtherPages() async throws {
+        let services = try makeServices()
         let factory = try #require(KeywordResearchModelFactory(services: services))
-        let projectsModel = factory.makeProjectsModel(pageSize: 2)
+        let projectsModel = try makeProjectsModel(factory)
+        await projectsModel.load()
+        let revision = services.backgroundModelStoreRevision
 
-        await projectsModel.reload()
-        #expect(projectsModel.projects.isEmpty)
+        let project = try await projectsModel.create(KeywordResearchProjectDraft(name: "Next release"))
+        _ = try await projectsModel.update(project, with: KeywordResearchProjectDraft(id: project.id, name: "Spring"))
+        let model = try #require(projectsModel.openProject)
+        await model.load()
+        try await model.add([
+            KeywordResearchKeywordDraft(term: "meeting notes", storefront: "us", platform: .iphone)
+        ])
+        model.refresher.stop()
+        let keyword = try #require(model.keywords.first)
+        try await model.update(keyword, to: KeywordResearchKeywordDraft(
+            term: "meeting notes", storefront: "us", platform: .iphone, notes: "Core"
+        ))
+        let removed = await model.remove([keyword.id])
+        #expect(removed.map(\.notes) == ["Core"])
+        await model.restore(removed)
+        #expect(await projectsModel.delete(model.project) != nil)
 
-        let projectDraft = KeywordResearchProjectDraft(
-            name: "  Launch Lab  ",
-            bundleID: "  ",
-            defaultStorefront: "GB",
-            defaultPlatform: .iphone,
-            notes: "Before launch"
-        )
-        let project = try #require(await projectsModel.create(projectDraft))
-        #expect(project.id == projectDraft.id)
-        #expect(project.name == "Launch Lab")
-        #expect(project.bundleID == nil)
-        #expect(project.defaultStorefront == "gb")
-        #expect(services.backgroundModelStoreRevision == 2)
-        #expect(try await factory.loadProject(generation: project.generation) == project)
-
-        let detailModel = factory.makeProjectDetailModel(project: project, pageSize: 2)
-        await detailModel.reload()
-        let keywordDraft = KeywordResearchKeywordDraft(
-            term: "  focus timer  ",
-            storefront: "US",
-            platform: .ipad,
-            notes: "Shared evidence only"
-        )
-        let keyword = try #require(await detailModel.addKeyword(keywordDraft))
-        #expect(keyword.id == keywordDraft.id)
-        #expect(keyword.term == "focus timer")
-        #expect(keyword.storefront == "us")
-        #expect(services.backgroundModelStoreRevision == 3)
-
-        let historyModel = factory.makeHistoryModel(
-            projectGeneration: detailModel.project.generation,
-            keyword: keyword,
-            pageSize: 2
-        )
-        await historyModel.reload()
-        #expect(historyModel.observations.isEmpty)
-        #expect(historyModel.loadState == .loaded)
+        #expect(services.backgroundModelStoreRevision == revision)
     }
 
     @Test
     func projectCopyAdapterPersistsTrackAndMarksBackgroundStoreChanged() async throws {
-        let modelContainer = try ModelContainerFactory.makeModelContainer(
-            isStoredInMemoryOnly: true
-        )
-        let services = AppServices.mocked(
-            httpClient: PreviewHTTPClient(),
-            modelContainer: modelContainer
-        )
+        let services = try makeServices()
         let backgroundModelStore = try #require(services.backgroundModelStore)
         let factory = try #require(KeywordResearchModelFactory(services: services))
-
-        let projectsModel = factory.makeProjectsModel()
-        await projectsModel.reload()
-        let project = try #require(await projectsModel.create(
-            KeywordResearchProjectDraft(
-                name: "Copy Source",
-                bundleID: "com.example.copy-target",
-                defaultStorefront: "us",
-                defaultPlatform: .iphone,
-                notes: ""
-            )
-        ))
-
-        let detailModel = factory.makeProjectDetailModel(project: project)
-        await detailModel.reload()
-        let keyword = try #require(await detailModel.addKeyword(
-            KeywordResearchKeywordDraft(
-                term: "focus timer",
-                storefront: "us",
-                platform: .iphone,
-                notes: "Research note"
-            )
-        ))
+        let store = try #require(services.keywordResearchProjectStore)
+        let project = try await store.createProject(name: "Copy Source", bundleID: "com.example.copy-target")
+        let addition = try await store.addKeyword(
+            to: project.revision, term: "focus timer", storefront: "us", platform: .iphone, notes: "Research note"
+        )
+        let keyword = addition.keyword
 
         let targetAppStoreID: Int64 = 8_765_432
         let targetCreatedAt = Date(timeIntervalSince1970: 1_700_000_000)
@@ -117,32 +81,28 @@ struct KeywordResearchModelFactoryTests {
         }
 
         let revisionBeforeCopy = services.backgroundModelStoreRevision
-        let copyModel = factory.makeProjectCopyModel(project: detailModel.project)
-        await copyModel.reloadTargets()
+        let copyModel = factory.makeProjectCopyModel(project: addition.project)
+        await copyModel.load()
+        #expect(copyModel.selectedAppStoreID == targetAppStoreID)
+        await copyModel.load()
 
-        let target = try #require(copyModel.targets.first)
-        #expect(target.appStoreID == targetAppStoreID)
-        copyModel.selectTarget(target.generation)
-        await copyModel.reviewSelectedTarget()
-
-        let preview = try #require(copyModel.workflowState.reviewablePreview)
+        let preview = try #require(copyModel.preview)
         let expectedIdentityKey = TrackedAppKeyword.makeIdentityKey(
             appStoreID: targetAppStoreID,
             term: keyword.term,
             storefront: keyword.storefront,
             platform: keyword.platform
         )
-        #expect(preview.project == detailModel.project)
+        #expect(preview.project == addition.project)
         #expect(preview.trackIdentityKeys == [expectedIdentityKey])
-        #expect(preview.additionCount == 1)
+        #expect(preview.additions.count == 1)
         #expect(services.backgroundModelStoreRevision == revisionBeforeCopy)
 
-        await copyModel.confirmCopy()
+        await copyModel.copy()
 
-        let result = try #require(copyModel.workflowState.result)
+        let result = try #require(copyModel.result)
         #expect(result.insertedTrackIdentityKeys == [expectedIdentityKey])
-        #expect(result.insertedCount == 1)
-        #expect(services.backgroundModelStoreRevision == revisionBeforeCopy + 1)
+        #expect(services.backgroundModelStoreRevision > revisionBeforeCopy)
 
         let persistedIdentityKeys = try await backgroundModelStore.read { modelContext in
             try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>())
@@ -151,7 +111,10 @@ struct KeywordResearchModelFactoryTests {
         }
         #expect(persistedIdentityKeys == [expectedIdentityKey])
 
-        await copyModel.confirmCopy()
-        #expect(services.backgroundModelStoreRevision == revisionBeforeCopy + 1)
+        // The check of the new keywords starts by itself.
+        while copyModel.rankCheck == .running {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(services.backgroundModelStoreRevision > revisionBeforeCopy + 1)
     }
 }
