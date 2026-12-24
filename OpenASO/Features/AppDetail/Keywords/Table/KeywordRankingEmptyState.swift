@@ -10,7 +10,7 @@ struct KeywordRankingEmptyState: View {
         } else if model.checks.isChecking {
             VStack(spacing: 14) {
                 ProgressView()
-                Text("Checking “\(model.keyword.term)” in \(model.countryName)")
+                Text("Checking “\(model.keyword.term)” in \(model.countryInSentence)")
                 Button("Stop", action: model.checks.stopChecking)
             }
         } else if let error = model.checks.error {
@@ -27,7 +27,7 @@ struct KeywordRankingEmptyState: View {
             ContentUnavailableView {
                 Label("Not Checked Yet", systemImage: "list.number")
             } description: {
-                Text("Check “\(model.keyword.term)” to see which apps rank for it in \(model.countryName).")
+                Text("Check “\(model.keyword.term)” to see which apps rank for it in \(model.countryInSentence).")
             } actions: {
                 Button("Check Now", action: model.checkAgain)
             }
@@ -87,7 +87,7 @@ private struct NoApps: View {
         let keyword = "“\(model.keyword.term)”"
         guard check.resultCount > 0 else {
             return "The App Store found no \(model.keyword.platform.displayName) apps for \(keyword)"
-                + " in \(model.countryName)."
+                + " in \(model.countryInSentence)."
         }
         return "This check found \(DisplayText.count(check.resultCount, "app")) for \(keyword),"
             + " but only their number was saved."

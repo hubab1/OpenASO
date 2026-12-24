@@ -436,7 +436,6 @@
 		A269A9A32A94457DE8F28FCC /* KeywordRankingTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04D43689AD16E13BBF82417F /* KeywordRankingTable.swift */; };
 		A772A0A8E79B562C2DB18DFD /* KeywordRankingTableRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD5084133121628F07574DFF /* KeywordRankingTableRow.swift */; };
 		75F2DD566FCC4ABF7AA2D2F1 /* NewRatings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EACBDDDA8682977581F5D75B /* NewRatings.swift */; };
-		F256DAF53228F9A56F232F02 /* RankedAppTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9051BADB4FC04894F24D2152 /* RankedAppTracker.swift */; };
 		0BEE4AC9650AEB6CA3979101 /* RankedKeyword.swift in Sources */ = {isa = PBXBuildFile; fileRef = 798E374637E35F9DC3F7E670 /* RankedKeyword.swift */; };
 		F83BA1861EDD31B896756032 /* KeywordResearchAddKeywordsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DF32C4545E554903D97935F /* KeywordResearchAddKeywordsSheet.swift */; };
 		47BBBB7BAB1E881858B2E9E7 /* KeywordResearchCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F2C2D7E581F15F8C9DACC2 /* KeywordResearchCommand.swift */; };
@@ -493,7 +492,6 @@
 		83471AD482FB090F02FAED47 /* OpenASOErrorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4857E2D5C28772E23E58F84 /* OpenASOErrorTests.swift */; };
 		304D4071930A98584147FF13 /* PublicReviewFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */; };
 		AD8EF91489A447F618098624 /* RankChangeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E28A99F97B4755362AFD3B7 /* RankChangeTests.swift */; };
-		569C379440B2846D797D9067 /* RankedAppTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FF59A8BDC164492E52861CA /* RankedAppTrackerTests.swift */; };
 		8C2E72E2C975E8122E17CB6C /* RankingSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C245430D45212703DC8151B2 /* RankingSourceTests.swift */; };
 		C8E7E3FE38B0718193E02A37 /* KeywordResearchCopyKeywordList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 826C4ECAA51D38D3CDE2CC47 /* KeywordResearchCopyKeywordList.swift */; };
 		64453FB011267DE4FAF1F345 /* KeywordResearchProjectFormProblems.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08C9E88812FB36B90C3EDDF1 /* KeywordResearchProjectFormProblems.swift */; };
@@ -796,6 +794,8 @@
 		E1BC87EBD72AD3820326B6C8 /* OtherProcessChangesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B897DF9DD4C62D8599D22890 /* OtherProcessChangesTests.swift */; };
 		D58EE737462EAB6E8DFDCC4D /* AppCheckSummaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B4BD0653CFFA9F52E304CB9 /* AppCheckSummaryTests.swift */; };
 		F8F648CA28F74B89148BDA7B /* KeyAnswerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 521872F08F106D9E63F5C410 /* KeyAnswerTests.swift */; };
+		D6BE574296D6847EC0C1C4D9 /* AppAdderRankingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */; };
+		CB49A2D5715BA48093E33384 /* AppWithoutSubtitleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1151,7 +1151,6 @@
 		04D43689AD16E13BBF82417F /* KeywordRankingTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingTable.swift; sourceTree = "<group>"; };
 		BD5084133121628F07574DFF /* KeywordRankingTableRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingTableRow.swift; sourceTree = "<group>"; };
 		EACBDDDA8682977581F5D75B /* NewRatings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewRatings.swift; sourceTree = "<group>"; };
-		9051BADB4FC04894F24D2152 /* RankedAppTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankedAppTracker.swift; sourceTree = "<group>"; };
 		798E374637E35F9DC3F7E670 /* RankedKeyword.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankedKeyword.swift; sourceTree = "<group>"; };
 		3DF32C4545E554903D97935F /* KeywordResearchAddKeywordsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordResearchAddKeywordsSheet.swift; sourceTree = "<group>"; };
 		30F2C2D7E581F15F8C9DACC2 /* KeywordResearchCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordResearchCommand.swift; sourceTree = "<group>"; };
@@ -1208,7 +1207,6 @@
 		E4857E2D5C28772E23E58F84 /* OpenASOErrorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenASOErrorTests.swift; sourceTree = "<group>"; };
 		1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicReviewFeedTests.swift; sourceTree = "<group>"; };
 		6E28A99F97B4755362AFD3B7 /* RankChangeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankChangeTests.swift; sourceTree = "<group>"; };
-		6FF59A8BDC164492E52861CA /* RankedAppTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankedAppTrackerTests.swift; sourceTree = "<group>"; };
 		C245430D45212703DC8151B2 /* RankingSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankingSourceTests.swift; sourceTree = "<group>"; };
 		826C4ECAA51D38D3CDE2CC47 /* KeywordResearchCopyKeywordList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordResearchCopyKeywordList.swift; sourceTree = "<group>"; };
 		08C9E88812FB36B90C3EDDF1 /* KeywordResearchProjectFormProblems.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordResearchProjectFormProblems.swift; sourceTree = "<group>"; };
@@ -1510,6 +1508,8 @@
 		B897DF9DD4C62D8599D22890 /* OtherProcessChangesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OtherProcessChangesTests.swift; sourceTree = "<group>"; };
 		5B4BD0653CFFA9F52E304CB9 /* AppCheckSummaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCheckSummaryTests.swift; sourceTree = "<group>"; };
 		521872F08F106D9E63F5C410 /* KeyAnswerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyAnswerTests.swift; sourceTree = "<group>"; };
+		9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAdderRankingTests.swift; sourceTree = "<group>"; };
+		B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWithoutSubtitleTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1549,6 +1549,7 @@
 			children = (
 				AF448B703E3E5994C63F366C /* AddKeywordsPlanTests.swift */,
 				53FDD2C7E8FC33490877DD4B /* AllAppsContentTests.swift */,
+				9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */,
 				5CAFBFD71692DC8301B97EE1 /* AppAdderTests.swift */,
 				5B4BD0653CFFA9F52E304CB9 /* AppCheckSummaryTests.swift */,
 				8DA9A44E28375A9C32606E39 /* AppDetailMessageTests.swift */,
@@ -1576,6 +1577,7 @@
 				D73426D9011077A084EE55FA /* AppStorePageFixtures.swift */,
 				6E07E9C55B48B17AD14F1820 /* AppStorePurchaseReaderTests.swift */,
 				798ED18E824F7E9F0AA5EA70 /* AppStoreScreenshotStoreTests.swift */,
+				B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */,
 				1DBFE44100B2E899AFF1932E /* ComparedCountriesTests.swift */,
 				9F7FFDBE6D855EBE6E2EC0F5 /* ControlledResearchRequests.swift */,
 				28E15159E84240EC488D4E6F /* CountryLanguageAnswerTests.swift */,
@@ -1652,7 +1654,6 @@
 				1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */,
 				6E28A99F97B4755362AFD3B7 /* RankChangeTests.swift */,
 				AD3EFC5A95BF7E2AFD50B988 /* RankChartTestSupport.swift */,
-				6FF59A8BDC164492E52861CA /* RankedAppTrackerTests.swift */,
 				C245430D45212703DC8151B2 /* RankingSourceTests.swift */,
 				64BF8CE486030BB89261B3C2 /* PrivateKeyFileTests.swift */,
 				1D7BA074D94BFFB6A3B144AA /* RankLinePathTests.swift */,
@@ -2042,7 +2043,6 @@
 				98CE470E015381FDAF756A60 /* PriceCountryBar.swift */,
 				4936ABBC7FC74DCA2DA00D66 /* PriceProblem.swift */,
 				59BFD968C8233938F143F2F4 /* PurchaseList.swift */,
-				9051BADB4FC04894F24D2152 /* RankedAppTracker.swift */,
 				798E374637E35F9DC3F7E670 /* RankedKeyword.swift */,
 			);
 			path = Table;
@@ -2826,7 +2826,6 @@
 				47BBBB7BAB1E881858B2E9E7 /* KeywordResearchCommand.swift in Sources */,
 				F83BA1861EDD31B896756032 /* KeywordResearchAddKeywordsSheet.swift in Sources */,
 				0BEE4AC9650AEB6CA3979101 /* RankedKeyword.swift in Sources */,
-				F256DAF53228F9A56F232F02 /* RankedAppTracker.swift in Sources */,
 				75F2DD566FCC4ABF7AA2D2F1 /* NewRatings.swift in Sources */,
 				A772A0A8E79B562C2DB18DFD /* KeywordRankingTableRow.swift in Sources */,
 				A269A9A32A94457DE8F28FCC /* KeywordRankingTable.swift in Sources */,
@@ -3130,6 +3129,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CB49A2D5715BA48093E33384 /* AppWithoutSubtitleTests.swift in Sources */,
+				D6BE574296D6847EC0C1C4D9 /* AppAdderRankingTests.swift in Sources */,
 				F8F648CA28F74B89148BDA7B /* KeyAnswerTests.swift in Sources */,
 				D58EE737462EAB6E8DFDCC4D /* AppCheckSummaryTests.swift in Sources */,
 				E1BC87EBD72AD3820326B6C8 /* OtherProcessChangesTests.swift in Sources */,
@@ -3203,7 +3204,6 @@
 				96B971D8024D1C9FF03435D3 /* KeywordResearchProjectFormTests.swift in Sources */,
 				6BE3C4FE09BCCA67FD93D5E3 /* HeadlessRefreshResearchTests.swift in Sources */,
 				8C2E72E2C975E8122E17CB6C /* RankingSourceTests.swift in Sources */,
-				569C379440B2846D797D9067 /* RankedAppTrackerTests.swift in Sources */,
 				AD8EF91489A447F618098624 /* RankChangeTests.swift in Sources */,
 				304D4071930A98584147FF13 /* PublicReviewFeedTests.swift in Sources */,
 				83471AD482FB090F02FAED47 /* OpenASOErrorTests.swift in Sources */,

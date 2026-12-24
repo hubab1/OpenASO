@@ -461,7 +461,8 @@ final class AppCatalogService: Sendable {
             || metadata.lastFetchedAt < freshnessCutoff
             || metadata.source == .appStoreWebSearch
             || nonEmpty(metadata.name) == nil
-            || nonEmpty(metadata.subtitle) == nil
+            // An empty one is known to be missing.
+            || metadata.subtitle == nil
     }
 
     private func hasFreshWebEnrichment(_ metadata: AppStorefrontMetadata, freshnessCutoff: Date) -> Bool {
@@ -551,12 +552,14 @@ final class AppCatalogService: Sendable {
             changed = assignIfChanged(storeApp, \.name, name) || changed
         }
 
-        let canonicalSubtitleIsMissing = nonEmpty(storeApp.subtitle) == nil
+        let canonicalSubtitleIsMissing = storeApp.subtitle == nil
         if ((isCanonicalStorefront && acceptsCanonicalEvidence)
             || (allowsNoncanonicalFallback && canonicalSubtitleIsMissing)),
            let subtitle,
-           !subtitle.isEmpty {
+           isCanonicalStorefront || !subtitle.isEmpty {
             changed = assignIfChanged(storeApp, \.subtitle, subtitle) || changed
+        } else if isCategory(storeApp.subtitle, named: primaryGenreName) {
+            changed = assignIfChanged(storeApp, \.subtitle, "") || changed
         }
 
         if acceptsGlobalFields, let sellerName, !sellerName.isEmpty {
@@ -616,6 +619,11 @@ final class AppCatalogService: Sendable {
         } else {
             confirmedDates.confirm(confirmationKey, stored: storeApp.lastMetadataRefreshAt, at: fetchedAt)
         }
+    }
+
+    /// Older versions saved the category of an app without a subtitle in the place of the subtitle.
+    private func isCategory(_ subtitle: String?, named category: String?) -> Bool {
+        subtitle != nil && subtitle == nonEmpty(category)
     }
 
     private func isDue(_ stored: Date?, at date: Date, after interval: TimeInterval) -> Bool {
@@ -684,6 +692,8 @@ final class AppCatalogService: Sendable {
             changed = assignIfChanged(metadata, \.name, item.name) || changed
             if let subtitle = nonEmpty(item.subtitle) {
                 changed = assignIfChanged(metadata, \.subtitle, subtitle) || changed
+            } else if isCategory(metadata.subtitle, named: item.primaryGenreName) {
+                changed = assignIfChanged(metadata, \.subtitle, "") || changed
             }
             if let sellerName = nonEmpty(item.sellerName) {
                 changed = assignIfChanged(metadata, \.sellerName, sellerName) || changed
@@ -858,7 +868,7 @@ final class AppCatalogService: Sendable {
         metadata.storefront = storefront
         metadata.defaultPlatform = storeApp.defaultPlatform
         metadata.name = nonEmpty(webMetadata.name) ?? metadata.name
-        metadata.subtitle = nonEmpty(webMetadata.subtitle) ?? metadata.subtitle
+        metadata.subtitle = webMetadata.subtitle ?? metadata.subtitle
         metadata.sellerName = nonEmpty(webMetadata.sellerName) ?? metadata.sellerName
         metadata.isAvailable = true
         metadata.source = .appStoreWeb

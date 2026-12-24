@@ -179,7 +179,7 @@ extension OpenASOError {
 }
 
 /// What went wrong in one plain sentence, and the technical text behind it.
-struct ErrorText: Equatable, Sendable {
+struct ErrorText: Hashable, Sendable {
     let message: String
     let details: String?
 

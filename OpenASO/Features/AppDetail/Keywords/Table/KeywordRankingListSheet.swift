@@ -75,7 +75,8 @@ private struct KeywordRankingSheetContent: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 KeywordRankingActivityMessages(
-                    model: model, downloads: services.screenshotDownloadProgressStore, showApp: showApp
+                    model: model, showsPrices: showsPrices, downloads: services.screenshotDownloadProgressStore,
+                    showApp: showApp
                 )
                 KeywordRankingFooter(
                     mode: mode.wrappedValue, model: model, comparePrices: { mode.wrappedValue = .prices },
@@ -132,6 +133,7 @@ private struct KeywordRankingSheetContent: View {
     private var table: some View {
         KeywordRankingTable(
             keyword: model.keyword,
+            source: model.checks.shown?.source,
             apps: model.apps,
             showsScreenshots: showsScreenshots,
             isWide: width >= KeywordRankingColumn.wideWidth,

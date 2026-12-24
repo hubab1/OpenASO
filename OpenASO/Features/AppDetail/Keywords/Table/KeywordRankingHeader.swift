@@ -186,6 +186,11 @@ private struct KeywordRankingResult: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([shownName, text.full].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isStaticText)
+        .help(sourceNote ?? "")
+    }
+
+    private var sourceNote: String? {
+        text.isFromSearchService ? RankText.searchServiceNote(for: [model.keyword.platform]) : nil
     }
 
     /// Nil when only the number of apps is shown.

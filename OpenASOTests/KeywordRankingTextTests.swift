@@ -24,6 +24,33 @@ struct KeywordRankingTextTests {
         #expect(text.hasSuffix(result.addition))
     }
 
+    @Test(arguments: [
+        (11, .appStoreWebFirst(11), "#11 of 188"),
+        (12, .appStoreWebFirst(11), "#12* of 188"),
+        (2, .iTunesFallback, "#2* of 188"),
+        (nil, .iTunesFallback, "Not ranked in the first 200"),
+    ] as [(Int?, RankingSource, String)])
+    func aStarMarksARankFromTheSearchService(rank: Int?, source: RankingSource, text: String) {
+        let check = KeywordRankingCrawlSummary.sample("check", rank: rank, resultCount: 188, source: source)
+        let result = KeywordRankingRankText(check: check, isTracked: true)
+        #expect(result.full == text)
+        #expect(result.isFromSearchService == text.contains("*"))
+    }
+
+    @Test(arguments: [
+        (11, .appStoreWebFirst(11), false),
+        (12, .appStoreWebFirst(11), true),
+        (200, .appStoreWeb, false),
+        (1, nil, false),
+    ] as [(Int, RankingSource?, Bool)])
+    func rowsFromTheSearchServiceAreExplained(rank: Int, source: RankingSource?, isExplained: Bool) {
+        let state = KeywordRankingCellState(
+            keyword: RankedKeyword(term: "meeting notes", storefrontCode: "us", platform: .iphone), source: source,
+            columns: [.rank], canTickMore: true, isLoadingPrices: false, refreshingIDs: []
+        )
+        #expect(state.note(forRank: rank) == (isExplained ? RankText.searchServiceNote(for: [.iphone]) : nil))
+    }
+
     @Test
     func theMenuOfTheChecksHasShortTexts() {
         #expect(KeywordRankingRankText.rank(2, of: 188).short == "#2 of 188")

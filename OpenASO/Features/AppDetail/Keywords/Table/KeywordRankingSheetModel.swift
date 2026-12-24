@@ -52,6 +52,11 @@ final class KeywordRankingSheetModel {
         StorefrontCatalog.country(keyword.storefrontCode).name
     }
 
+    /// "the United States"
+    var countryInSentence: String {
+        CountryNames.inSentence(keyword.storefrontCode)
+    }
+
     /// Nothing that only the sheet shows goes on without it. Downloads do, because the sidebar shows them too.
     func close() {
         checks.stopChecking()
@@ -154,13 +159,15 @@ final class KeywordRankingSheetModel {
     // MARK: What people do with apps
 
     func track(_ rows: [KeywordRankingTableRow]) {
-        do {
-            try RankedAppTracker(services: services, modelContext: modelContext).track(rows, of: keyword)
-            apps.markTracked(rows.map(\.id))
-            newlyTracked = rows
-            trackingError = nil
-        } catch {
-            trackingError = ErrorText(error)
+        Task {
+            do {
+                try await AppAdder(services: services).add(rows, of: keyword)
+                apps.markTracked(rows.map(\.id))
+                newlyTracked = rows
+                trackingError = nil
+            } catch {
+                trackingError = ErrorText(error)
+            }
         }
     }
 

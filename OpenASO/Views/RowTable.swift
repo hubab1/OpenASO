@@ -415,14 +415,18 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         }
 
         /// Columns that stay keep their width, because a person can have
-        /// changed it.
+        /// changed it, as far as the new list allows it.
         private func updateColumns() {
             let titles = content.columns.map(\.title)
             for tableColumn in tableView.tableColumns where !titles.contains(tableColumn.title) {
                 tableView.removeTableColumn(tableColumn)
             }
             for (index, column) in content.columns.enumerated() {
-                guard !tableView.tableColumns.contains(where: { $0.title == column.title }) else { continue }
+                if let tableColumn = tableView.tableColumns.first(where: { $0.title == column.title }) {
+                    tableColumn.minWidth = column.minWidth
+                    tableColumn.maxWidth = column.maxWidth
+                    continue
+                }
                 let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.title))
                 tableColumn.title = column.title
                 tableColumn.minWidth = column.minWidth
@@ -705,6 +709,13 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             }
             cell.frame = frame
             return cell.isEmpty ? nil : cell
+        }
+
+        /// On macOS 15 a row that grows before it was drawn would show only its former part.
+        override func setFrameSize(_ newSize: NSSize) {
+            let isTaller = newSize.height > frame.height
+            super.setFrameSize(newSize)
+            if isTaller { needsDisplay = true }
         }
 
         private func updateLabel() {

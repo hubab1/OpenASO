@@ -978,7 +978,7 @@ private extension OpenASOMCPServerFactory {
     }
 
     static let appIDSchema = schema(required: ["appStoreID"], optional: ["appStoreID": .integer])
-    static let rankingSourceNote = "source appStoreWebFirst11 means that positions 1 to 11 are the App Store page's own order and all others come from iTunesFallback, Apple's search service, which can order apps differently."
+    static let rankingSourceNote = "source appStoreWebFirst11 means that positions 1 to 11 are the App Store page's own order and all others come from iTunesFallback, Apple's search service, which can order apps differently. importedFile means that the rank came from a file that a person imported: nobody knows which list it is from, so don't compare it with other ranks."
     static let commonAppFilters: [String: JSONSchemaType] = [
         "appStoreID": .integer,
         "storefronts": .stringArray,

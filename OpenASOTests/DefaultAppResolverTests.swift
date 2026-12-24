@@ -44,6 +44,20 @@ struct DefaultAppResolverTests {
     }
 
     @Test
+    func aPlusIsPartOfTheSearch() async throws {
+        let client = MockHTTPClient { request in
+            let url = try #require(request.url)
+            // Apple reads a plain "+" as a space.
+            #expect(url.query(percentEncoded: true)?.contains("term=notepad%2B%2B&") == true)
+            return (Data(#"{"results": []}"#.utf8), makeHTTPURLResponse(url: url, statusCode: 200))
+        }
+
+        let apps = try await DefaultAppResolver(httpClient: client).searchApps(named: "notepad++", storefrontCode: "us")
+
+        #expect(apps.isEmpty)
+    }
+
+    @Test
     func searchesAppsByName() async throws {
         let client = MockHTTPClient { request in
             let payload = """

@@ -49,11 +49,13 @@ struct KeywordRankingOlderCheckText {
 /// Tells below the list how things go that a person has started, and what came of them.
 struct KeywordRankingActivityMessages: View {
     let model: KeywordRankingSheetModel
+    /// "Prices" tells itself what went wrong with its prices.
+    let showsPrices: Bool
     let downloads: ScreenshotDownloadProgressStore
     let showApp: (Int64) -> Void
 
     var body: some View {
-        if let error = model.prices.error {
+        if let error = model.prices.error, !showsPrices {
             MessageRow(
                 .failed, "The prices could not be loaded. \(error.message)", details: error.details,
                 action: .tryAgain(model.loadPricesAgain)

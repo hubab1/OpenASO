@@ -4,6 +4,7 @@ struct AppStoreWebMetadata: Sendable, Equatable {
     let appStoreID: Int64
     let storefront: String
     let name: String?
+    /// Empty when the page shows that the app has none.
     let subtitle: String?
     let sellerName: String?
     let averageRating: Double?
@@ -87,13 +88,23 @@ final class AppStoreWebMetadataProvider: Sendable {
             appStoreID: appStoreID,
             storefront: normalizedStorefrontCode(storefrontCode),
             name: stringValue(pageData["title"]) ?? stringValue(lockup["title"]),
-            subtitle: stringValue(lockup["subtitle"]) ?? stringValue(lockup["developerTagline"]),
+            subtitle: subtitle(in: lockup, on: pageData),
             sellerName: stringValue(lockup["developerName"]) ?? stringValue(dictionary(lockup["developerAction"])?.value(forKey: "title")),
             averageRating: ratingCounts?.average,
             ratingCount: ratingCounts?.total,
             ratingCounts: ratingCounts,
             screenshotGroups: screenshotGroups(in: pageData)
         )
+    }
+
+    /// For an app without a subtitle, Apple puts its category in that place. The category is among the facts of the
+    /// page, too.
+    private static func subtitle(in lockup: [String: Any], on pageData: [String: Any]) -> String? {
+        if let subtitle = stringValue(lockup["developerTagline"]) { return subtitle }
+        guard let text = stringValue(lockup["subtitle"]) else { return nil }
+        let information = dictionary(dictionary(pageData["shelfMapping"])?["information"])
+        let facts = information?["items"] as? [[String: Any]] ?? []
+        return facts.contains { stringValue($0["summary"]) == text } ? "" : text
     }
 
     private static func serializedServerData(from html: String) -> String? {

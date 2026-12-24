@@ -4,18 +4,19 @@ import Testing
 @testable import OpenASO
 
 @MainActor
-struct RankedAppTrackerTests {
+struct AppAdderRankingTests {
     private let container: ModelContainer
     private let context: ModelContext
-    private let tracker: RankedAppTracker
+    private let adder: AppAdder
     private let keyword = RankedKeyword(term: "meeting notes", storefrontCode: "gb", platform: .ipad)
 
     init() throws {
         container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
         context = ModelContext(container)
-        tracker = RankedAppTracker(
-            services: .mocked(httpClient: MockHTTPClient { _ in throw OpenASOError.networkUnavailable }),
-            modelContext: context
+        adder = AppAdder(
+            services: .mocked(
+                httpClient: MockHTTPClient { _ in throw OpenASOError.networkUnavailable }, modelContainer: container
+            )
         )
     }
 
@@ -30,7 +31,7 @@ struct RankedAppTrackerTests {
     }
 
     @Test
-    func newAppsComeAfterTheAppsThatAreInNoFolder() throws {
+    func newAppsComeAfterTheAppsThatAreInNoFolder() async throws {
         let folder = AppFolder(name: "Competitors", sortOrder: 0)
         let inFolder = TrackedApp(
             appStoreID: 1, bundleID: nil, name: "App 1", sellerName: nil, defaultPlatform: .iphone,
@@ -46,7 +47,7 @@ struct RankedAppTrackerTests {
         try context.save()
 
         // The second app is in the sidebar already.
-        try tracker.track(rows(3, 2, 4), of: keyword)
+        try await adder.add(rows(3, 2, 4), of: keyword)
 
         let apps = try trackedApps()
         #expect(apps.map(\.appStoreID) == [2, 3, 4, 1])
@@ -54,14 +55,14 @@ struct RankedAppTrackerTests {
     }
 
     @Test
-    func theAppKeepsWhatTheRankingChecksSavedAboutIt() throws {
+    func theAppKeepsWhatTheRankingChecksSavedAboutIt() async throws {
         context.insert(StoreApp(
             appStoreID: 3, bundleID: "com.example.notes", name: "Saved Name", sellerName: "Saved Developer",
             iconURLString: "https://example.com/icon.png", defaultStorefront: "us", defaultPlatform: .iphone
         ))
         try context.save()
 
-        try tracker.track(rows(3), of: keyword)
+        try await adder.add(rows(3), of: keyword)
 
         let app = try #require(trackedApps().first)
         #expect(app.name == "Saved Name")
@@ -73,8 +74,8 @@ struct RankedAppTrackerTests {
     }
 
     @Test
-    func anAppThatIsOnlyKnownFromTheListGetsItsNameAndCountryFromThere() throws {
-        try tracker.track(rows(9), of: keyword)
+    func anAppThatIsOnlyKnownFromTheListGetsItsNameAndCountryFromThere() async throws {
+        try await adder.add(rows(9), of: keyword)
 
         let app = try #require(trackedApps().first)
         #expect(app.sidebarSortOrder == 0)

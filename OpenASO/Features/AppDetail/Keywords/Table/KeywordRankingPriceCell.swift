@@ -18,7 +18,7 @@ struct KeywordRankingPriceCell: View {
     private var price: String? { result?.value.displayPrice }
 
     private var explanation: String {
-        let country = StorefrontCatalog.country(storefrontCode).name
+        let country = CountryNames.inSentence(storefrontCode)
         guard let result else {
             return isLoading ? "Loading the price" : "The price in \(country) is not known."
         }

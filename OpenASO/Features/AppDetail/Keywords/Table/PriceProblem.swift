@@ -9,7 +9,7 @@ enum PriceProblem: Hashable, Sendable {
     case unreadablePurchases
     /// The lists of several apps can't be read, so it isn't about one app.
     case changedPages
-    case other(details: String)
+    case other(ErrorText)
 
     init(_ error: any Error) {
         switch error {
@@ -21,9 +21,15 @@ enum PriceProblem: Hashable, Sendable {
             self = .tooManyChecks
         case VisibleProductPricingError.unreadablePurchases:
             self = .unreadablePurchases
+        // It says whether Apple's servers have a problem.
+        case OpenASOError.unexpectedResponse(let text):
+            self = .other(text)
         default:
             let text = ErrorText(error)
-            self = .other(details: text.details ?? text.message)
+            self = .other(ErrorText(
+                "The App Store sent something unexpected. Try again in a few minutes.",
+                details: text.details ?? text.message
+            ))
         }
     }
 
@@ -50,8 +56,8 @@ enum PriceProblem: Hashable, Sendable {
                 "Couldn't read the purchases of several apps. Apple may have changed its pages. "
                     + "Check for a new version of OpenASO."
             )
-        case .other(let details):
-            ErrorText("The App Store sent something unexpected. Try again in a few minutes.", details: details)
+        case .other(let text):
+            text
         }
     }
 

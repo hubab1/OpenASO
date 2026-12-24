@@ -48,7 +48,8 @@ struct ScreenshotDownloadSummary: Equatable, Sendable {
             sentences.append("\(failedCount.formatted()) could not be loaded.")
         }
         if !failedApps.isEmpty {
-            sentences.append("The App Store page of \(failedApps.englishList) could not be loaded.")
+            let pages = failedApps.count == 1 ? "page" : "pages"
+            sentences.append("The App Store \(pages) of \(failedApps.englishList) could not be loaded.")
         }
         if let error {
             sentences.append(error.message.hasSuffix(".") ? error.message : "\(error.message).")

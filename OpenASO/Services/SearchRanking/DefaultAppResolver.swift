@@ -47,12 +47,12 @@ final class DefaultAppResolver: AppResolver {
         }
 
         var components = URLComponents(string: "https://itunes.apple.com/search")!
-        components.queryItems = [
+        components.setSearch([
             URLQueryItem(name: "term", value: trimmedQuery),
             URLQueryItem(name: "entity", value: ITunesRankingSupport.entity(for: platform)),
             URLQueryItem(name: "country", value: storefrontCode.lowercased()),
             URLQueryItem(name: "limit", value: String(limit))
-        ]
+        ])
 
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 20

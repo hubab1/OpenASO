@@ -94,5 +94,9 @@ final class RowTableAccessibilityCell: NSView {
             guard let element = child as? any NSAccessibilityElementProtocol else { return false }
             return (frame.minX ... frame.maxX).contains(element.accessibilityFrame().midX)
         }
+        .flatMap { child in
+            // The system leaves out views that belong to another view, such as pictures that scroll sideways.
+            (child as? NSScrollView)?.accessibilityChildren() ?? [child]
+        }
     }
 }
