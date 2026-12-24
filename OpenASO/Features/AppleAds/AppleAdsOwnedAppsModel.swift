@@ -142,7 +142,7 @@ final class AppleAdsOwnedAppsModel {
             ErrorText("“\(app.appName)” wasn't added. Check your internet connection and try again.")
         case .appNotFound:
             ErrorText("“\(app.appName)” wasn't added, because it isn't in the App Store "
-                + "in \(StorefrontCatalog.country(app.lookupCountryCode).name).")
+                + "in \(CountryNames.inSentence(app.lookupCountryCode)).")
         case let error:
             ErrorText("“\(app.appName)” wasn't added. Try again in a few minutes.", details: error.localizedDescription)
         }

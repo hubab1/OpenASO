@@ -12,7 +12,7 @@ struct KeywordDeletion {
             return "Delete \(DisplayText.count(keywords.count, "keyword"))?"
         }
         let device = track.platform == .iphone ? "" : " on \(track.platform.displayName)"
-        return "Delete “\(track.term)” in \(StorefrontCatalog.country(track.storefront).name)\(device)?"
+        return "Delete “\(track.term)” in \(CountryNames.inSentence(track.storefront))\(device)?"
     }
 
     /// What goes and what stays.

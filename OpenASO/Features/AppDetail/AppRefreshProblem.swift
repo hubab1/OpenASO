@@ -143,7 +143,7 @@ extension AppRefreshProblem {
             let countries = ratingsCountries.count
             let text = switch countries {
             case 0: "ratings and reviews"
-            case 1: "ratings in \(StorefrontCatalog.country(ratingsCountries.first ?? "").name)"
+            case 1: "ratings in \(CountryNames.inSentence(ratingsCountries.first ?? ""))"
             default: "ratings in \(DisplayText.count(countries, "country", "countries"))"
             }
             parts.append(text)

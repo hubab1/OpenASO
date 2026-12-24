@@ -20,7 +20,7 @@ struct KeywordCopies {
 
     /// "3 keywords copied to Germany, 1 was already there"
     func message(addedCount: Int) -> String {
-        let country = StorefrontCatalog.country(storefront).name
+        let country = CountryNames.inSentence(storefront)
         guard addedCount > 0 else {
             return keywords.count == 1
                 ? "Nothing copied, because the keyword is already in \(country)"

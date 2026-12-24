@@ -51,6 +51,9 @@ struct KeywordEditingTests {
         let onIPad = KeywordDeletion(keywords: [makeKeywordRow("ai notes", storefront: "de", platform: .ipad, notes: "New")])
         #expect(onIPad.title == "Delete “ai notes” in Germany on iPad?")
         #expect(onIPad.message.hasPrefix("Its notes are deleted too. "))
+
+        let inTheUS = KeywordDeletion(keywords: [makeKeywordRow("ai notes", storefront: "us")])
+        #expect(inTheUS.title == "Delete “ai notes” in the United States?")
     }
 
     @Test(arguments: [

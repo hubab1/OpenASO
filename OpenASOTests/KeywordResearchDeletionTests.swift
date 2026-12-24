@@ -34,7 +34,7 @@ struct KeywordResearchDeletionTests {
         #expect(deletion.title == "Remove “ai notetaker”?")
         #expect(
             deletion.message
-                == "It will no longer be in “Next release” for United States, iPhone. Your note will be deleted."
+                == "It will no longer be in “Next release” for the United States, iPhone. Your note will be deleted."
         )
         #expect(deletion.buttonTitle == "Remove Keyword")
         #expect(deletion.doneMessage == "“ai notetaker” removed")

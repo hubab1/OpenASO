@@ -526,12 +526,12 @@ final class AppleAdsWebSessionManager {
 
     private func fetchSellerApps(named sellerName: String) async throws -> [AppleAdsPromotedApp] {
         var components = URLComponents(string: "https://itunes.apple.com/search")!
-        components.queryItems = [
+        components.setSearch([
             URLQueryItem(name: "term", value: sellerName),
             URLQueryItem(name: "entity", value: "software"),
             URLQueryItem(name: "country", value: "us"),
             URLQueryItem(name: "limit", value: "25")
-        ]
+        ])
 
         guard let url = components.url else {
             throw OpenASOError.unexpectedResponse
@@ -938,16 +938,11 @@ struct AppleAdsCMPopularityClient {
             return result.data
         case 400:
             throw OpenASOError.providerUnavailable(
-                "Apple Ads does not support keyword popularity in \(storefrontDisplayName(for: storefrontCode))."
+                "Apple Ads does not support keyword popularity in \(CountryNames.inSentence(storefrontCode))."
             )
         default:
             throw OpenASOError.status(result.response.statusCode, from: request.url?.host())
         }
-    }
-
-    private func storefrontDisplayName(for storefrontCode: String) -> String {
-        let normalizedCode = storefrontCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        return Locale.current.localizedString(forRegionCode: normalizedCode) ?? normalizedCode
     }
 
     private static func uniqueTerms(from keywords: [String]) -> [String] {

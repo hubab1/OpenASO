@@ -59,7 +59,7 @@ struct KeywordResearchProjectView: View {
 
     private var noMatchText: String {
         let searchText = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let place = model.country.map { " for \(StorefrontCatalog.country($0).name)" } ?? ""
+        let place = model.country.map { " for \(CountryNames.inSentence($0))" } ?? ""
         return searchText.isEmpty
             ? "This project has no keywords\(place)."
             : "No keyword or note\(place) contains “\(searchText)”."
