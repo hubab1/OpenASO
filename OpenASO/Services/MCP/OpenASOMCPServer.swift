@@ -553,6 +553,12 @@ private extension OpenASOMCPServerFactory {
         )
     }
 
+    /// The structured answer of a tool has to be an object. Clients that check
+    /// this refuse a bare list.
+    static func toolResult<Item: Codable>(_ items: [Item]) throws -> CallTool.Result {
+        try toolResult(["items": items])
+    }
+
     static func resourceResult<T: Codable>(uri: String, value: T) throws -> ReadResource.Result {
         ReadResource.Result(contents: [
             .text(try jsonString(value), uri: uri, mimeType: jsonMimeType)

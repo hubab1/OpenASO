@@ -114,6 +114,33 @@ struct OpenASOMCPServerTests {
         #expect(String(describing: testPlanPrompt.messages).contains("conversion rate"))
     }
 
+    @Test(arguments: ["list_competitors", "list_metadata_baselines"])
+    func toolsThatReturnAListAnswerWithAnObject(toolName: String) async throws {
+        let context = try ServerTestContext()
+        try context.insertTrackedApp(appStoreID: 123, name: "Focus Timer")
+        let server = await OpenASOMCPServerFactory(service: context.service).makeServer()
+        let client = Client(name: "OpenASO MCP List Client", version: "1.0")
+        let transports = await InMemoryTransport.createConnectedPair()
+
+        try await server.start(transport: transports.server)
+        defer {
+            Task {
+                await client.disconnect()
+                await server.stop()
+            }
+        }
+
+        _ = try await client.connect(transport: transports.client)
+        let request: RequestContext<CallTool.Result> = try await client.callTool(
+            name: toolName, arguments: ["appStoreID": 123]
+        )
+        let result = try await request.value
+
+        #expect(result.structuredContent?.objectValue?["items"] == [])
+        let json = try #require(result.content.first?.textValue)
+        #expect(try JSONDecoder().decode([String: [String]].self, from: Data(json.utf8)) == ["items": []])
+    }
+
     @Test
     func serverExposesReadOnlyPricingToolAndReturnsStructuredNativePrices()
         async throws
@@ -942,6 +969,9 @@ private struct ServerTestContext {
             appResolver: resolver,
             appCatalogService: AppCatalogService(appResolver: resolver),
             httpClient: httpClient,
+            metadataBaselineStore: MetadataBaselineStore(
+                directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            ),
             now: { ISO8601DateFormatter().date(from: "2026-05-07T12:00:00Z")! }
         )
     }
