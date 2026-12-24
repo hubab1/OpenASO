@@ -25,6 +25,8 @@ final class MainNavigation {
     private(set) var selectedApp: TrackedApp?
     /// An app that opens as soon as it is in the sidebar.
     private(set) var requestedAppStoreID: Int64?
+    /// Grows whenever an app opens, also when it was open already. The sidebar then scrolls to it.
+    private(set) var openCount = 0
     private(set) var keywordDraft: KeywordDraft?
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -93,6 +95,7 @@ final class MainNavigation {
 
     private func select(_ app: TrackedApp?) {
         selectedApp = app
+        openCount += 1
         if let app {
             defaults.set(app.appStoreID, forKey: Self.lastAppKey)
         }

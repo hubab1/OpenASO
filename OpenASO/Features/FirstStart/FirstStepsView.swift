@@ -51,7 +51,11 @@ struct FirstStepsView: View {
                 page(isCompact: false)
                 page(isCompact: true)
                 page(isCompact: true, showsIcon: false)
-                ScrollView { page(isCompact: true, showsIcon: false) }
+                ScrollView {
+                    // Without the full width, everything wider than the title is cut off.
+                    page(isCompact: true, showsIcon: false)
+                        .frame(maxWidth: .infinity)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 

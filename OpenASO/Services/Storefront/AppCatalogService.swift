@@ -133,7 +133,8 @@ final class AppCatalogService: Sendable {
             version: resolvedApp.version,
             primaryGenreID: resolvedApp.primaryGenreID,
             primaryGenreName: resolvedApp.primaryGenreName,
-            defaultPlatform: resolvedApp.defaultPlatform,
+            // Apple only says that an app is for the Mac. Any other device was chosen by a person and stays.
+            defaultPlatform: resolvedApp.defaultPlatform == .mac ? .mac : nil,
             allowsNoncanonicalFallback: !enforcesCanonicalStorefront
         )
         try upsertStorefrontMetadata(

@@ -117,12 +117,18 @@ extension KeywordFile {
             keyword.storeDomain = code
         }
         if !keyword.appID.isEmpty {
-            guard let appID = AppStoreIDInputParser.appStoreID(from: keyword.appID) else {
+            guard let appID = appStoreID(in: keyword.appID) else {
                 return .invalidAppID(keyword.appID)
             }
             keyword.appID = String(appID)
         }
         return nil
+    }
+
+    /// In a column for IDs, every number is an ID. Links work, too.
+    private static func appStoreID(in text: String) -> Int64? {
+        if let id = Int64(text) { return id > 0 ? id : nil }
+        return if case .app(let id, _) = AppSearchInput(text) { id } else { nil }
     }
 }
 

@@ -27,7 +27,7 @@ final class DefaultAppResolver: AppResolver {
             throw OpenASOError.decodingFailed
         }
 
-        guard let app = response.results.first else {
+        guard let app = response.apps.first else {
             throw OpenASOError.appNotFound
         }
 
@@ -35,6 +35,12 @@ final class DefaultAppResolver: AppResolver {
     }
 
     func searchApps(named query: String, storefrontCode: String, limit: Int = 25) async throws -> [ResolvedApp] {
+        try await searchApps(named: query, storefrontCode: storefrontCode, platform: .iphone, limit: limit)
+    }
+
+    func searchApps(
+        named query: String, storefrontCode: String, platform: AppPlatform, limit: Int
+    ) async throws -> [ResolvedApp] {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuery.isEmpty else {
             throw OpenASOError.emptyQuery
@@ -43,7 +49,7 @@ final class DefaultAppResolver: AppResolver {
         var components = URLComponents(string: "https://itunes.apple.com/search")!
         components.queryItems = [
             URLQueryItem(name: "term", value: trimmedQuery),
-            URLQueryItem(name: "entity", value: "software"),
+            URLQueryItem(name: "entity", value: ITunesRankingSupport.entity(for: platform)),
             URLQueryItem(name: "country", value: storefrontCode.lowercased()),
             URLQueryItem(name: "limit", value: String(limit))
         ]
@@ -57,7 +63,7 @@ final class DefaultAppResolver: AppResolver {
             throw OpenASOError.decodingFailed
         }
 
-        return response.results.map(\.resolvedApp)
+        return response.apps.map(\.resolvedApp)
     }
 
     private static let decoder: JSONDecoder = {
@@ -68,10 +74,27 @@ final class DefaultAppResolver: AppResolver {
 }
 
 private struct ITunesAppResponse: Decodable {
-    let results: [ITunesAppPayload]
+    private let results: [ITunesRecord]
+
+    var apps: [ITunesAppPayload] { results.compactMap(\.app) }
+}
+
+/// An ID can also belong to a developer, an album or a film. Such a record has no app.
+private struct ITunesRecord: Decodable {
+    let app: ITunesAppPayload?
+
+    private enum CodingKeys: CodingKey {
+        case wrapperType
+    }
+
+    init(from decoder: any Decoder) throws {
+        let type = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .wrapperType)
+        app = type == nil || type == "software" ? try ITunesAppPayload(from: decoder) : nil
+    }
 }
 
 private struct ITunesAppPayload: Decodable {
+    let kind: String?
     let trackId: Int64
     let bundleId: String?
     let trackName: String
@@ -109,7 +132,7 @@ private struct ITunesAppPayload: Decodable {
             screenshotURLs: screenshotUrls ?? [],
             ipadScreenshotURLs: ipadScreenshotUrls ?? [],
             appletvScreenshotURLs: appletvScreenshotUrls ?? [],
-            defaultPlatform: .iphone
+            defaultPlatform: kind == "mac-software" ? .mac : .iphone
         )
     }
 }

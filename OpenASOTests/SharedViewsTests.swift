@@ -176,6 +176,22 @@ struct MainNavigationTests {
     }
 
     @Test
+    func countsAnAppThatIsAskedForAgain() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.update(apps: [first, second])
+        #expect(navigation.openCount == 1)
+
+        navigation.openApp(withID: 1)
+        navigation.update(apps: [first, second])
+        #expect(navigation.selectedApp === first)
+        #expect(navigation.openCount == 2)
+
+        navigation.update(apps: [first, second])
+        navigation.open(.appleAds)
+        #expect(navigation.openCount == 2)
+    }
+
+    @Test
     func anotherPageKeepsTheApp() {
         let navigation = MainNavigation(defaults: defaults)
         navigation.open(first)
