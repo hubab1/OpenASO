@@ -63,10 +63,13 @@ enum TrackedKeywordWriter {
         return tracks.count
     }
 
-    static func delete(identityKeys: Set<String>, in modelContext: ModelContext) throws {
+    /// - Parameter date: Leaves keywords alone that were added later.
+    static func delete(
+        identityKeys: Set<String>, addedUntil date: Date = .distantFuture, in modelContext: ModelContext
+    ) throws {
         try delete(ExactText.spellings(of: identityKeys).batches(of: 500).flatMap { identityKeys in
             try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
-                predicate: #Predicate { identityKeys.contains($0.identityKey) }
+                predicate: #Predicate { identityKeys.contains($0.identityKey) && $0.createdAt <= date }
             ))
         }, in: modelContext)
     }

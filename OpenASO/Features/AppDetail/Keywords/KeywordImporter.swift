@@ -19,6 +19,8 @@ struct KeywordImportRecord: Sendable {
     fileprivate(set) var notes: [KeywordImportPlan.ChangedNotes] = []
     /// The searches whose popularity is from the file.
     fileprivate(set) var metricKeys: [String] = []
+    /// When the last keywords were saved.
+    fileprivate(set) var savedAt = Date.distantPast
 
     var keywordCount: Int { keywords.reduce(0) { $0 + $1.identityKeys.count } }
     var isEmpty: Bool { keywordCount == 0 && notes.isEmpty && apps.isEmpty }
@@ -43,6 +45,7 @@ struct KeywordImportRecord: Sendable {
         apps += record.apps
         notes += record.notes
         metricKeys += record.metricKeys
+        savedAt = max(savedAt, record.savedAt)
     }
 }
 
@@ -88,14 +91,17 @@ struct KeywordImporter: Sendable {
         }
     }
 
-    /// Removes exactly what came in. Notes that were changed since stay.
+    /// Removes exactly what came in. Notes that were changed since stay, and so do keywords that were removed and
+    /// added again.
     /// - Parameter deletesApps: The sidebar shows added apps soon, and has to
     ///   delete them itself then.
     /// - Returns: The added apps that have no keywords any more.
     @discardableResult
     func takeBack(_ record: KeywordImportRecord, deletesApps: Bool = false) async throws -> [Int64] {
         for keys in record.keywords.flatMap(\.identityKeys).batches(of: Self.batchSize) {
-            try await modelStore.write { try TrackedKeywordWriter.delete(identityKeys: Set(keys), in: $0) }
+            try await modelStore.write {
+                try TrackedKeywordWriter.delete(identityKeys: Set(keys), addedUntil: record.savedAt, in: $0)
+            }
         }
         return try await modelStore.write { modelContext in
             _ = try Self.setNotes(record.notes.map { ($0, from: $0.new, to: $0.current) }, in: modelContext)
@@ -140,6 +146,7 @@ struct KeywordImporter: Sendable {
         }
         record.metricKeys = try insertMetrics(of: tracks, from: rows, in: modelContext)
         record.keywords = [.init(app: AppDetailRefreshAppSnapshot(trackedApp), identityKeys: tracks.map(\.identityKey))]
+        record.savedAt = .now
         return record
     }
 

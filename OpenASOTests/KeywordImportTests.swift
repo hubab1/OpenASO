@@ -227,6 +227,22 @@ struct KeywordImportTests {
     }
 
     @Test
+    func takingBackLeavesAKeywordThatWasRemovedAndAddedAgain() async throws {
+        let record = try await importer.run(try plan("Keyword,Country\nmoney,us\nphoto,us\n"), updatesNotes: false)
+        #expect(try keywords().map(\.term) == ["budget", "money", "photo", "saving"])
+
+        let money = AddKeywordsQueryResolver.Candidate(term: "money", storefront: "us", platform: .iphone)
+        try await modelStore.write { modelContext in
+            try TrackedKeywordWriter.delete(identityKeys: [money.trackIdentityKey(appStoreID: 1)], in: modelContext)
+        }
+        #expect(try keywords().map(\.term) == ["budget", "photo", "saving"])
+        _ = try await modelStore.write { try TrackedKeywordWriter.add([money], toApp: 1, in: $0).count }
+
+        try await importer.takeBack(record)
+        #expect(try keywords().map(\.term) == ["budget", "money", "saving"])
+    }
+
+    @Test
     func aCancelledImportLeavesNothingBehind() async throws {
         let rows = (1...1_200).map { ",money \($0),us" } + (1...1_200).map { "42,photo \($0),us" }
         let plan = try plan("App Id,Keyword,Country\n" + rows.joined(separator: "\n"))
