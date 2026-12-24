@@ -228,6 +228,8 @@ struct KeywordResearchModelFactory {
 
     func makeProjectCopyModel(
         project: KeywordResearchProjectSnapshot,
+        keywordIDs: Set<UUID>? = nil,
+        preferredAppStoreID: Int64? = nil,
         pageSize: Int = 50
     ) -> KeywordResearchProjectCopyModel {
         let projectStore = projectStore
@@ -236,6 +238,8 @@ struct KeywordResearchModelFactory {
         let markChanged = markBackgroundStoreChanged
         return KeywordResearchProjectCopyModel(
             project: project,
+            keywordIDs: keywordIDs,
+            preferredAppStoreID: preferredAppStoreID,
             pageSize: pageSize,
             dependencies: KeywordResearchProjectCopyDependencies(
                 loadTargetsPage: { offset, limit in

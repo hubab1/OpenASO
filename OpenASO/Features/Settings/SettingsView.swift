@@ -90,6 +90,7 @@ struct SettingsView: View {
                 .id(AppleAdsSettingsFocusSection.dailyRefresh)
 
                 mcpSection
+                    .id(AppleAdsSettingsFocusSection.mcpServer)
 
                 appleAdsPlatformSection
                     .id(AppleAdsSettingsFocusSection.platformAPI)
@@ -132,7 +133,7 @@ struct SettingsView: View {
                 ascConnectionState = inferredAppStoreConnectConnectionState()
                 let targetFocusSection = focusSection ?? services.settingsStore.requestedSettingsFocusSection
                 if let targetFocusSection {
-                    proxy.scrollTo(targetFocusSection, anchor: .top)
+                    proxy.scrollTo(targetFocusSection.scrollTarget, anchor: .top)
                     services.settingsStore.clearSettingsFocusRequest()
                 }
                 if validatesOnAppear, enteredCredentials.canVerify {
@@ -142,7 +143,7 @@ struct SettingsView: View {
             }
             .onChange(of: services.settingsStore.requestedSettingsFocusSection) { _, requestedSection in
                 guard let requestedSection else { return }
-                proxy.scrollTo(requestedSection, anchor: .top)
+                proxy.scrollTo(requestedSection.scrollTarget, anchor: .top)
                 services.settingsStore.clearSettingsFocusRequest()
             }
         }

@@ -18,6 +18,10 @@ struct RowTableTests {
         var selection: Set<Int> = []
         var sortOrder = [KeyPathComparator(\Item.id)]
         var isCovered = false
+        var scrollTarget: Int?
+        var hiddenColumns = HiddenColumns()
+        var opened: [Int] = []
+        var deleted: [Int] = []
         var hasThirdColumn = false
     }
 
@@ -28,7 +32,9 @@ struct RowTableTests {
         var body: some View {
             RowTable(
                 content.ids.map(Item.init),
-                columns: [RowTableColumn("Number", sortedBy: KeyPathComparator(\Item.id), min: 50, ideal: 100)]
+                columns: [
+                    RowTableColumn("Number", sortedBy: KeyPathComparator(\Item.id), min: 50, ideal: 100, alignment: .trailing)
+                ]
                     + (content.hasThirdColumn ? [RowTableColumn("Third", min: 50, ideal: 90)] : [])
                     + [RowTableColumn("Text", min: 50, ideal: 100)],
                 selection: allowsSelection ? $content.selection : nil,
@@ -42,6 +48,12 @@ struct RowTableTests {
                 if content.hasThirdColumn { Text("Third") }
                 Text("Row")
             }
+            .onOpen { content.opened = $0.map(\.id) }
+            .onDelete { content.deleted = $0.map(\.id) }
+            .copying { $0.map { "Row \($0.id)" }.joined(separator: "\n") }
+            .headerMenu { $content.hiddenColumns.menuItems(for: ["Number", "Text"]) }
+            .rowLabel { "Row \($0.id)" }
+            .scrolls(to: content.scrollTarget)
             .environment(\.isCovered, content.isCovered)
         }
     }
@@ -162,5 +174,70 @@ struct RowTableTests {
         try await eventually { scrollView.isHidden }
         content.isCovered = false
         try await eventually { !scrollView.isHidden }
+    }
+
+    @Test
+    func theTableStartsAtItsTargetAndFollowsANewOne() async throws {
+        content.scrollTarget = 60
+        let (table, scrollView) = try show()
+        try await eventually { offset(of: table, in: scrollView) > 0 }
+        #expect(table.rows(in: table.visibleRect).contains(60))
+
+        content.scrollTarget = 5
+        try await eventually { table.rows(in: table.visibleRect).contains(5) }
+
+        // The person scrolls away, and other changes leave the position alone.
+        table.scrollRowToVisible(90)
+        let position = scrollView.contentView.bounds.origin
+        content.selection = [1]
+        try await eventually { table.selectedRowIndexes == [1] }
+        #expect(scrollView.contentView.bounds.origin == position)
+    }
+
+    @Test
+    func keysAndMenuCommandsUseTheSelectedRows() async throws {
+        let (table, _) = try show()
+        let copy = NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        #expect(!table.validateUserInterfaceItem(copy))
+        try table.keyDown(with: key("\r"))
+        #expect(content.opened == [])
+
+        content.selection = [3, 5]
+        try await eventually { table.selectedRowIndexes == [3, 5] }
+        try table.keyDown(with: key("\r"))
+        #expect(content.opened == [3, 5])
+        try table.keyDown(with: key("\u{7f}"))
+        #expect(content.deleted == [3, 5])
+        #expect(table.validateUserInterfaceItem(copy))
+    }
+
+    private func key(_ characters: String) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0
+        ))
+    }
+
+    @Test
+    func theHeaderMenuSwitchesColumns() throws {
+        let (table, _) = try show()
+        let menu = try #require(table.headerView?.menu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        #expect(menu.items.map(\.title) == ["Number", "Text"])
+        #expect(menu.items.map(\.state) == [.on, .on])
+
+        menu.performActionForItem(at: 1)
+
+        #expect(content.hiddenColumns.contains("Text"))
+        #expect(HiddenColumns(rawValue: content.hiddenColumns.rawValue) == content.hiddenColumns)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        #expect(menu.items.map(\.state) == [.on, .off])
+    }
+
+    @Test
+    func numbersEndBelowTheEndOfTheirTitle() throws {
+        let (table, _) = try show()
+        #expect(table.tableColumns.map(\.headerCell.alignment) == [.right, .left])
+        #expect(table.rowView(atRow: 0, makeIfNecessary: true)?.accessibilityLabel() == "Row 0")
     }
 }

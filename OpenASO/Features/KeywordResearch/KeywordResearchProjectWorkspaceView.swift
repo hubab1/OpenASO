@@ -95,7 +95,6 @@ struct KeywordResearchProjectWorkspaceView: View {
         .sheet(item: $copyContext) { context in
             KeywordResearchProjectCopySheet(
                 model: makeCopyModel(context.project),
-                blocksWorkspaceDismissal: $blocksWorkspaceDismissal,
                 reconcileProject: reconcileProject
             )
             .id(context.id)

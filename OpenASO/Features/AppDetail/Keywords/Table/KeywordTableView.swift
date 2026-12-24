@@ -56,13 +56,7 @@ struct KeywordTableView: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .rankedApps(let row):
-                KeywordRankingListSheet(
-                    row: row,
-                    trackedAppStoreID: workspace.appStoreID,
-                    modelContext: modelContext,
-                    appCatalogService: services.appCatalogService,
-                    appIconStore: services.appIconStore
-                )
+                KeywordRankingListSheet(row: row, trackedAppStoreID: workspace.appStoreID)
             case .history(let row):
                 KeywordRankingHistorySheet(row: row)
             case .notes(let row):

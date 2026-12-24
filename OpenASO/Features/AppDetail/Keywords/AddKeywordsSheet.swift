@@ -7,8 +7,9 @@ struct AddKeywordsSheet: View {
     let app: AppDetailRefreshAppSnapshot
     let workspace: KeywordWorkspaceModel
     let refresh: AppDetailRefreshModel
+    let didAdd: () -> Void
 
-    @State private var keywordInput = ""
+    @State private var keywordInput: String
     @State private var selectedPlatform: AppPlatform
     @State private var selectedStorefrontCodes: Set<String>
     @State private var errorMessage: String?
@@ -18,13 +19,17 @@ struct AddKeywordsSheet: View {
         app: AppDetailRefreshAppSnapshot,
         workspace: KeywordWorkspaceModel,
         refresh: AppDetailRefreshModel,
-        initialStorefront: StorefrontFilter = .all
+        initialKeywords: [String] = [],
+        initialStorefrontCode: String? = nil,
+        didAdd: @escaping () -> Void = {}
     ) {
         self.app = app
         self.workspace = workspace
         self.refresh = refresh
+        self.didAdd = didAdd
+        _keywordInput = State(initialValue: initialKeywords.joined(separator: "\n"))
         _selectedPlatform = State(initialValue: app.defaultPlatform)
-        _selectedStorefrontCodes = State(initialValue: [Self.storefrontCode(for: initialStorefront)])
+        _selectedStorefrontCodes = State(initialValue: [initialStorefrontCode ?? "us"])
     }
 
     var body: some View {
@@ -107,6 +112,7 @@ struct AddKeywordsSheet: View {
         )
         guard !refresh.isBusy(services) else {
             refresh.queue(request, services: services)
+            didAdd()
             dismiss()
             return
         }
@@ -115,7 +121,10 @@ struct AddKeywordsSheet: View {
         errorMessage = nil
         Task {
             do {
-                if try await refresh.add(request, services: services) { return dismiss() }
+                if try await refresh.add(request, services: services) {
+                    didAdd()
+                    return dismiss()
+                }
                 errorMessage = "All of those keyword and country combinations already exist."
             } catch {
                 errorMessage = OpenASOError.map(error).localizedDescription
@@ -137,12 +146,6 @@ struct AddKeywordsSheet: View {
             let inserted = seen.insert(normalized).inserted
             return inserted
         }
-    }
-
-    private static func storefrontCode(for filter: StorefrontFilter) -> String {
-        guard case .storefront(let code, _) = filter else { return "us" }
-        let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized.isEmpty ? "us" : normalized
     }
 }
 
@@ -186,19 +189,6 @@ private struct AddKeywordsStorefrontRow: View {
                 Text(storefront.keywordCount.formatted())
                     .font(.body.monospacedDigit())
                     .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-private extension Set {
-    subscript(contains element: Element) -> Bool {
-        get { contains(element) }
-        set {
-            if newValue {
-                insert(element)
-            } else {
-                remove(element)
             }
         }
     }

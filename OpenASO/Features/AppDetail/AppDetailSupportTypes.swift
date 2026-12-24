@@ -165,12 +165,8 @@ enum PlatformFilter: Identifiable, Equatable, Hashable, CaseIterable {
         switch self {
         case .all:
             return "rectangle.stack"
-        case .platform(.iphone):
-            return "iphone"
-        case .platform(.ipad):
-            return "ipad"
-        case .platform(.mac):
-            return "macbook"
+        case .platform(let platform):
+            return platform.systemImage
         }
     }
 

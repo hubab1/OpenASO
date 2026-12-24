@@ -9,7 +9,6 @@ struct KeywordResearchCopyContext: Identifiable {
 struct KeywordResearchProjectCopySheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    @Binding private var blocksWorkspaceDismissal: Bool
     @State private var model: KeywordResearchProjectCopyModel
     @State private var confirmationPreview: KeywordResearchProjectCopyPreview?
 
@@ -17,13 +16,11 @@ struct KeywordResearchProjectCopySheet: View {
 
     init(
         model: KeywordResearchProjectCopyModel,
-        blocksWorkspaceDismissal: Binding<Bool>,
         reconcileProject: @escaping @MainActor (
             KeywordResearchProjectSnapshot
         ) -> Bool
     ) {
         _model = State(initialValue: model)
-        _blocksWorkspaceDismissal = blocksWorkspaceDismissal
         self.reconcileProject = reconcileProject
     }
 
@@ -44,13 +41,9 @@ struct KeywordResearchProjectCopySheet: View {
         }
         .onDisappear {
             model.cancelTransientOperations()
-            blocksWorkspaceDismissal = false
         }
         .onChange(of: model.project) { _, project in
             _ = reconcileProject(project)
-        }
-        .onChange(of: model.blocksDismissal, initial: true) { _, blocks in
-            blocksWorkspaceDismissal = blocks
         }
         .interactiveDismissDisabled(model.blocksDismissal)
         .confirmationDialog(

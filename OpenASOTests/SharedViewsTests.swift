@@ -1,0 +1,227 @@
+import Foundation
+import Testing
+@testable import OpenASO
+
+struct CountrySectionsTests {
+    @Test
+    func countriesWithTheHighestNumbersComeFirst() {
+        let sections = CountrySections(counts: ["de": 6, "us": 15, "gb": 6])
+
+        #expect(sections.used.map(\.code) == ["us", "de", "gb"])
+        #expect(sections.others.count == StorefrontCatalog.definitions.count - 3)
+        #expect(sections.others.map(\.name) == sections.others.map(\.name).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        })
+    }
+
+    @Test
+    func searchFindsNamesAndCodes() {
+        #expect(CountrySections(searchText: "germ").all.map(\.code) == ["de"])
+        #expect(CountrySections(searchText: " CH ").all.contains { $0.code == "ch" })
+        #expect(CountrySections(searchText: "xyz").all.isEmpty)
+    }
+
+    @Test
+    func namesThatStartWithTheSearchComeFirst() {
+        let codes = CountrySections(searchText: "ger").all.map(\.code)
+
+        #expect(codes.first == "de")
+        #expect(codes.contains("dz"))
+    }
+
+    @Test
+    func pinnedCountriesStayDuringASearch() {
+        let sections = CountrySections(searchText: "france", pinned: ["us"])
+
+        #expect(sections.used.map(\.code) == ["us"])
+        #expect(sections.others.map(\.code) == ["fr"])
+    }
+
+    @Test
+    func unknownCodesStillGetAName() {
+        #expect(StorefrontCatalog.country("US").name == "United States")
+        #expect(StorefrontCatalog.country("aq").name == Locale.current.localizedString(forRegionCode: "aq"))
+        #expect(StorefrontCatalog.country("??").name == "??")
+    }
+}
+
+struct KeywordListTests {
+    @Test
+    func readsLinesAndCommasAndDropsRepeats() {
+        let text = " meeting notes, ai notetaker\n\nMeeting Notes\r\nvoice memo,,"
+
+        #expect(KeywordList.keywords(in: text) == ["meeting notes", "ai notetaker", "voice memo"])
+        #expect(KeywordList.keywords(in: " \n, ") == [])
+    }
+
+    @Test
+    func addsAKeywordOnItsOwnLine() {
+        #expect(KeywordList.adding("notes", to: "") == "notes")
+        #expect(KeywordList.adding("notes", to: "voice memo\n") == "voice memo\nnotes")
+    }
+}
+
+struct DisplayTextTests {
+    @Test(arguments: [
+        (0, "just now"), (59, "just now"), (60, "1m ago"), (3599, "59m ago"), (3600, "1h ago"),
+        (86_399, "23h ago"), (86_400, "1d ago"), (7 * 86_400, "1w ago"), (40 * 86_400, "1mo ago"),
+        (364 * 86_400, "12mo ago"), (800 * 86_400, "2y ago"),
+    ])
+    func ageUsesTheLargestUnit(seconds: Int, expected: String) {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        #expect(DisplayText.age(of: now - TimeInterval(seconds), now: now) == expected)
+    }
+
+    @Test
+    func countsUseTheRightForm() {
+        #expect(DisplayText.count(1, "keyword") == "1 keyword")
+        #expect(DisplayText.count(0, "keyword") == "0 keywords")
+        #expect(DisplayText.count(2, "country", "countries") == "2 countries")
+    }
+}
+
+@MainActor
+struct UndoOfferTests {
+    @Test
+    func undoRestoresOnce() {
+        let offer = UndoOffer()
+        var restored = 0
+        offer.show("3 keywords deleted", undoManager: nil) { restored += 1 }
+        #expect(offer.message == "3 keywords deleted")
+
+        offer.undo()
+        offer.undo()
+
+        #expect(restored == 1)
+        #expect(offer.message == nil)
+    }
+
+    @Test
+    func theUndoCommandRestoresToo() {
+        let undoManager = UndoManager()
+        let offer = UndoOffer()
+        var restored = 0
+        offer.show("App deleted", undoManager: undoManager) { restored += 1 }
+        #expect(undoManager.canUndo)
+
+        undoManager.undo()
+
+        #expect(restored == 1)
+        #expect(offer.message == nil)
+        #expect(!undoManager.canUndo)
+    }
+
+    @Test
+    func theOfferEndsByItself() async throws {
+        let undoManager = UndoManager()
+        undoManager.groupsByEvent = false
+        let offer = UndoOffer()
+        undoManager.beginUndoGrouping()
+        offer.show("App deleted", for: .milliseconds(10), undoManager: undoManager) {}
+        undoManager.endUndoGrouping()
+        #expect(undoManager.canUndo)
+
+        try await eventually { offer.message == nil }
+
+        #expect(!undoManager.canUndo)
+    }
+}
+
+@MainActor
+struct MainNavigationTests {
+    private let defaults: UserDefaults
+    private let first = TrackedApp(appStoreID: 1, bundleID: nil, name: "Granola", sellerName: nil, defaultPlatform: .iphone)
+    private let second = TrackedApp(appStoreID: 2, bundleID: nil, name: "Otter", sellerName: nil, defaultPlatform: .iphone)
+
+    init() throws {
+        defaults = try #require(UserDefaults(suiteName: "MainNavigationTests-\(UUID().uuidString)"))
+    }
+
+    @Test
+    func opensTheAppFromLastTime() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.update(apps: [first, second])
+        #expect(navigation.selectedApp === first)
+        navigation.open(second)
+
+        let nextLaunch = MainNavigation(defaults: defaults)
+        nextLaunch.update(apps: [first, second])
+
+        #expect(nextLaunch.selectedApp === second)
+    }
+
+    @Test
+    func opensARequestedAppAsSoonAsItIsThere() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.update(apps: [first])
+        navigation.open(.keywordResearch)
+
+        navigation.openApp(withID: 2)
+        navigation.update(apps: [first])
+        #expect(navigation.page == .keywordResearch)
+
+        navigation.update(apps: [first, second])
+        #expect(navigation.page == .app)
+        #expect(navigation.selectedApp === second)
+        #expect(navigation.requestedAppStoreID == nil)
+    }
+
+    @Test
+    func anotherPageKeepsTheApp() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.open(first)
+        navigation.open(.appleAds)
+
+        #expect(navigation.listSelection == nil)
+        navigation.listSelection = nil
+        #expect(navigation.selectedApp === first)
+
+        navigation.listSelection = second
+        #expect(navigation.page == .app)
+        #expect(navigation.selectedApp === second)
+    }
+
+    @Test
+    func aCancelledKeywordDraftGoesBackToItsPage() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.open(.appleAds)
+
+        navigation.addKeywords(["meeting notes"], in: "de", to: second)
+        #expect(navigation.selectedApp === second)
+        #expect(navigation.page == .app)
+        #expect(navigation.keywordDraft?.keywords == ["meeting notes"])
+
+        navigation.closeKeywordDraft(didAdd: false)
+        #expect(navigation.page == .appleAds)
+        #expect(navigation.keywordDraft == nil)
+    }
+
+    @Test
+    func addedKeywordsKeepTheAppOpen() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.open(.appleAds)
+
+        navigation.addKeywords(["meeting notes"], in: nil, to: second)
+        navigation.closeKeywordDraft(didAdd: true)
+        #expect(navigation.page == .app)
+
+        navigation.open(.keywordResearch)
+        navigation.closeKeywordDraft(didAdd: false)
+        #expect(navigation.page == .keywordResearch)
+    }
+
+    @Test
+    func aDeletedAppIsReplacedWithoutLeavingThePage() {
+        let navigation = MainNavigation(defaults: defaults)
+        navigation.open(second)
+        navigation.open(.appleAds)
+
+        navigation.update(apps: [first])
+        #expect(navigation.selectedApp === first)
+        #expect(navigation.page == .appleAds)
+
+        navigation.update(apps: [])
+        #expect(navigation.selectedApp == nil)
+    }
+}

@@ -4,12 +4,14 @@ import SwiftUI
 /// every app, so that the choices in the toolbar stay.
 struct AppDetailView: View {
     @Environment(AppServices.self) private var services
+    @Environment(MainNavigation.self) private var navigation
 
     let trackedApp: TrackedApp
 
     @State private var options = AppDetailOptions()
     @State private var refresh = AppDetailRefreshModel()
     @State private var isPresentingAddKeywords = false
+    @State private var didAddKeywords = false
     @State private var isImportingCSV = false
     @State private var isProcessingCSVImport = false
     @State private var isExportingCSV = false
@@ -74,8 +76,24 @@ struct AppDetailView: View {
                 AppDetailToolbarSearchField(options: options)
             }
         }
-        .sheet(isPresented: $isPresentingAddKeywords) {
-            AddKeywordsSheet(app: app, workspace: workspace, refresh: refresh, initialStorefront: options.storefront)
+        .sheet(isPresented: $isPresentingAddKeywords, onDismiss: {
+            navigation.closeKeywordDraft(didAdd: didAddKeywords)
+            didAddKeywords = false
+        }) {
+            AddKeywordsSheet(
+                app: app,
+                workspace: workspace,
+                refresh: refresh,
+                initialKeywords: navigation.keywordDraft?.keywords ?? [],
+                initialStorefrontCode: navigation.keywordDraft?.storefrontCode ?? options.storefront.storefrontCode
+            ) {
+                didAddKeywords = true
+            }
+        }
+        .onChange(of: navigation.keywordDraft, initial: true) { _, draft in
+            if draft != nil {
+                isPresentingAddKeywords = true
+            }
         }
         .onChange(of: options.workspaceView, initial: true) { _, workspaceView in
             services.analyticsService.capture(.workspaceViewed(workspaceView))

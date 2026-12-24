@@ -17,7 +17,7 @@ struct KeywordResearchWorkspaceLauncher: View {
                 systemImage: "exclamationmark.triangle",
                 description: Text(
                     "OpenASO could not initialize the persistent research services. "
-                        + "Close this sheet and retry after the workspace store is available."
+                        + "Restart OpenASO to try again."
                 )
             )
             .frame(minWidth: 680, minHeight: 480)
@@ -26,8 +26,6 @@ struct KeywordResearchWorkspaceLauncher: View {
 }
 
 struct KeywordResearchWorkspaceView: View {
-    @Environment(\.dismiss) private var dismiss
-
     private let factory: KeywordResearchModelFactory
     private let storefronts: [BundledStorefront]
     private let detailModelCache: KeywordResearchProjectDetailModelCache
@@ -63,11 +61,6 @@ struct KeywordResearchWorkspaceView: View {
                 .disabled(deletingProjectGeneration != nil)
         }
         .navigationTitle("Keyword Research")
-        .frame(minWidth: 900, idealHeight: 620)
-        .presentationSizing(.fitted)
-        .interactiveDismissDisabled(
-            deletingProjectGeneration != nil || detailBlocksDismissal
-        )
         .task {
             guard projectsModel.loadState == .idle else { return }
             await projectsModel.reload()
@@ -165,14 +158,6 @@ struct KeywordResearchWorkspaceView: View {
                     .help("Project Actions")
                     .disabled(projectsModel.mutationState.isRunning)
                 }
-
-                Button("Close Keyword Research", systemImage: "xmark") {
-                    dismiss()
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .keyboardShortcut(.cancelAction)
-                .help("Close Keyword Research")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
