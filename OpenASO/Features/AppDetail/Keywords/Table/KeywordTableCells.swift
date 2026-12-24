@@ -219,11 +219,8 @@ struct KeywordTrendCell: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: 46, alignment: .trailing)
 
-            KeywordTrendSparklineView(
-                checks: row.trendSnapshots.map { CheckedRank(rank: $0.rank, source: $0.source) },
-                color: row.trendColor
-            )
-            .frame(width: 58, height: 22)
+            KeywordTrendSparklineView(row: row)
+                .frame(width: 58, height: 22)
         }
         .padding(.vertical, 3)
     }

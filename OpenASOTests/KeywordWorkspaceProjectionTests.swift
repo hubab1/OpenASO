@@ -168,15 +168,13 @@ struct KeywordWorkspacePageTests {
     }
 
     @Test
-    func chartShowsTheTenBestKeywordsUntilOthersAreChosen() {
+    func chartShowsTheKeywordsThatMovedMostUntilOthersAreChosen() {
         let rows = (1...14).map { index in
             makeKeywordRow("keyword \(index)", ranks: index == 14 ? [] : [40, 1 + index / 2], popularity: index)
         }
-        let best = makePage(rows)
-        #expect(best.chartSelection.placesByKeyword.count == 10)
-        #expect(best.chart?.lines.count == 10)
-        // Two keywords share rank 6 and only one of them fits: the popular one.
-        #expect(Set(best.chartSelection.placesByKeyword.keys) == Set((rows[0...8] + [rows[10]]).map { ExactText($0.id) }))
+        let first = makePage(rows)
+        #expect(first.chart?.lines.map(\.keyword) == (1...5).map { "keyword \($0)" })
+        #expect(first.chart?.lines.map(\.place) == [0, 1, 2, 3, 4])
 
         var options = KeywordWorkspaceOptions()
         options.chartSelection = KeywordChartSelection(places: [rows[12].id, "", rows[2].id])
@@ -219,9 +217,22 @@ struct KeywordWorkspacePageTests {
     }
 
     @Test
+    func aSearchHidesLinesButKeepsTheOtherColours() {
+        let rows = [
+            makeKeywordRow("budget", ranks: [30, 1]), makeKeywordRow("savings", ranks: [30, 2]),
+            makeKeywordRow("budget planner", ranks: [30, 3])
+        ]
+        var options = KeywordWorkspaceOptions()
+        options.searchText = "budget"
+        let page = makePage(rows, options: options)
+        #expect(page.chart?.lines.map(\.keyword) == ["budget", "budget planner"])
+        #expect(page.chart?.lines.map(\.place) == [0, 2])
+    }
+
+    /// A CSV file can bring any number.
+    @Test
     func extremePopularityOnlyDecidesTheOrder() {
-        // A CSV file can bring any number.
-        let popularities = [Int.min, .max] + Array(1...9)
+        let popularities = [Int.min, .max] + Array(1...4)
         let rows = popularities.map { makeKeywordRow("keyword \($0)", ranks: [1], popularity: $0) }
         #expect(Set(makePage(rows).chartSelection.placesByKeyword.keys) == Set(rows.dropFirst().map { ExactText($0.id) }))
     }
@@ -260,90 +271,5 @@ struct KeywordWorkspacePageTests {
         _ rows: [KeywordWorkspaceRow], options: KeywordWorkspaceOptions = .init()
     ) -> KeywordWorkspacePage {
         KeywordWorkspacePage(RangedKeywords(rows, since: nil, sortOrder: options.sortOrder), options: options)
-    }
-}
-
-struct KeywordRankingChartTests {
-    private let calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        return calendar
-    }()
-
-    @Test
-    func aLineHasTheLastRankOfEachDayAndStaysLevelUntilToday() throws {
-        let morning = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 1, hour: 8)))
-        let chart = KeywordRankingChart(
-            series: [KeywordRankingChartSeries(keyword: "budget", points: [
-                .init(date: morning, rank: 9),
-                .init(date: morning.addingTimeInterval(3_600), rank: 7),
-                .init(date: morning.addingTimeInterval(86_400), rank: 4)
-            ])],
-            now: morning.addingTimeInterval(4 * 86_400),
-            calendar: calendar
-        )
-
-        let line = try #require(chart.lines.first)
-        #expect(line.points.map(\.rank) == [7, 4, 4])
-        #expect(line.points.map { calendar.component(.day, from: $0.date) } == [1, 2, 5])
-        #expect(line.points.allSatisfy { $0.date == calendar.startOfDay(for: $0.date) })
-        #expect(chart.ranks == 3...8)
-        #expect(chart.rankTicks == [4, 6, 7])
-        #expect(line.platform == nil)
-    }
-
-    @Test
-    func aSingleRankStillGetsADateRange() throws {
-        let today = calendar.startOfDay(for: Date(timeIntervalSince1970: 2_000_000_000))
-        let chart = KeywordRankingChart(
-            series: [.init(keyword: "budget", points: [.init(date: today, rank: 1)])], now: today, calendar: calendar
-        )
-        #expect(chart.dates.lowerBound == today)
-        #expect(chart.dates.upperBound > today)
-        #expect(chart.lines.first?.points.count == 1)
-    }
-
-    @Test
-    func longPeriodsGetFewDateLines() throws {
-        let now = Date(timeIntervalSince1970: 2_000_000_000)
-        for days in [1, 3, 7, 10, 30, 90, 200, 400, 1_500, 4_000] {
-            let start = now.addingTimeInterval(TimeInterval(-days) * 86_400)
-            let chart = KeywordRankingChart(
-                series: [.init(keyword: "budget", points: [.init(date: start, rank: 3), .init(date: now, rank: 8)])],
-                now: now, calendar: calendar
-            )
-            #expect((1...12).contains(chart.dateTicks.count), "\(days) days")
-            #expect(chart.dateTicks.allSatisfy { chart.dates.contains($0.date) })
-        }
-    }
-
-    @Test(arguments: [
-        (6, ["2026-03-01", "2026-03-03", "2026-03-05", "2026-03-07"]),
-        (45, ["2026-03-01", "2026-03-15", "2026-03-29", "2026-04-12"]),
-        (300, ["2026-03-01", "2026-06-01", "2026-09-01", "2026-12-01"]),
-        (400, ["2026-03-01", "2026-06-01", "2026-09-01", "2026-12-01", "2027-03-01"]),
-        (1_500, ["2027-01-01", "2028-01-01", "2029-01-01", "2030-01-01"]),
-        (5_000, ["2028-01-01", "2030-01-01", "2032-01-01", "2034-01-01", "2036-01-01", "2038-01-01"])
-    ])
-    func dateLinesAreWholeDaysWeeksMonthsOrYears(days: Int, expected: [String]) throws {
-        let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 1)))
-        let now = try #require(calendar.date(byAdding: .day, value: days, to: start))
-        let chart = KeywordRankingChart(
-            series: [.init(keyword: "budget", points: [.init(date: start, rank: 3), .init(date: now, rank: 8)])],
-            now: now, calendar: calendar
-        )
-
-        #expect(chart.dateTicks.map { $0.date.formatted(.iso8601.year().month().day()) } == expected)
-        // Months only need their year when there is more than one.
-        let labelsHaveNumbers = chart.dateTicks.map { $0.label.contains(where: \.isNumber) }
-        #expect(labelsHaveNumbers.allSatisfy { $0 == (days != 300) })
-    }
-
-    @Test
-    func keywordsWithoutARankAreLeftOut() {
-        let chart = KeywordRankingChart(series: [.init(keyword: "budget", points: [])])
-        #expect(chart.lines.isEmpty)
-        #expect(chart.dateTicks.isEmpty)
-        #expect(chart.rankTicks.isEmpty)
     }
 }

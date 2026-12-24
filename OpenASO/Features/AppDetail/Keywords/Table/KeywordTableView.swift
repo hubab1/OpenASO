@@ -4,6 +4,7 @@ import SwiftUI
 /// The keyword table with everything a person can do in it.
 struct KeywordTableView: View {
     @Environment(AppServices.self) private var services
+    @Environment(AppDetailOptions.self) private var options: AppDetailOptions?
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openSettings) private var openSettings
 
@@ -59,9 +60,11 @@ struct KeywordTableView: View {
             case .rankedApps(let row):
                 KeywordRankingListSheet(row: row, trackedAppStoreID: workspace.appStoreID)
             case .history(let row):
-                KeywordRankingHistorySheet(row: row)
+                KeywordRankingHistorySheet(row: row, period: options?.keywordState.period ?? .last30Days)
             case .notes(let row):
-                KeywordNotesSheet(row: row) { saveNotes($0, of: row) }
+                KeywordNotesSheet(row: row) { notes in
+                    try await services.keywordWorkspaces.setNotes(notes, of: row.track)
+                }
             }
         }
         .confirmationDialog(
@@ -213,12 +216,6 @@ struct KeywordTableView: View {
             let copies = keywords.map { Self.copy(of: $0, storefront: storefront) }
             let added = try await services.keywordWorkspaces.add(copies, toApp: workspace.appStoreID)
             if !added.isEmpty { table.selection = Set(added.map(\.id)) }
-        }
-    }
-
-    private func saveNotes(_ notes: String, of keyword: KeywordWorkspaceRow) {
-        run {
-            try await services.keywordWorkspaces.setNotes(notes, of: keyword.track)
         }
     }
 

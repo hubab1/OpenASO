@@ -44,14 +44,36 @@ struct KeywordChartSelection: Equatable {
 }
 
 extension KeywordChartSelection {
-    /// What the chart shows before anyone chose keywords: the ten best ranked
-    /// ones. Equal ranks go by popularity and then keep the order of `rows`,
-    /// which is alphabetical.
-    init(initialFor rows: [KeywordWorkspaceRow]) {
-        let candidates = rows.indices.filter { !rows[$0].trendPoints.isEmpty }.map { index in
-            (rank: rows[index].positionSortValue, popularity: rows[index].popularitySortValue, index: index)
+    private static let initialCount = 5
+
+    /// What the chart shows before anyone chose keywords: the five that moved
+    /// most, because the ones that stay where they are need no attention.
+    /// - Parameters:
+    ///   - rows: All keywords of the country, best rank first. A filter must not
+    ///     change them, otherwise the lines get other colours.
+    ///   - visibleRows: The keywords in the table. They only count when a filter
+    ///     hides everything that the chart would show.
+    init(initialFor rows: [KeywordWorkspaceRow], visible visibleRows: [KeywordWorkspaceRow]? = nil) {
+        self.init(places: Self.mostMoved(in: rows))
+        if let visibleRows, !visibleRows.contains(where: { place(of: $0.id) != nil }) {
+            self = Self(places: Self.mostMoved(in: visibleRows))
         }
-        let best = candidates.sorted { ($0.rank, $1.popularity, $0.index) < ($1.rank, $0.popularity, $1.index) }
-        self.init(places: best.prefix(10).map { rows[$0.index].id })
+    }
+
+    /// The IDs in the order of `rows`, so that the first colours belong to the
+    /// best ranks. Equal moves go by rank, popularity and then the order of `rows`.
+    private static func mostMoved(in rows: [KeywordWorkspaceRow]) -> [String] {
+        let candidates = rows.indices.filter { !rows[$0].trendPoints.isEmpty }.map { index in
+            let row = rows[index]
+            // A keyword that dropped out or came in moved further than any number
+            // tells. One with a single check comes after those that stayed.
+            let distance = row.movement.map { abs($0.sortValue) } ?? -1
+            return (distance: distance, rank: row.positionSortValue, popularity: row.popularitySortValue, index: index)
+        }
+        // Files could bring any number, so that not every popularity has a negative one.
+        let sorted = candidates.sorted {
+            ($1.distance, $0.rank, $1.popularity, $0.index) < ($0.distance, $1.rank, $0.popularity, $1.index)
+        }
+        return sorted.prefix(initialCount).map(\.index).sorted().map { rows[$0].id }
     }
 }

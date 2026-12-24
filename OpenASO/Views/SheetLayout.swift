@@ -37,37 +37,49 @@ struct KeywordSheetHeader<Accessory: View>: View {
     private let keyword: String
     private let country: String
     private let platform: AppPlatform
+    private let checkedAt: Date?
     private let accessory: Accessory
 
-    /// - Parameter country: The code of the country, such as "us".
+    /// - Parameters:
+    ///   - country: The code of the country, such as "us".
+    ///   - checkedAt: The last check, for a sheet that shows its results.
     init(
-        _ title: String, keyword: String, country: String, platform: AppPlatform,
+        _ title: String, keyword: String, country: String, platform: AppPlatform, checkedAt: Date? = nil,
         @ViewBuilder accessory: () -> Accessory = { EmptyView() }
     ) {
         self.title = title
         self.keyword = keyword
         self.country = country
         self.platform = platform
+        self.checkedAt = checkedAt
         self.accessory = accessory()
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(title)
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 12) {
-                    Text(keyword)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                        .textSelection(.enabled)
-                    CountryLabel(code: country)
-                    Label(platform.displayName, systemImage: platform.systemImage)
+                Spacer(minLength: 0)
+                accessory
+            }
+            HStack(spacing: 12) {
+                Text(keyword)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+                    .help(keyword)
+                CountryLabel(code: country)
+                    .fixedSize()
+                Label(platform.displayName, systemImage: platform.systemImage)
+                    .fixedSize()
+                if let checkedAt {
+                    CheckedAgeText(date: checkedAt)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
                 }
             }
-            Spacer(minLength: 0)
-            accessory
         }
     }
 }

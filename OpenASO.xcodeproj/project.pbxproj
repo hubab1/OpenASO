@@ -236,7 +236,6 @@
 		A20000000000000000000004 /* KeywordTableSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* KeywordTableSupport.swift */; };
 		A20000000000000000000005 /* KeywordTablePreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* KeywordTablePreviews.swift */; };
 		A20000000000000000000007 /* KeywordRankingHistorySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* KeywordRankingHistorySheet.swift */; };
-		A20000000000000000000008 /* KeywordRankingHistoryProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* KeywordRankingHistoryProjection.swift */; };
 		A2000000000000000000000A /* KeywordRankingHistoryChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001A /* KeywordRankingHistoryChartView.swift */; };
 		A2000000000000000000000B /* KeywordRankingHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001B /* KeywordRankingHistoryTests.swift */; };
 		B70000000000000000000001 /* AddKeywordsStorefrontProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000011 /* AddKeywordsStorefrontProjection.swift */; };
@@ -571,14 +570,37 @@
 		43288CE63E5B6D43BAB26BD7 /* KeywordFailedCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F503DE1361ED94E26D77E10 /* KeywordFailedCheck.swift */; };
 		8C7D09573A3EE49CA900312F /* KeywordWorkspaceState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D74EE21AC35741A86408402 /* KeywordWorkspaceState.swift */; };
 		6306B91EE544C4CAB37954BD /* KeywordFilterTag.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B11A083BB7D809D68CBC787 /* KeywordFilterTag.swift */; };
+		1522D01EE7EECBB471C5259E /* KeywordRankingChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EA61A799900AF4C32A10A99 /* KeywordRankingChart.swift */; };
 		3FB7693C91E6C5F9D2104A31 /* RankTrendLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90FB47E279F9CB5AFD30297F /* RankTrendLine.swift */; };
 		56B87E098C21F7B6744307C6 /* KeywordFigureGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F4C92A0BE1B9F4828C4D96C /* KeywordFigureGroups.swift */; };
+		CEA4EB4369FD97AB67DEA54E /* KeywordRankingChartLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 492602D71C0B7A4C498DC278 /* KeywordRankingChartLines.swift */; };
+		4638D6ACF219FAA91BC8C354 /* KeywordRankingChartLegend.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8874F0EABEEED41676291737 /* KeywordRankingChartLegend.swift */; };
+		6536456745575DF9B9772483 /* KeywordRankingChartPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 359E6B9831FFAD52774A84D8 /* KeywordRankingChartPreviews.swift */; };
+		8010DE5E94E3F23CB5F2EDB7 /* KeywordRankingChartGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E9586A034B856DFD9EAB281 /* KeywordRankingChartGeometry.swift */; };
+		1BDA11B038A2DCB4ECF8D90F /* LineEndLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B4CD5A6C70FA06C50BEE095 /* LineEndLabel.swift */; };
+		5D1D44CDF2CC057ACE233188 /* KeywordRankingChartCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61B450A52863073187A6DA14 /* KeywordRankingChartCard.swift */; };
+		436616BA17BD0E22969749FC /* RankLinePath.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF2017828D84E3D34A45DD45 /* RankLinePath.swift */; };
+		86E315CE7500F816F84A1A4F /* KeywordRankingChartPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA4EA67D0ED1B38CD98ADA3F /* KeywordRankingChartPalette.swift */; };
+		9C8B417F0B8EF869A7EC53BA /* KeywordRankingChartPointer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5F6F12C3CF9772B7DFD8727 /* KeywordRankingChartPointer.swift */; };
+		B47BC1E36DDED48BD63350AA /* RankText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18699243053109EF2D7C9096 /* RankText.swift */; };
+		C9A79B1EB03826A187B2D962 /* RankScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E06FC18E59B91ED5A3FABFE /* RankScale.swift */; };
+		09B3EAAA99BBDF090CC44BCA /* KeywordRankingHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97576DFF69E31C6ED5F004A5 /* KeywordRankingHistory.swift */; };
 		98C6CDD696E8C6847666A46E /* FlowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A2F7E26A0AE69B81C05E47 /* FlowLayout.swift */; };
 		85197BE219C7A6221EFDCE6C /* NumberField.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E37C0C21CBAD2DCB82E9CE /* NumberField.swift */; };
+		D33812D32480AB5A1B294825 /* HistoryTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA62BC40B7F486F3B096C1F9 /* HistoryTimeline.swift */; };
+		50EAE0A7A6E749198E47FFC6 /* KeywordRankingChartPaletteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE90C4364B00532FEE743775 /* KeywordRankingChartPaletteTests.swift */; };
+		845843E06E901B03FE7EB63A /* LineEndLabelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6438F5274455C81105F2D289 /* LineEndLabelTests.swift */; };
+		8E619309B8332014A94D99F1 /* RankLinePathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D7BA074D94BFFB6A3B144AA /* RankLinePathTests.swift */; };
+		DCE1D9D7DB5DFAAD97FCEBB7 /* RankScaleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0E7E10760F04AE58430E987 /* RankScaleTests.swift */; };
 		F1C0029EFC25A49DB738244B /* RankTrendLineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44C05D87101F8F31B6337035 /* RankTrendLineTests.swift */; };
 		06150BA43BFA8F7937042177 /* KeywordFilterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50178481C03BF8F18D815340 /* KeywordFilterTests.swift */; };
+		4813D4C31AC97347D17514B9 /* HistoryTimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF73EB3EBF33C347BEDA806D /* HistoryTimelineTests.swift */; };
+		2991C64924734B601B919BE7 /* KeywordRankingChartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8343D22CB7675FD1FBDC1150 /* KeywordRankingChartTests.swift */; };
 		E374D0AA7B25304E6E5E0CA8 /* KeywordFiguresTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C67D7824402F990438A5DD0 /* KeywordFiguresTests.swift */; };
+		8F0CC6DE430DE6359B63CCC4 /* KeywordTrendSparklineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE17E2265FAA63DC326C1AB4 /* KeywordTrendSparklineTests.swift */; };
+		517157E2597B75DD20380F25 /* KeywordRankingChartGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CAA6D1D999D9628DE4FBD04 /* KeywordRankingChartGeometryTests.swift */; };
 		D8A3683A782FE6B850780292 /* AppDetailMessageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DA9A44E28375A9C32606E39 /* AppDetailMessageTests.swift */; };
+		E2DF28A16D737F4A00E5B830 /* RankChartTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD3EFC5A95BF7E2AFD50B988 /* RankChartTestSupport.swift */; };
 		C1F255354F076E35ED61373B /* NumberFieldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 047CC5D0D86AB50DBC0C9F2D /* NumberFieldTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -776,7 +798,6 @@
 		A20000000000000000000014 /* KeywordTableSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordTableSupport.swift; sourceTree = "<group>"; };
 		A20000000000000000000015 /* KeywordTablePreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordTablePreviews.swift; sourceTree = "<group>"; };
 		A20000000000000000000017 /* KeywordRankingHistorySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHistorySheet.swift; sourceTree = "<group>"; };
-		A20000000000000000000018 /* KeywordRankingHistoryProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHistoryProjection.swift; sourceTree = "<group>"; };
 		A2000000000000000000001A /* KeywordRankingHistoryChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHistoryChartView.swift; sourceTree = "<group>"; };
 		A2000000000000000000001B /* KeywordRankingHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHistoryTests.swift; sourceTree = "<group>"; };
 		B70000000000000000000011 /* AddKeywordsStorefrontProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddKeywordsStorefrontProjection.swift; sourceTree = "<group>"; };
@@ -1070,14 +1091,37 @@
 		9F503DE1361ED94E26D77E10 /* KeywordFailedCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordFailedCheck.swift; sourceTree = "<group>"; };
 		2D74EE21AC35741A86408402 /* KeywordWorkspaceState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordWorkspaceState.swift; sourceTree = "<group>"; };
 		1B11A083BB7D809D68CBC787 /* KeywordFilterTag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordFilterTag.swift; sourceTree = "<group>"; };
+		4EA61A799900AF4C32A10A99 /* KeywordRankingChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChart.swift; sourceTree = "<group>"; };
 		90FB47E279F9CB5AFD30297F /* RankTrendLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankTrendLine.swift; sourceTree = "<group>"; };
 		6F4C92A0BE1B9F4828C4D96C /* KeywordFigureGroups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordFigureGroups.swift; sourceTree = "<group>"; };
+		492602D71C0B7A4C498DC278 /* KeywordRankingChartLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartLines.swift; sourceTree = "<group>"; };
+		8874F0EABEEED41676291737 /* KeywordRankingChartLegend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartLegend.swift; sourceTree = "<group>"; };
+		359E6B9831FFAD52774A84D8 /* KeywordRankingChartPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartPreviews.swift; sourceTree = "<group>"; };
+		9E9586A034B856DFD9EAB281 /* KeywordRankingChartGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartGeometry.swift; sourceTree = "<group>"; };
+		1B4CD5A6C70FA06C50BEE095 /* LineEndLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineEndLabel.swift; sourceTree = "<group>"; };
+		61B450A52863073187A6DA14 /* KeywordRankingChartCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartCard.swift; sourceTree = "<group>"; };
+		FF2017828D84E3D34A45DD45 /* RankLinePath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankLinePath.swift; sourceTree = "<group>"; };
+		CA4EA67D0ED1B38CD98ADA3F /* KeywordRankingChartPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartPalette.swift; sourceTree = "<group>"; };
+		A5F6F12C3CF9772B7DFD8727 /* KeywordRankingChartPointer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartPointer.swift; sourceTree = "<group>"; };
+		18699243053109EF2D7C9096 /* RankText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankText.swift; sourceTree = "<group>"; };
+		3E06FC18E59B91ED5A3FABFE /* RankScale.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankScale.swift; sourceTree = "<group>"; };
+		97576DFF69E31C6ED5F004A5 /* KeywordRankingHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHistory.swift; sourceTree = "<group>"; };
 		D2A2F7E26A0AE69B81C05E47 /* FlowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowLayout.swift; sourceTree = "<group>"; };
 		B7E37C0C21CBAD2DCB82E9CE /* NumberField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NumberField.swift; sourceTree = "<group>"; };
+		AA62BC40B7F486F3B096C1F9 /* HistoryTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTimeline.swift; sourceTree = "<group>"; };
+		FE90C4364B00532FEE743775 /* KeywordRankingChartPaletteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartPaletteTests.swift; sourceTree = "<group>"; };
+		6438F5274455C81105F2D289 /* LineEndLabelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineEndLabelTests.swift; sourceTree = "<group>"; };
+		1D7BA074D94BFFB6A3B144AA /* RankLinePathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankLinePathTests.swift; sourceTree = "<group>"; };
+		C0E7E10760F04AE58430E987 /* RankScaleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankScaleTests.swift; sourceTree = "<group>"; };
 		44C05D87101F8F31B6337035 /* RankTrendLineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankTrendLineTests.swift; sourceTree = "<group>"; };
 		50178481C03BF8F18D815340 /* KeywordFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordFilterTests.swift; sourceTree = "<group>"; };
+		BF73EB3EBF33C347BEDA806D /* HistoryTimelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTimelineTests.swift; sourceTree = "<group>"; };
+		8343D22CB7675FD1FBDC1150 /* KeywordRankingChartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartTests.swift; sourceTree = "<group>"; };
 		0C67D7824402F990438A5DD0 /* KeywordFiguresTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordFiguresTests.swift; sourceTree = "<group>"; };
+		CE17E2265FAA63DC326C1AB4 /* KeywordTrendSparklineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordTrendSparklineTests.swift; sourceTree = "<group>"; };
+		7CAA6D1D999D9628DE4FBD04 /* KeywordRankingChartGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChartGeometryTests.swift; sourceTree = "<group>"; };
 		8DA9A44E28375A9C32606E39 /* AppDetailMessageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDetailMessageTests.swift; sourceTree = "<group>"; };
+		AD3EFC5A95BF7E2AFD50B988 /* RankChartTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankChartTestSupport.swift; sourceTree = "<group>"; };
 		047CC5D0D86AB50DBC0C9F2D /* NumberFieldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NumberFieldTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -1136,6 +1180,7 @@
 				62DB14EA5A27688F01ED7BC8 /* Eventually.swift */,
 				17F99FD79BCEB4A9E243D4D9 /* ExactAverageRatingTests.swift */,
 				B45BEE7240A82C57EBE3A91F /* HeadlessRefreshResearchTests.swift */,
+				BF73EB3EBF33C347BEDA806D /* HistoryTimelineTests.swift */,
 				CF908E2C054F7B01495B8F80 /* JoinedRankingStorageTests.swift */,
 				503A5FE66C2B312243EAF2AB /* KeywordChartSelectionTests.swift */,
 				0C67D7824402F990438A5DD0 /* KeywordFiguresTests.swift */,
@@ -1143,6 +1188,9 @@
 				50178481C03BF8F18D815340 /* KeywordFilterTests.swift */,
 				BFEE034C20E7CA7651A9DF9A /* KeywordMovementTests.swift */,
 				DC4765A1F51142660C1BAE02 /* KeywordRankingAppsModelTests.swift */,
+				7CAA6D1D999D9628DE4FBD04 /* KeywordRankingChartGeometryTests.swift */,
+				FE90C4364B00532FEE743775 /* KeywordRankingChartPaletteTests.swift */,
+				8343D22CB7675FD1FBDC1150 /* KeywordRankingChartTests.swift */,
 				836B8A33369749FB2080221B /* KeywordRankingCheckServiceTests.swift */,
 				1997C3154EF645CEC7A65AB7 /* KeywordRankingChecksModelTests.swift */,
 				E201F9B9CA1D596CCC38168E /* KeywordRankingColumnTests.swift */,
@@ -1162,6 +1210,8 @@
 				1F49F15AB5E8565ECA89C838 /* KeywordResearchRefresherTests.swift */,
 				F82A8C45F361361BBB48ECB8 /* KeywordResearchRefreshFailureTests.swift */,
 				B474A8C291335AEF405B1647 /* KeywordResearchResultsTests.swift */,
+				CE17E2265FAA63DC326C1AB4 /* KeywordTrendSparklineTests.swift */,
+				6438F5274455C81105F2D289 /* LineEndLabelTests.swift */,
 				9E0DB4FF4AD3931F7D8BEE0C /* MissingLastComparatorTests.swift */,
 				D94AC19A42AB3C50E6426236 /* NewRatingsTests.swift */,
 				047CC5D0D86AB50DBC0C9F2D /* NumberFieldTests.swift */,
@@ -1176,9 +1226,12 @@
 				D02000000000000000000003 /* PersistenceMigrationTests.swift */,
 				1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */,
 				6E28A99F97B4755362AFD3B7 /* RankChangeTests.swift */,
+				AD3EFC5A95BF7E2AFD50B988 /* RankChartTestSupport.swift */,
 				6FF59A8BDC164492E52861CA /* RankedAppTrackerTests.swift */,
 				C245430D45212703DC8151B2 /* RankingSourceTests.swift */,
 				64BF8CE486030BB89261B3C2 /* PrivateKeyFileTests.swift */,
+				1D7BA074D94BFFB6A3B144AA /* RankLinePathTests.swift */,
+				C0E7E10760F04AE58430E987 /* RankScaleTests.swift */,
 				44C05D87101F8F31B6337035 /* RankTrendLineTests.swift */,
 				D02000000000000000000007 /* ReleasedV1StoreFixture.swift */,
 				D77BC4C40000000000000011 /* ExactV4StoreFixtureTests.swift */,
@@ -1462,6 +1515,7 @@
 				7B78004DD2894064953A9C94 /* KeywordRankingEmptyState.swift */,
 				45F38917ABFC358523D635C2 /* KeywordRankingFooter.swift */,
 				F924E4C1D080FBBD77F837A7 /* KeywordRankingHeader.swift */,
+				97576DFF69E31C6ED5F004A5 /* KeywordRankingHistory.swift */,
 				3C6F7C8D79253DDE066C0E12 /* KeywordRankingInfoRefresh.swift */,
 				246737A23B0022E34C2949BA /* KeywordRankingMessages.swift */,
 				850702AEC383ADD8709016FC /* KeywordRankingPriceCell.swift */,
@@ -1479,7 +1533,6 @@
 				A20000000000000000000012 /* KeywordNotesSheet.swift */,
 				A20000000000000000000017 /* KeywordRankingHistorySheet.swift */,
 				A2000000000000000000001A /* KeywordRankingHistoryChartView.swift */,
-				A20000000000000000000018 /* KeywordRankingHistoryProjection.swift */,
 				B70000000000000000000014 /* KeywordRankingListDataSource.swift */,
 				B70000000000000000000013 /* KeywordRankingListLoader.swift */,
 				B70000000000000000000018 /* KeywordRankingListModel.swift */,
@@ -1526,6 +1579,7 @@
 				51923C26EB7F1C6C8C7C9A3C /* DelayedProgressView.swift */,
 				02CAE0E835241013015AD466 /* DevicePicker.swift */,
 				0DC9EC0C5F4313A9A4DEF5E0 /* FormField.swift */,
+				AA62BC40B7F486F3B096C1F9 /* HistoryTimeline.swift */,
 				12E86A795CD540241D4E885A /* KeywordListEditor.swift */,
 				FB554A3089C92700F1487570 /* MessageRow.swift */,
 				B7E37C0C21CBAD2DCB82E9CE /* NumberField.swift */,
@@ -1602,9 +1656,21 @@
 			isa = PBXGroup;
 			children = (
 				6F4C92A0BE1B9F4828C4D96C /* KeywordFigureGroups.swift */,
+				4EA61A799900AF4C32A10A99 /* KeywordRankingChart.swift */,
+				61B450A52863073187A6DA14 /* KeywordRankingChartCard.swift */,
+				9E9586A034B856DFD9EAB281 /* KeywordRankingChartGeometry.swift */,
+				8874F0EABEEED41676291737 /* KeywordRankingChartLegend.swift */,
+				492602D71C0B7A4C498DC278 /* KeywordRankingChartLines.swift */,
+				CA4EA67D0ED1B38CD98ADA3F /* KeywordRankingChartPalette.swift */,
+				A5F6F12C3CF9772B7DFD8727 /* KeywordRankingChartPointer.swift */,
+				359E6B9831FFAD52774A84D8 /* KeywordRankingChartPreviews.swift */,
 				A08A2D05F81C49F4A34FB388 /* KeywordTrendSparklineView.swift */,
 				A0D71B4C0000000000000018 /* KeywordRankingChartView.swift */,
 				B6674E2C33754B30A5FFC7FC /* KeywordWorkspaceHeader.swift */,
+				1B4CD5A6C70FA06C50BEE095 /* LineEndLabel.swift */,
+				FF2017828D84E3D34A45DD45 /* RankLinePath.swift */,
+				3E06FC18E59B91ED5A3FABFE /* RankScale.swift */,
+				18699243053109EF2D7C9096 /* RankText.swift */,
 				90FB47E279F9CB5AFD30297F /* RankTrendLine.swift */,
 			);
 			path = Insights;
@@ -1968,10 +2034,24 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D33812D32480AB5A1B294825 /* HistoryTimeline.swift in Sources */,
 				85197BE219C7A6221EFDCE6C /* NumberField.swift in Sources */,
 				98C6CDD696E8C6847666A46E /* FlowLayout.swift in Sources */,
+				09B3EAAA99BBDF090CC44BCA /* KeywordRankingHistory.swift in Sources */,
+				C9A79B1EB03826A187B2D962 /* RankScale.swift in Sources */,
+				B47BC1E36DDED48BD63350AA /* RankText.swift in Sources */,
+				9C8B417F0B8EF869A7EC53BA /* KeywordRankingChartPointer.swift in Sources */,
+				86E315CE7500F816F84A1A4F /* KeywordRankingChartPalette.swift in Sources */,
+				436616BA17BD0E22969749FC /* RankLinePath.swift in Sources */,
+				5D1D44CDF2CC057ACE233188 /* KeywordRankingChartCard.swift in Sources */,
+				1BDA11B038A2DCB4ECF8D90F /* LineEndLabel.swift in Sources */,
+				8010DE5E94E3F23CB5F2EDB7 /* KeywordRankingChartGeometry.swift in Sources */,
+				6536456745575DF9B9772483 /* KeywordRankingChartPreviews.swift in Sources */,
+				4638D6ACF219FAA91BC8C354 /* KeywordRankingChartLegend.swift in Sources */,
+				CEA4EB4369FD97AB67DEA54E /* KeywordRankingChartLines.swift in Sources */,
 				56B87E098C21F7B6744307C6 /* KeywordFigureGroups.swift in Sources */,
 				3FB7693C91E6C5F9D2104A31 /* RankTrendLine.swift in Sources */,
+				1522D01EE7EECBB471C5259E /* KeywordRankingChart.swift in Sources */,
 				6306B91EE544C4CAB37954BD /* KeywordFilterTag.swift in Sources */,
 				8C7D09573A3EE49CA900312F /* KeywordWorkspaceState.swift in Sources */,
 				43288CE63E5B6D43BAB26BD7 /* KeywordFailedCheck.swift in Sources */,
@@ -2229,7 +2309,6 @@
 				A20000000000000000000002 /* KeywordNotesSheet.swift in Sources */,
 				A20000000000000000000007 /* KeywordRankingHistorySheet.swift in Sources */,
 				A2000000000000000000000A /* KeywordRankingHistoryChartView.swift in Sources */,
-				A20000000000000000000008 /* KeywordRankingHistoryProjection.swift in Sources */,
 				B70000000000000000000004 /* KeywordRankingListDataSource.swift in Sources */,
 				B70000000000000000000003 /* KeywordRankingListLoader.swift in Sources */,
 				B70000000000000000000008 /* KeywordRankingListModel.swift in Sources */,
@@ -2319,10 +2398,19 @@
 			buildActionMask = 2147483647;
 			files = (
 				C1F255354F076E35ED61373B /* NumberFieldTests.swift in Sources */,
+				E2DF28A16D737F4A00E5B830 /* RankChartTestSupport.swift in Sources */,
 				D8A3683A782FE6B850780292 /* AppDetailMessageTests.swift in Sources */,
+				517157E2597B75DD20380F25 /* KeywordRankingChartGeometryTests.swift in Sources */,
+				8F0CC6DE430DE6359B63CCC4 /* KeywordTrendSparklineTests.swift in Sources */,
 				E374D0AA7B25304E6E5E0CA8 /* KeywordFiguresTests.swift in Sources */,
+				2991C64924734B601B919BE7 /* KeywordRankingChartTests.swift in Sources */,
+				4813D4C31AC97347D17514B9 /* HistoryTimelineTests.swift in Sources */,
 				06150BA43BFA8F7937042177 /* KeywordFilterTests.swift in Sources */,
 				F1C0029EFC25A49DB738244B /* RankTrendLineTests.swift in Sources */,
+				DCE1D9D7DB5DFAAD97FCEBB7 /* RankScaleTests.swift in Sources */,
+				8E619309B8332014A94D99F1 /* RankLinePathTests.swift in Sources */,
+				845843E06E901B03FE7EB63A /* LineEndLabelTests.swift in Sources */,
+				50EAE0A7A6E749198E47FFC6 /* KeywordRankingChartPaletteTests.swift in Sources */,
 				68E06D71BFA36C472DCD2CB5 /* KeywordResearchProjectSettingsTests.swift in Sources */,
 				96B971D8024D1C9FF03435D3 /* KeywordResearchProjectFormTests.swift in Sources */,
 				6BE3C4FE09BCCA67FD93D5E3 /* HeadlessRefreshResearchTests.swift in Sources */,

@@ -21,6 +21,14 @@ struct HistoryChartAxes {
         context.resolve(Text(text).font(.subheadline).foregroundStyle(.secondary))
     }
 
+    /// The width of a label, for charts that arrange everything before they draw.
+    static func width(
+        of text: String, style: NSFont.TextStyle = .subheadline, weight: NSFont.Weight = .regular
+    ) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: style).pointSize, weight: weight)
+        return (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+    }
+
     func drawValueLine(at y: CGFloat, in context: GraphicsContext) {
         var line = Path()
         line.move(to: CGPoint(x: plot.minX, y: y))
@@ -67,7 +75,8 @@ extension Path {
 struct HistoryChartDescriptor: AXChartDescriptorRepresentable {
     struct Line {
         let name: String
-        let points: [(date: Date, value: Double)]
+        /// Nil for a check that found no value.
+        let points: [(date: Date, value: Double?)]
     }
 
     let title: String
@@ -78,6 +87,10 @@ struct HistoryChartDescriptor: AXChartDescriptorRepresentable {
     let valueTicks: [Double]
     let describeValue: (Double) -> String
     let lines: [Line]
+    /// One sentence about the whole chart.
+    var summary: String?
+    /// Read for a point without a value.
+    var missingValueText: String?
 
     func makeChartDescriptor() -> AXChartDescriptor {
         let dateAxis = AXNumericDataAxisDescriptor(
@@ -95,16 +108,22 @@ struct HistoryChartDescriptor: AXChartDescriptorRepresentable {
             AXDataSeriesDescriptor(
                 name: line.name,
                 isContinuous: true,
-                dataPoints: line.points.map { .init(x: $0.date.timeIntervalSinceReferenceDate, y: $0.value) }
+                dataPoints: line.points.map { point in
+                    .init(
+                        x: point.date.timeIntervalSinceReferenceDate, y: point.value,
+                        label: point.value == nil ? missingValueText : nil
+                    )
+                }
             )
         }
         return AXChartDescriptor(
-            title: title, summary: nil, xAxis: dateAxis, yAxis: valueAxis, additionalAxes: [], series: series
+            title: title, summary: summary, xAxis: dateAxis, yAxis: valueAxis, additionalAxes: [], series: series
         )
     }
 
     func updateChartDescriptor(_ descriptor: AXChartDescriptor) {
         let current = makeChartDescriptor()
+        descriptor.summary = current.summary
         descriptor.xAxis = current.xAxis
         descriptor.yAxis = current.yAxis
         descriptor.series = current.series

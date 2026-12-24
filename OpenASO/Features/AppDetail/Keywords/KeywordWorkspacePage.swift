@@ -5,7 +5,7 @@ struct KeywordWorkspaceOptions: Equatable {
     var storefront = StorefrontFilter.all
     var searchText = ""
     var state = KeywordWorkspaceState()
-    /// The keywords in the chart. Nil stands for the best ones.
+    /// The keywords in the chart. Nil stands for those that moved most.
     var chartSelection: KeywordChartSelection?
     var showsChart = true
     var sortOrder = [KeyPathComparator(\KeywordTablePresentationRow.positionSortValue)]
@@ -77,7 +77,8 @@ struct KeywordWorkspacePage {
             KeywordWorkspaceProjection.matches(keyword.row, searchText: searchText, state: state)
         }
         let rows = matching.filter { state.rank.matches($0.row) && $0.matches(state.change) }.map(\.row)
-        let chartSelection = options.chartSelection ?? KeywordChartSelection(initialFor: rows)
+        let chartSelection = options.chartSelection
+            ?? KeywordChartSelection(initialFor: country.map(\.row), visible: rows)
 
         keywordCount = country.count
         lastCheckedAt = country.lazy.compactMap(\.row.latestSnapshot?.searchedAt).max()
@@ -86,8 +87,8 @@ struct KeywordWorkspacePage {
         self.chartSelection = chartSelection
         canShowChart = Self.haveChecksOfTwoDays(country, calendar: calendar)
         chart = canShowChart && options.showsChart ? KeywordRankingChart(series: rows.compactMap { row in
-            chartSelection.place(of: row.id).flatMap { KeywordRankingChartSeries(row, place: $0) }
-        }, now: now) : nil
+            chartSelection.place(of: row.id).map { KeywordRankingChartSeries(row, place: $0) }
+        }, now: now, calendar: calendar) : nil
 
         if options.sortOrder.contains(where: { $0.keyPath == \KeywordTablePresentationRow.chartSelectionSortValue }) {
             self.rows = rows
