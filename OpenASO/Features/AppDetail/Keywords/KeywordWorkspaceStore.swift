@@ -189,9 +189,13 @@ final class KeywordWorkspaceStore {
         await workspace(for: appStoreID).reload()
     }
 
-    /// Removes an app and returns how many keywords it had.
-    func deleteApp(_ appStoreID: Int64) async throws -> Int {
-        try await write { try TrackedKeywordWriter.deleteApp(appStoreID, in: $0) }
+    /// Removes an app with its keywords. The copy brings both back.
+    func deleteApp(_ appStoreID: Int64) async throws -> DeletedAppCopy {
+        try await write { try TrackedAppWriter.delete(appStoreID: appStoreID, in: $0) }
+    }
+
+    func restoreApp(_ copy: DeletedAppCopy) async throws {
+        try await write { try TrackedAppWriter.restore(copy, in: $0) }
     }
 
     func setNotes(_ notes: String, of keyword: KeywordTrackSnapshot) async throws {

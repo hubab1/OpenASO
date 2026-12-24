@@ -64,6 +64,24 @@ struct AppDetailRefreshModelTests {
     }
 
     @Test
+    func onlyTheRefreshOfADeletedAppStops() async throws {
+        try await addApps([1, 2])
+        _ = try await model.add(try await makeRequest(["budget"], ["us"], app: 1), services: services)
+        await network.waitUntilUsed()
+        _ = try await model.add(try await makeRequest(["savings"], ["us"], app: 2), services: services)
+
+        model.stop(ofApp: 1)
+        let jobs = services.refreshProgressStore.jobs
+        #expect(jobs.filter(\.isStopping).map(\.appStoreIDs) == [[1]])
+        #expect(!model.isStopping)
+        try await eventually { services.refreshProgressStore.jobs.map(\.appStoreIDs) == [[2]] }
+
+        model.stop()
+        await network.resume()
+        try await eventually { !model.isBusy(services) }
+    }
+
+    @Test
     func addingKeywordsReturnsBeforeTheirRanksAreKnown() async throws {
         try await addApps([1])
         let request = try await makeRequest(["budget", "savings"], ["us", "de"], app: 1)

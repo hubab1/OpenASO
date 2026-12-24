@@ -103,6 +103,16 @@ final class AppDetailRefreshModel {
         progressStore?.jobs.forEach { job in progressStore?.update(job.id) { $0.isStopping = true } }
     }
 
+    /// Stops what runs or waits only for this app, before the app is deleted.
+    func stop(ofApp appStoreID: Int64) {
+        guard let progressStore else { return }
+        for job in progressStore.jobs where job.coversOnly(appStoreID) {
+            guard let cancel = cancelJob[job.id] else { continue }
+            cancel()
+            progressStore.update(job.id) { $0.isStopping = true }
+        }
+    }
+
     /// A job that the toolbar shows, too. Only one of them runs at a time.
     /// - Parameters:
     ///   - otherSteps: What comes after the requests.

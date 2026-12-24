@@ -6,6 +6,7 @@ struct PinIconButton: View {
     let size: CGFloat
     let action: () -> Void
 
+    @Environment(\.backgroundProminence) private var backgroundProminence
     @State private var isHovered = false
 
     init(
@@ -53,21 +54,26 @@ struct PinIconButton: View {
         max(6, size * 0.28)
     }
 
+    /// White on a selected row, where the accent colour can't be seen.
+    private var color: Color {
+        backgroundProminence == .increased ? .white : .accentColor
+    }
+
     private var iconStyle: AnyShapeStyle {
         if isPinned {
-            return AnyShapeStyle(Color.accentColor)
+            return AnyShapeStyle(color)
         }
 
-        return AnyShapeStyle(Color.secondary)
+        return AnyShapeStyle(backgroundProminence == .increased ? Color.white : .secondary)
     }
 
     private var backgroundStyle: AnyShapeStyle {
         if isHovered {
-            return AnyShapeStyle(Color.accentColor.opacity(0.14))
+            return AnyShapeStyle(color.opacity(0.14))
         }
 
         if isPinned {
-            return AnyShapeStyle(Color.accentColor.opacity(0.10))
+            return AnyShapeStyle(color.opacity(0.10))
         }
 
         return AnyShapeStyle(Color.clear)
@@ -75,7 +81,7 @@ struct PinIconButton: View {
 
     private var borderStyle: AnyShapeStyle {
         if isHovered || isPinned {
-            return AnyShapeStyle(Color.accentColor.opacity(isHovered ? 0.30 : 0.20))
+            return AnyShapeStyle(color.opacity(isHovered ? 0.30 : 0.20))
         }
 
         return AnyShapeStyle(Color.clear)

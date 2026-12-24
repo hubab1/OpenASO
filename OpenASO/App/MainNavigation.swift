@@ -77,6 +77,11 @@ final class MainNavigation {
         page = .app
     }
 
+    /// Shows another app because the open one was deleted. An open page such as Keyword Research stays.
+    func replaceOpenApp(with app: TrackedApp?) {
+        select(app)
+    }
+
     /// Opens an app that may have been added a moment ago.
     func openApp(withID appStoreID: Int64) {
         requestedAppStoreID = appStoreID

@@ -63,6 +63,11 @@ struct RefreshJob: Identifiable, Equatable, Sendable {
         requestedAppStoreIDs.contains(appStoreID) || steps.contains { $0.appStoreID == appStoreID }
     }
 
+    /// Whether nothing is left of it without this app.
+    func coversOnly(_ appStoreID: Int64) -> Bool {
+        requestedAppStoreIDs.union(steps.map(\.appStoreID)) == [appStoreID]
+    }
+
     var keywordCount: Int { steps.reduce(0) { $0 + $1.keywordCount } }
 
     /// The apps that still have something to do.

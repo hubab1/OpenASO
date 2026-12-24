@@ -1,124 +1,87 @@
-import AppKit
 import SwiftUI
 
-extension RootSidebarView {
-    func appRow(for trackedApp: TrackedApp) -> some View {
-        let draggableID = String(trackedApp.appStoreID)
-
-        return SidebarAppRow(trackedApp: trackedApp) {
-            togglePinned(trackedApp)
-        }
-        .draggable(draggableID)
-        .dropDestination(for: String.self) { items, _ in
-            moveDraggedApps(items, to: trackedApp.folder, before: trackedApp)
-        }
-        .contextMenu {
-            Button("Refresh App Store Info") {
-                refreshAppStoreInfo(for: trackedApp)
-            }
-            .disabled(services.appMetadataRefreshProgressStore.isRunning)
-
-            Button("Open in App Store") {
-                openInAppStore(trackedApp)
-            }
-
-            Button("Open in Sensor Tower") {
-                openInSensorTower(trackedApp)
-            }
-
-            Button(trackedApp.isPinned ? "Unpin App" : "Pin App") {
-                togglePinned(trackedApp)
-            }
-
-            if trackedApp.folder != nil {
-                Button("Remove from Folder") {
-                    _ = moveDraggedApps([draggableID], to: nil, before: nil)
-                }
-            }
-
-            Divider()
-
-            Button("Delete", role: .destructive) {
-                appPendingDeletion = trackedApp
-            }
-        }
-        .tag(trackedApp)
-    }
-
-    private func refreshAppStoreInfo(for trackedApp: TrackedApp) {
-        _ = services.appMetadataRefreshProgressStore.start(
-            AppMetadataRefreshRequest(appStoreID: trackedApp.appStoreID)
-        )
-    }
-
-    private func openInAppStore(_ trackedApp: TrackedApp) {
-        guard let url = URL(string: "https://apps.apple.com/app/id\(trackedApp.appStoreID)") else {
-            return
-        }
-
-        NSWorkspace.shared.open(url)
-    }
-
-    private func openInSensorTower(_ trackedApp: TrackedApp) {
-        guard let url = URL(string: "https://app.sensortower.com/overview/\(trackedApp.appStoreID)") else {
-            return
-        }
-
-        NSWorkspace.shared.open(url)
-    }
-
-    private func togglePinned(_ trackedApp: TrackedApp) {
-        trackedApp.isPinned.toggle()
-        saveSidebarChanges()
-    }
-}
-
-/// One app. It updates alone when the pointer enters or its keywords change.
-private struct SidebarAppRow: View {
+/// One app. It updates alone when the pointer enters or its values change.
+struct SidebarAppRow: View {
     @Environment(AppServices.self) private var services
 
-    let trackedApp: TrackedApp
+    let app: TrackedApp
     let togglePinned: () -> Void
 
     @State private var isHovered = false
 
+    /// Also the space for the button in the title "Apps".
+    static let pinSize: CGFloat = 26
+
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             AppIconView(
-                appStoreID: trackedApp.appStoreID,
-                preferredIconURLString: trackedApp.storeApp.iconURLString,
-                reloadToken: services.appMetadataRefreshProgressStore.revision(for: trackedApp.appStoreID),
+                appStoreID: app.appStoreID,
+                preferredIconURLString: app.storeApp.iconURLString,
+                reloadToken: services.appMetadataRefreshProgressStore.revision(for: app.appStoreID),
                 size: 44,
                 cornerRadius: 10
             )
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(trackedApp.name)
-                    .font(.headline)
-                    .lineLimit(1)
-
-                Text(keywordCountText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                SidebarName(app.name)
+                HStack(spacing: 5) {
+                    SidebarAppStatusLine(appStoreID: app.appStoreID)
+                        .captionText()
+                        .lineLimit(1)
+                    SidebarProblemSign(appStoreID: app.appStoreID)
+                }
             }
-
-            Spacer(minLength: 8)
-
-            SidebarProblemSign(appStoreID: trackedApp.appStoreID)
-
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, app.isPinned ? Self.pinSize + 6 : 0)
+            // The pin of other apps lies over the end of the name, but only under the pointer.
+            .mask(alignment: .trailing) {
+                HStack(spacing: 0) {
+                    Color.black
+                    if showsPinOverText {
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 16)
+                        Color.clear.frame(width: Self.pinSize)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(app.isPinned ? "pinned" : "")
+        .accessibilityAction(named: app.isPinned ? "Unpin App" : "Pin App", togglePinned)
+        .overlay(alignment: .trailing) {
             PinIconButton(
-                isPinned: trackedApp.isPinned,
-                isVisible: trackedApp.isPinned || isHovered,
-                size: 26,
+                isPinned: app.isPinned,
+                isVisible: app.isPinned || isHovered,
+                size: Self.pinSize,
                 action: togglePinned
             )
+            // VoiceOver has it as an action of the row.
+            .accessibilityHidden(true)
         }
-        .padding(.vertical, 4)
+        .frame(maxHeight: .infinity)
+        .contentShape(.rect)
         .onHover { isHovered = $0 }
     }
 
-    private var keywordCountText: String {
-        // Keeps the space of the line until the keywords are counted.
-        services.keywordWorkspaces.keywordCounts[trackedApp.appStoreID].map { "\($0) keywords" } ?? " "
+    private var showsPinOverText: Bool {
+        isHovered && !app.isPinned
+    }
+}
+
+/// A name in one line, with a tooltip only when its end is cut.
+struct SidebarName: View {
+    private let name: String
+
+    init(_ name: String) {
+        self.name = name
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(name).fixedSize()
+            Text(name).help(name)
+        }
+        .font(.headline)
+        .lineLimit(1)
     }
 }
