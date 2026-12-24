@@ -186,6 +186,9 @@ struct KeywordWorkspaceStoreTests {
         await workspace.reload()
         #expect(workspace.rows?.map(\.currentRank) == [1, 2])
         #expect(workspace.rows?.map { $0.rankingApps.map(\.appStoreID) } == [[1, 5], [6, 1]])
+        var options = KeywordWorkspaceOptions()
+        options.state.positionFilterRange = 1...1
+        #expect(workspace.page(for: options).rows.map(\.row.currentRank) == [1])
         let lists = try await modelStore.read { modelContext in
             let crawls = try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
             return try RankingResultStore.lists(of: crawls, in: modelContext).values.map { $0.apps.map(\.appStoreID) }

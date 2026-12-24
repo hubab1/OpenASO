@@ -105,6 +105,15 @@ struct ExactText: Hashable, Comparable, Sendable {
     }
 }
 
+extension Sequence {
+    /// Use this on what a fetch by key found. A fetch also finds rows that are
+    /// not saved yet, and there other bytes for the same accents count as equal.
+    func first(where key: KeyPath<Element, String>, isExactly text: String) -> Element? {
+        let text = ExactText(text)
+        return first { ExactText($0[keyPath: key]) == text }
+    }
+}
+
 extension Dictionary where Key == ExactText {
     subscript(text: String) -> Value? {
         get { self[ExactText(text)] }

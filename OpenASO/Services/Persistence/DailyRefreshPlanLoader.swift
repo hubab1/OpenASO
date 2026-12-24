@@ -105,7 +105,7 @@ final class DailyRefreshPlanLoader: Sendable {
                 }) else {
                     throw DailyRefreshPlanLoaderError.inconsistentTrackedApp
                 }
-                let trackIdentityKeys = Array(Set(app.keywordTracks.map(\.identityKey))).sorted()
+                let trackIdentityKeys = app.keywordTracks.map(\.identityKey).sorted()
                 let storefrontCodes = DailyRefreshStorefrontScope.codes(
                     trackedStorefronts: app.keywordTracks.map(\.storefront),
                     defaultStorefront: app.storeApp.defaultStorefront,

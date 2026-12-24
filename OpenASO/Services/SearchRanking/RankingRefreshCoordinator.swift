@@ -777,13 +777,12 @@ final class RankingRefreshCoordinator: Sendable {
         in modelContext: ModelContext
     ) throws {
         let targetSnapshotKey = snapshotKey
-        var descriptor = FetchDescriptor<TrackedRankingCrawlLink>(
+        let descriptor = FetchDescriptor<TrackedRankingCrawlLink>(
             predicate: #Predicate { link in
                 link.snapshotKey == targetSnapshotKey
             }
         )
-        descriptor.fetchLimit = 1
-        if let link = try modelContext.fetch(descriptor).first {
+        if let link = try modelContext.fetch(descriptor).first(where: \.snapshotKey, isExactly: snapshotKey) {
             if link.crawl !== crawl {
                 link.crawl = crawl
             }
@@ -809,13 +808,13 @@ final class RankingRefreshCoordinator: Sendable {
         let recoveryKey = RankingCrawlRecord.makeTrackedRecoveryObservationKey(
             snapshotKey: snapshotKey
         )
-        var descriptor = FetchDescriptor<RankingCrawlRecord>(
+        let descriptor = FetchDescriptor<RankingCrawlRecord>(
             predicate: #Predicate { crawl in
                 crawl.observationKey == recoveryKey
             }
         )
-        descriptor.fetchLimit = 1
-        let observation = try modelContext.fetch(descriptor).first ?? RankingCrawlRecord(
+        let stored = try modelContext.fetch(descriptor).first(where: \.observationKey, isExactly: recoveryKey)
+        let observation = stored ?? RankingCrawlRecord(
             keyword: pageResult.request.term,
             storefront: pageResult.request.storefront,
             platform: pageResult.request.platform,
@@ -861,13 +860,12 @@ final class RankingRefreshCoordinator: Sendable {
         in modelContext: ModelContext
     ) throws -> TrackedKeywordDailyRanking? {
         let targetSnapshotKey = snapshotKey
-        var descriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
+        let descriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
             predicate: #Predicate { snapshot in
                 snapshot.snapshotKey == targetSnapshotKey
             }
         )
-        descriptor.fetchLimit = 1
-        if let snapshot = try modelContext.fetch(descriptor).first {
+        if let snapshot = try modelContext.fetch(descriptor).first(where: \.snapshotKey, isExactly: snapshotKey) {
             return snapshot
         }
 
@@ -892,13 +890,12 @@ final class RankingRefreshCoordinator: Sendable {
         in modelContext: ModelContext
     ) throws -> TrackedAppKeyword? {
         let targetIdentityKey = identityKey
-        var descriptor = FetchDescriptor<TrackedAppKeyword>(
+        let descriptor = FetchDescriptor<TrackedAppKeyword>(
             predicate: #Predicate { track in
                 track.identityKey == targetIdentityKey
             }
         )
-        descriptor.fetchLimit = 1
-        return try modelContext.fetch(descriptor).first
+        return try modelContext.fetch(descriptor).first(where: \.identityKey, isExactly: identityKey)
     }
 
     private func fetchKeywordRankingCrawl(
@@ -909,13 +906,12 @@ final class RankingRefreshCoordinator: Sendable {
         in modelContext: ModelContext
     ) throws -> RankingCrawlRecord? {
         let targetObservationKey = observationKey
-        var descriptor = FetchDescriptor<RankingCrawlRecord>(
+        let descriptor = FetchDescriptor<RankingCrawlRecord>(
             predicate: #Predicate { observation in
                 observation.observationKey == targetObservationKey
             }
         )
-        descriptor.fetchLimit = 1
-        if let observation = try modelContext.fetch(descriptor).first {
+        if let observation = try modelContext.fetch(descriptor).first(where: \.observationKey, isExactly: observationKey) {
             return observation
         }
 
@@ -923,7 +919,7 @@ final class RankingRefreshCoordinator: Sendable {
         let sourceRaw = source.rawValue
         let day = RankingCrawlRecord.utcDay(containing: observedAt)
         let (dayStart, dayEnd) = (day.lowerBound, day.upperBound)
-        var sameDayDescriptor = FetchDescriptor<RankingCrawlRecord>(
+        let sameDayDescriptor = FetchDescriptor<RankingCrawlRecord>(
             predicate: #Predicate { observation in
                 observation.queryKey == targetQueryKey
                     && observation.observedAt >= dayStart && observation.observedAt < dayEnd
@@ -931,8 +927,7 @@ final class RankingRefreshCoordinator: Sendable {
             },
             sortBy: [SortDescriptor(\.observedAt, order: .reverse)]
         )
-        sameDayDescriptor.fetchLimit = 1
-        return try modelContext.fetch(sameDayDescriptor).first
+        return try modelContext.fetch(sameDayDescriptor).first(where: \.queryKey, isExactly: queryKey)
     }
 
     private func storefrontRatingSource(for rankingSource: RankingSource) -> AppStorefrontSource {

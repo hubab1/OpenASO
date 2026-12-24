@@ -1256,7 +1256,7 @@ final class OpenASOMCPService: Sendable {
         if let queryKey, track.queryKey.lowercased() != queryKey { return false }
         return true
       }
-      let queryKeys = Array(Set(tracks.map(\.queryKey)))
+      let queryKeys = Set(tracks.map { ExactText($0.queryKey) }).map(\.value)
       guard !queryKeys.isEmpty else {
         return OpenASOMCPPage(items: [], nextCursor: nil, total: 0)
       }
@@ -1731,12 +1731,14 @@ final class OpenASOMCPService: Sendable {
       throw OpenASOError.providerUnavailable("Provide 1...50 keywords and 1...3 explicit storefronts to untrack.")
     }
     return try await backgroundModelStore.write { modelContext in
-      guard let app = try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext) else {
+      guard try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext) != nil else {
         throw OpenASOError.appNotFound
       }
+      let tracks = Dictionary(grouping: try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+        predicate: #Predicate { $0.appStoreID == appStoreID }
+      )), by: \.identityKey)
       var removed: [TrackedAppKeyword] = []
       var skipped: [OpenASOMCPSkippedKeyword] = []
-      let tracks = Dictionary(grouping: app.keywordTracks, by: \.identityKey)
       for storefront in storefronts {
         for keyword in keywords {
           try Task.checkCancellation()
@@ -2505,7 +2507,7 @@ final class OpenASOMCPService: Sendable {
           identityKeys: fetchedResults.map(\.request.identityKey), in: modelContext
         )
         let summaries = Dictionary(
-          try Self.keywordSummaries(for: tracks, in: modelContext).map { ($0.trackIdentityKey, $0) },
+          try Self.keywordSummaries(for: tracks, in: modelContext).map { (ExactText($0.trackIdentityKey), $0) },
           uniquingKeysWith: { first, _ in first }
         )
         return fetchedResults.compactMap { item -> OpenASOMCPKeywordRefreshOutcome? in
@@ -4773,7 +4775,7 @@ extension OpenASOMCPService {
       queryKey: track.queryKey,
       storefront: track.storefront,
       platform: track.platformRaw,
-      rank: snapshot.rank,
+      rank: snapshot.validRank,
       searchedAt: snapshot.searchedAt,
       source: snapshot.sourceRaw,
       resultCount: snapshot.resultCount,
@@ -4878,7 +4880,7 @@ extension OpenASOMCPService {
     let latest = recentRankings.first
     let previous = recentRankings.dropFirst().first
     let rankDelta: Int?
-    if let latestRank = latest?.rank, let previousRank = previous?.rank {
+    if let latestRank = latest?.validRank, let previousRank = previous?.validRank {
       rankDelta = previousRank - latestRank
     } else {
       rankDelta = nil
@@ -4896,8 +4898,8 @@ extension OpenASOMCPService {
       queryKey: track.queryKey,
       storefront: track.storefront,
       platform: track.platform.rawValue,
-      latestRank: latest?.rank,
-      previousRank: previous?.rank,
+      latestRank: latest?.validRank,
+      previousRank: previous?.validRank,
       rankDelta: rankDelta,
       resultCount: latest?.resultCount ?? track.rankingAppCount,
       popularityScore: resolvedStatus.popularityMessage?.hasPrefix("Popularity unavailable.") == true
@@ -5238,7 +5240,7 @@ extension OpenASOMCPService {
     let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
       predicate: #Predicate { identityKeys.contains($0.identityKey) }
     ))
-    let tracksByKey = Dictionary(tracks.map { ($0.identityKey, $0) }, uniquingKeysWith: { first, _ in first })
+    let tracksByKey = Dictionary(uniqueKeysWithValues: tracks.map { (ExactText($0.identityKey), $0) })
     return identityKeys.compactMap { tracksByKey[$0] }
   }
 
@@ -5438,11 +5440,11 @@ extension OpenASOMCPService {
 
     let cutoff = asOf.addingTimeInterval(-Double(max(1, lookbackDays)) * 86_400)
     let chunks = try RankingResultStore.chunks(
-      queryKeys: searches.map(\.queryKey),
+      queryKeys: searches.map(\.queryKey.value),
       since: cutoff,
       in: modelContext
     )
-    let chunksByQueryKey = Dictionary(grouping: chunks, by: \.queryKey)
+    let chunksByQueryKey = Dictionary(grouping: chunks) { ExactText($0.queryKey) }
     let evidence = try Array(searches).concurrentMap(batchSize: 4) { search in
       try CompetitorRanks.inTopTen(
         of: chunksByQueryKey[search.queryKey] ?? [],
@@ -5523,14 +5525,14 @@ extension OpenASOMCPService {
 
 /// One tracked search whose result lists show who competes for it.
 private struct CompetitorSearch: Hashable, Sendable {
-  let queryKey: String
+  let queryKey: ExactText
   let keyword: String
   let storefront: String
   let platform: AppPlatform
 
   init(_ track: TrackedAppKeyword) {
     let components = KeywordQuery.components(from: track.queryKey)
-    queryKey = track.queryKey
+    queryKey = ExactText(track.queryKey)
     keyword = components?.term ?? track.queryKey
     storefront = components?.storefront
       ?? track.storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -5615,7 +5617,7 @@ private struct CompetitorAccumulator {
     }
     evidence.append(
       OpenASOMCPCompetitorKeywordEvidence(
-        queryKey: search.queryKey,
+        queryKey: search.queryKey.value,
         keyword: search.keyword,
         storefront: search.storefront,
         platform: search.platform.rawValue,

@@ -106,8 +106,8 @@ struct KeywordWorkspacePage {
                 .map { KeywordTablePresentationRow(row: $0, isSelectedForChart: chartKeys.contains($0.id)) }
                 .sorted(using: options.sortOrder)
         } else {
-            let ids = Set(rows.map(\.id))
-            self.rows = keywords.tableRows.filter { ids.contains($0.id) }.map { row in
+            let ids = Set(rows.map { ExactText($0.id) })
+            self.rows = keywords.tableRows.filter { ids.contains(ExactText($0.id)) }.map { row in
                 var row = row
                 row.isSelectedForChart = chartKeys.contains(row.id)
                 return row

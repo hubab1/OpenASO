@@ -718,6 +718,54 @@ struct RankingRefreshCoordinatorTests {
         #expect(try rankingPersistenceState(in: modelContext) == baseline)
     }
 
+    /// The database can hold both from earlier versions, and one transaction
+    /// saves the results of many keywords.
+    @Test
+    func keywordsWithTheSameAccentsInOtherBytesKeepTheirOwnResults() throws {
+        let container = try makeInMemoryContainer()
+        let setup = ModelContext(container)
+        let app = makeTrackedApp(1)
+        setup.insert(app)
+        for term in ["Caf\u{E9}", "Cafe\u{301}"] {
+            let query = KeywordQuery(term: term, storefront: "us", platform: .iphone)
+            setup.insert(query)
+            setup.insert(TrackedAppKeyword(term: term, storefront: "us", platform: .iphone, trackedApp: app, query: query))
+            try setup.save()
+        }
+        let coordinator = RankingRefreshCoordinator(
+            rankingProvider: StubRankingProvider(page: SearchRankingPage(items: [], source: .appStoreWeb)),
+            appCatalogService: AppCatalogService(appResolver: StubAppResolver())
+        )
+
+        for day in 0..<2 {
+            try ModelContainerFactory.withWriteTransaction(in: container) { modelContext in
+                let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>())
+                    .sorted { ExactText($0.identityKey) < ExactText($1.identityKey) }
+                for (index, track) in tracks.enumerated() {
+                    let items = (0...index).map { place in
+                        SearchRankingItem(
+                            position: place + 1, appStoreID: place == index ? 1 : 9, bundleID: nil, name: "App", sellerName: nil
+                        )
+                    }
+                    _ = try coordinator.persistRankingPageTransaction(.init(
+                        request: RankingRefreshRequest(track: track),
+                        page: SearchRankingPage(items: items, source: .appStoreWeb),
+                        searchedAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(day * 86_400 + index)),
+                        observedHour: nil, submissionCount: 1, winningCount: 1, confidence: nil
+                    ), in: modelContext)
+                }
+            }
+        }
+
+        let modelContext = ModelContext(container)
+        let rows = try KeywordWorkspaceLoader.load(appStoreID: 1, in: modelContext).rows
+        #expect(rows.map { $0.trendSnapshots.map(\.rank) } == [[1, 1], [2, 2]])
+        #expect(rows.map { $0.rankingApps.map(\.appStoreID) } == [[1], [9, 1]])
+        #expect(try modelContext.fetchCount(FetchDescriptor<RankingCrawlRecord>()) == 4)
+        #expect(try modelContext.fetchCount(FetchDescriptor<TrackedKeywordDailyRanking>()) == 4)
+        #expect(try modelContext.fetchCount(FetchDescriptor<TrackedRankingCrawlLink>()) == 4)
+    }
+
     @Test
     func pendingUnrelatedEditArrivingDuringFetchIsNeitherCommittedNorRolledBack() async throws {
         let container = try makeInMemoryContainer()
@@ -1222,8 +1270,8 @@ struct RankingRefreshCoordinatorTests {
         #expect(!modelContext.changedModelsArray.contains { $0 is StorefrontListingArchive })
         try expectHours(app: 13, page: 13, screenshots: 13)
 
-        try observe(hour: 14, name: "Renamed", screenshot: "b.png")
-        try expectHours(app: 13, page: 14, screenshots: 14)
+        try observe(hour: 13.5, name: "Renamed", screenshot: "b.png")
+        try expectHours(app: 13, page: 13.5, screenshots: 13.5)
         #expect(try storedScreenshots(ofApp: 300, in: modelContext).map(\.urlString) == ["https://example.com/b.png"])
     }
 
@@ -1255,9 +1303,10 @@ struct RankingRefreshCoordinatorTests {
         #expect(listing.screenshots.map(\.urlString) == ["https://example.com/current.png"])
     }
 
-    /// What a failed save found unchanged was never stored.
+    /// What a failed save found unchanged was never stored, so it neither
+    /// protects the data that is still there nor takes its protection away.
     @Test
-    func aFailedSaveDoesNotKeepEarlierResponsesOut() throws {
+    func aFailedSaveDoesNotChangeWhichResponsesAreLate() throws {
         let container = try makeInMemoryContainer()
         let catalogService = AppCatalogService(appResolver: StubAppResolver())
         let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -1272,7 +1321,9 @@ struct RankingRefreshCoordinatorTests {
             )
         }
 
-        try ModelContainerFactory.withWriteTransaction(in: container) { try observe("first", minute: 0, in: $0) }
+        for minute in [0.0, 5] {
+            try ModelContainerFactory.withWriteTransaction(in: container) { try observe("first", minute: minute, in: $0) }
+        }
         #expect(throws: CancellationError.self) {
             try ModelContainerFactory.withWriteTransaction(in: container) { modelContext in
                 try observe("lost", minute: 20, in: modelContext)
@@ -1280,14 +1331,15 @@ struct RankingRefreshCoordinatorTests {
                 throw CancellationError()
             }
         }
-        try ModelContainerFactory.withWriteTransaction(in: container) { try observe("second", minute: 10, in: $0) }
-
-        let modelContext = ModelContext(container)
-        let listing = try #require(StorefrontListingStore.listings(appStoreID: 300, in: modelContext)["us"])
-        #expect(try modelContext.fetch(FetchDescriptor<StoreApp>()).map(\.name) == ["second"])
-        #expect(try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).map(\.name) == ["second"])
-        #expect(listing.descriptionText == "second")
-        #expect(listing.screenshots.map(\.urlString) == ["https://example.com/second.png"])
+        for (response, minute, expected) in [("late", 3.0, "first"), ("second", 10, "second")] {
+            try ModelContainerFactory.withWriteTransaction(in: container) { try observe(response, minute: minute, in: $0) }
+            let modelContext = ModelContext(container)
+            let listing = try #require(StorefrontListingStore.listings(appStoreID: 300, in: modelContext)["us"])
+            #expect(try modelContext.fetch(FetchDescriptor<StoreApp>()).map(\.name) == [expected])
+            #expect(try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).map(\.name) == [expected])
+            #expect(listing.descriptionText == expected)
+            #expect(listing.screenshots.map(\.urlString) == ["https://example.com/\(expected).png"])
+        }
     }
 
     @Test

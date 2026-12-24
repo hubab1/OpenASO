@@ -162,7 +162,7 @@ struct KeywordTableView: View {
             sheet = .rankedApps(row)
         case .showHistory(let row):
             // The table only holds the searches of the chosen date range.
-            sheet = .history(workspace.rows?.first { $0.id == row.id } ?? row)
+            sheet = .history(workspace.rows?.first(where: \.id, isExactly: row.id) ?? row)
         case .editNotes(let row):
             sheet = .notes(row)
         case .setChart(let row, let isSelected):

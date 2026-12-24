@@ -35,16 +35,18 @@ extension RatingHistoryStore {
             var total = 0
             var complete: [RatingHistoryChunk] = []
             for chunk in try archives(appStoreIDs: [appStoreID], storefronts: storefronts, from: from, to: to, in: context) {
+                let count: Int
                 if chunk.firstObservedAt >= from && chunk.lastObservedAt <= to {
-                    let (sum, overflows) = total.addingReportingOverflow(chunk.recordCount)
-                    guard !overflows else { throw RatingHistoryError.invalidArchive(chunk.identityKey) }
-                    total = sum
+                    count = chunk.recordCount
                     complete.append(chunk)
                 } else {
                     let values = try records(in: chunk)
-                    total += values.count { $0.observedAt >= from && $0.observedAt <= to }
+                    count = values.count { $0.observedAt >= from && $0.observedAt <= to }
                     selection.add(values)
                 }
+                let (sum, overflows) = total.addingReportingOverflow(count)
+                guard !overflows else { throw RatingHistoryError.invalidArchive(chunk.identityKey) }
+                total = sum
             }
             try selection.read(complete)
             return Page(records: selection.values, total: total)

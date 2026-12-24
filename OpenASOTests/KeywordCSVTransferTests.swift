@@ -52,6 +52,18 @@ struct KeywordCSVExportTests {
         #expect(rows.first { $0.keyword != "budget" }?.ranking == "1")
     }
 
+    /// Earlier versions imported any number from a file.
+    @Test
+    func ranksThatCannotBeRightAreMissing() throws {
+        try insertRanks([5, .min, 1], of: insertKeyword("budget", of: app, in: modelContext))
+        let row = try #require(try TrackedKeywordCSVFormat.decode(try export().keywords(in: modelContext)).first)
+        #expect(row.ranking == "1")
+        #expect(row.change == "0")
+        let history = historyRows(try export().rankingHistory(in: modelContext))
+        #expect(history.map { $0["Ranking"] } == ["5", "1000", "1"])
+        #expect(history.map { $0["Change"] } == ["0", "0", "0"])
+    }
+
     @Test
     func historyHasEveryDayOfThePeriodOldestFirst() throws {
         try insertRanks([30, 20, nil, 25], of: insertKeyword("budget", of: app, in: modelContext))

@@ -121,7 +121,7 @@ enum KeywordWorkspaceLoader {
         let metrics = try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>(
             predicate: #Predicate { queryKeys.contains($0.queryKey) }
         ))
-        return Dictionary(metrics.map { ($0.queryKey, KeywordMetricsSnapshot($0)) }) { $1 }
+        return Dictionary(metrics.map { ($0.queryKey, KeywordMetricsSnapshot($0)) }) { first, _ in first }
     }
 
     private static func loadHistories(

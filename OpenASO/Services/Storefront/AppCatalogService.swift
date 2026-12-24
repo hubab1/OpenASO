@@ -8,31 +8,23 @@ import SwiftData
 /// Other processes only see the stored dates, so for them such a response can
 /// still win when it is newer than those.
 private final class ConfirmedEvidenceDates: @unchecked Sendable {
-    private final class Confirmation {
-        /// The date of the data that was confirmed. Other data in its place,
-        /// also after a failed save, has another date.
-        let stored: Date
-        let confirmed: Date
-
-        init(stored: Date, confirmed: Date) {
-            self.stored = stored
-            self.confirmed = confirmed
-        }
-    }
-
     /// `NSCache` can be used from any thread.
-    private let confirmations = NSCache<NSString, Confirmation>()
+    private let dates = NSCache<NSString, NSDate>()
 
-    init() { confirmations.countLimit = 20_000 }
+    init() { dates.countLimit = 20_000 }
 
     func latest(_ key: String, stored: Date) -> Date {
-        guard let confirmation = confirmations.object(forKey: key as NSString), confirmation.stored == stored else { return stored }
-        return max(stored, confirmation.confirmed)
+        max(stored, dates.object(forKey: Self.key(key, stored: stored)) as Date? ?? stored)
     }
 
     func confirm(_ key: String, stored: Date, at date: Date) {
-        let confirmation = Confirmation(stored: stored, confirmed: max(latest(key, stored: stored), date))
-        confirmations.setObject(confirmation, forKey: key as NSString)
+        dates.setObject(max(latest(key, stored: stored), date) as NSDate, forKey: Self.key(key, stored: stored))
+    }
+
+    /// Other data in the same place has another stored date. So what a failed
+    /// save confirmed does not count for the data that is still there.
+    private static func key(_ key: String, stored: Date) -> NSString {
+        "\(key)::\(stored.timeIntervalSinceReferenceDate)" as NSString
     }
 }
 

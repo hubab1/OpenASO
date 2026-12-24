@@ -185,9 +185,8 @@ enum RankingResultStore {
     ) throws {
         let period = period(of: crawl.observedAt)
         let key = RankingResultChunk.key(queryKey: crawl.queryKey, period: period)
-        var descriptor = FetchDescriptor<RankingResultChunk>(predicate: #Predicate { $0.identityKey == key })
-        descriptor.fetchLimit = 1
-        let existing = try context.fetch(descriptor).first
+        let existing = try context.fetch(FetchDescriptor<RankingResultChunk>(predicate: #Predicate { $0.identityKey == key }))
+            .first(where: \.identityKey, isExactly: key)
         var content = try existing.map { try PackedRankingChunk($0).content() } ?? RankingResultContent()
         let observationKey = crawl.observationKey
         content.removeCrawls { $0.observationKey == observationKey || $0.observationKey == previousObservationKey }

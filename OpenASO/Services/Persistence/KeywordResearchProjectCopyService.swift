@@ -164,7 +164,9 @@ actor KeywordResearchProjectCopyService {
                 identityKeys: identityKeys,
                 in: modelContext
             )
-            let existingIdentityKeys = Set(existingTracks.map(\.identityKey))
+            // Of keywords that only differ in the bytes of their accents, the
+            // app gets the first one.
+            var trackedIdentityKeys = Set(existingTracks.map(\.identityKey))
             let projectSnapshot = Self.projectSnapshot(project)
             let targetSnapshot = try Self.targetSnapshot(target)
 
@@ -179,9 +181,9 @@ actor KeywordResearchProjectCopyService {
                     KeywordResearchProjectCopyItem(
                         keyword: Self.keywordSnapshot(keyword),
                         trackIdentityKey: identityKey,
-                        disposition: existingIdentityKeys.contains(identityKey)
-                            ? .alreadyPresent
-                            : .add
+                        disposition: trackedIdentityKeys.insert(identityKey).inserted
+                            ? .add
+                            : .alreadyPresent
                     )
                 }
             )
@@ -229,11 +231,10 @@ actor KeywordResearchProjectCopyService {
                 in: modelContext
             )
             let currentIdentityKeys = Set(currentTracks.map(\.identityKey))
-            let expectedIdentityKeys = Set(
-                preview.items.lazy
-                    .filter { $0.disposition == .alreadyPresent }
-                    .map(\.trackIdentityKey)
-            )
+            let plannedItems = preview.items.filter { $0.disposition == .add }
+            let presentItems = preview.items.filter { $0.disposition == .alreadyPresent }
+            let expectedIdentityKeys = Set(presentItems.map(\.trackIdentityKey))
+                .subtracting(plannedItems.map(\.trackIdentityKey))
             let completeIdentityKeys = Set(allIdentityKeys)
 
             if currentIdentityKeys == completeIdentityKeys,
@@ -245,12 +246,13 @@ actor KeywordResearchProjectCopyService {
                 ) else {
                     throw KeywordResearchProjectCopyError.stalePreview
                 }
+                let identityKeys = Self.identityKeys(of: currentTracks, for: preview.items)
                 return KeywordResearchProjectCopyResult(
                     project: preview.project,
                     target: currentTargetSnapshot,
-                    trackIdentityKeys: allIdentityKeys,
+                    trackIdentityKeys: identityKeys,
                     insertedTrackIdentityKeys: [],
-                    alreadyPresentTrackIdentityKeys: allIdentityKeys,
+                    alreadyPresentTrackIdentityKeys: identityKeys,
                     convergedCompletedCopy: true
                 )
             }
@@ -261,8 +263,8 @@ actor KeywordResearchProjectCopyService {
                 throw KeywordResearchProjectCopyError.stalePreview
             }
 
-            var insertedIdentityKeys: [String] = []
-            for item in preview.items where item.disposition == .add {
+            var insertedTracks: [TrackedAppKeyword] = []
+            for item in plannedItems {
                 try Task.checkCancellation()
                 guard let query = queries[item.keyword.queryKey] else {
                     throw KeywordResearchProjectCopyError.sharedQueryNotFound(
@@ -284,19 +286,18 @@ actor KeywordResearchProjectCopyService {
                 track.notes = item.keyword.notes
                 target.keywordTracks.append(track)
                 modelContext.insert(track)
-                insertedIdentityKeys.append(track.identityKey)
-                try mutationCheckpoint(insertedIdentityKeys.count)
+                insertedTracks.append(track)
+                try mutationCheckpoint(insertedTracks.count)
             }
             try Task.checkCancellation()
 
+            let tracks = currentTracks + insertedTracks
             return KeywordResearchProjectCopyResult(
                 project: preview.project,
                 target: preview.target,
-                trackIdentityKeys: allIdentityKeys,
-                insertedTrackIdentityKeys: insertedIdentityKeys,
-                alreadyPresentTrackIdentityKeys: preview.items.compactMap { item in
-                    item.disposition == .alreadyPresent ? item.trackIdentityKey : nil
-                },
+                trackIdentityKeys: Self.identityKeys(of: tracks, for: preview.items),
+                insertedTrackIdentityKeys: insertedTracks.map(\.identityKey),
+                alreadyPresentTrackIdentityKeys: Self.identityKeys(of: tracks, for: presentItems),
                 convergedCompletedCopy: false
             )
         }
@@ -445,6 +446,20 @@ private extension KeywordResearchProjectCopyService {
         return tracks
     }
 
+    /// The keys as they are stored. The app can have a keyword of the project
+    /// with other bytes for the same accents.
+    static func identityKeys(
+        of tracks: [TrackedAppKeyword], for items: [KeywordResearchProjectCopyItem]
+    ) -> [String] {
+        let tracksByIdentity = Dictionary(grouping: tracks, by: \.identityKey)
+        var found = Set<ExactText>()
+        return items.compactMap { item in
+            let matches = tracksByIdentity[item.trackIdentityKey] ?? []
+            let track = matches.first(where: \.identityKey, isExactly: item.trackIdentityKey) ?? matches.first
+            return track.flatMap { found.insert(ExactText($0.identityKey)).inserted ? $0.identityKey : nil }
+        }
+    }
+
     static func matchesPreview(
         keywords: [KeywordResearchKeyword],
         preview: KeywordResearchProjectCopyPreview
@@ -478,7 +493,7 @@ private extension KeywordResearchProjectCopyService {
             else { return false }
         }
 
-        let plannedIdentityKeys = plannedItems.map(\.trackIdentityKey)
+        let plannedIdentityKeys = ExactText.spellings(of: plannedItems.map(\.trackIdentityKey))
         guard !plannedIdentityKeys.isEmpty else { return true }
         let snapshotCount = try modelContext.fetchCount(
             FetchDescriptor<TrackedKeywordDailyRanking>(

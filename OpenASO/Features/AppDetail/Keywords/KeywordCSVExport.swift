@@ -19,7 +19,7 @@ struct KeywordCSVExport: Sendable {
         let rows = try keywords.map { keyword in
             let ranks = try fetchRanks(of: keyword, since: .distantPast, limit: 2, in: modelContext)
             let (latest, previous) = (ranks.first, ranks.dropFirst().first)
-            let change = if let rank = latest?.rank, let previousRank = previous?.rank { previousRank - rank } else { 0 }
+            let change = if let rank = latest?.validRank, let previousRank = previous?.validRank { previousRank - rank } else { 0 }
             let metrics = metrics[keyword.queryKey]
 
             return TrackedKeywordCSVRow(
@@ -31,7 +31,7 @@ struct KeywordCSVExport: Sendable {
                 store: Self.storeName(for: keyword.storefront),
                 note: keyword.notes,
                 lastUpdate: TrackedKeywordCSVFormat.string(from: keyword.lastRefreshAt ?? latest?.searchedAt),
-                ranking: latest?.rank.map(String.init) ?? Self.missingRank,
+                ranking: latest?.validRank.map(String.init) ?? Self.missingRank,
                 change: String(change),
                 popularity: metrics?.popularityScore.map(String.init) ?? "",
                 difficulty: metrics?.difficultyScore.map(String.init) ?? "",
@@ -67,14 +67,14 @@ struct KeywordCSVExport: Sendable {
         let cutoff = state.selectedDateRange.cutoffDate ?? .distantPast
         let ranks = Array(try fetchRanks(of: keyword, since: cutoff, in: modelContext).reversed())
         guard ranks.count > 1,
-              let firstRank = ranks.first?.rank,
-              let lastRank = ranks.last?.rank,
+              let firstRank = ranks.first?.validRank,
+              let lastRank = ranks.last?.validRank,
               MetricFilterRange.position.matches(lastRank, in: state.positionFilterRange),
               MetricFilterRange.change.matches(firstRank - lastRank, in: state.changeFilterRange),
               !state.showsOnlyChangedKeywords || firstRank != lastRank
         else { return [] }
 
-        let previousRanks = [nil] + ranks.map(\.rank)
+        let previousRanks = [nil] + ranks.map(\.validRank)
         return zip(ranks, previousRanks).map { day, previousRank in
             KeywordRankingHistoryCSVRow(
                 appName: appName,
@@ -84,9 +84,9 @@ struct KeywordCSVExport: Sendable {
                 storeDomain: keyword.storefront,
                 store: Self.storeName(for: keyword.storefront),
                 observedAt: KeywordRankingHistoryCSVFormat.string(from: day.searchedAt),
-                ranking: day.rank.map(String.init) ?? Self.missingRank,
-                change: Self.changeText(from: previousRank, to: day.rank),
-                periodChange: Self.changeText(from: firstRank, to: day.rank),
+                ranking: day.validRank.map(String.init) ?? Self.missingRank,
+                change: Self.changeText(from: previousRank, to: day.validRank),
+                periodChange: Self.changeText(from: firstRank, to: day.validRank),
                 popularity: metrics?.popularityScore.map(String.init) ?? "",
                 difficulty: metrics?.difficultyScore.map(String.init) ?? "",
                 appsInRanking: String(day.resultCount),

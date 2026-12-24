@@ -58,34 +58,72 @@ struct OpenASOMCPServiceTests {
 
     /// The database can hold a keyword twice, with other bytes for the same accents.
     @Test
-    func keywordsWithTheSameAccentsInOtherBytesAreListedAndRemoved() async throws {
-        let context = try MCPTestContext()
+    func keywordsWithTheSameAccentsInOtherBytesHaveTheirOwnResultsUntilTheyAreRemoved() async throws {
+        let context = try MCPTestContext(rankingProvider: StubMCPRankingProvider(pages: [
+            "caf\u{E9}::us::iphone": SearchRankingPage(items: [], source: .iTunesFallback)
+        ]))
         let app = try context.insertTrackedApp(appStoreID: 123, name: "Target")
+        let date = isoDate("2026-05-05T10:00:00Z")
         for (index, spelling) in ["Caf\u{E9}", "Cafe\u{301}"].enumerated() {
             let query = KeywordQuery(term: spelling, storefront: "us", platform: .iphone)
             let track = TrackedAppKeyword(term: spelling, storefront: "us", platform: .iphone, trackedApp: app, query: query)
+            let rows = [RankingRow(position: 1, appStoreID: Int64(index + 7), name: "App")]
+            track.notes = "note \(index)"
             context.modelContext.insert(query)
             context.modelContext.insert(track)
-            try context.insertDailyRanking(
-                track: track, rank: index + 1, resultCount: 1, searchedAt: isoDate("2026-05-05T10:00:00Z"),
-                rows: [RankingRow(position: 1, appStoreID: Int64(index + 7), name: "App")]
-            )
+            app.keywordTracks.append(track)
+            try context.insertDailyRanking(track: track, rank: index + 1, resultCount: 1, searchedAt: date, rows: rows)
+            try context.insertRankingCrawl(keyword: spelling, query: query, storefront: "us", observedAt: date, rows: rows)
         }
+        let service = context.service
 
-        let history = try await context.service.listKeywordRankingHistory(appStoreID: 123, resultLimit: 1)
+        let history = try await service.listKeywordRankingHistory(appStoreID: 123, resultLimit: 1)
         #expect(history.items.compactMap(\.rank).sorted() == [1, 2])
         #expect(Set(history.items.map { $0.rankedApps.map(\.appStoreID) }) == [["7"], ["8"]])
-        let added = try await context.service.addKeywords(appStoreID: 123, keywords: ["caf\u{E9}"], storefronts: ["us"])
-        #expect(added.inserted.isEmpty)
-        _ = try await context.service.updateKeywordNotes(
-            appStoreID: 123, keyword: "cafe\u{301}", storefront: "us", platform: nil, notes: "note"
-        )
+        #expect(try await service.listKeywordRankingResults(appStoreID: 123).total == 2)
+        #expect(Set(try await service.listCompetitors(appStoreID: 123).map(\.appStoreID)) == ["7", "8"])
 
-        let result = try await context.service.removeKeywords(appStoreID: 123, keywords: ["CAF\u{C9}"], storefronts: ["us"])
-        #expect(result.summary.removed == 2)
+        let metrics = try await service.refreshKeywordMetrics(appStoreID: 123)
+        #expect(metrics.outcomes.map(\.track.notes).sorted() == ["note 0", "note 1"])
+        let rankings = try await service.refreshKeywordRankings(appStoreID: 123, limit: 2)
+        #expect(rankings.outcomes.map(\.track.notes).sorted() == ["note 0", "note 1"])
+        let plan = try await DailyRefreshPlanLoader(backgroundModelStore: context.backgroundModelStore).load(
+            configuration: DailyRefreshPlanConfiguration(
+                fallbackStorefrontCodes: ["us"], refreshRatingsAndReviews: false, popularityContextAppStoreID: nil,
+                appleAdsWebSession: nil,
+                appStoreConnectCredentials: AppStoreConnectCredentials(issuerID: "", keyID: "", privateKey: "")
+            )
+        )
+        #expect(Set(plan.apps.flatMap(\.appDetailRequest.trackIdentityKeys).map(ExactText.init)).count == 2)
+
+        let added = try await service.addKeywords(appStoreID: 123, keywords: ["caf\u{E9}"], storefronts: ["us"])
+        #expect(added.inserted.isEmpty)
+        let noted = try await service.updateKeywordNotes(
+            appStoreID: 123, keyword: "cafe\u{301}", storefront: "us", platform: nil, notes: "new"
+        )
+        #expect(ExactText(noted.track.keyword) == ExactText("Cafe\u{301}"))
+
+        let removed = try await service.removeKeywords(appStoreID: 123, keywords: ["CAF\u{C9}"], storefronts: ["us"])
+        #expect(removed.summary.removed == 2)
         let stored = ModelContext(context.container)
         #expect(try stored.fetchCount(FetchDescriptor<TrackedAppKeyword>()) == 0)
         #expect(try stored.fetchCount(FetchDescriptor<TrackedKeywordDailyRanking>()) == 0)
+    }
+
+    /// Earlier versions imported any number from a file.
+    @Test
+    func ranksThatCannotBeRightAreLeftOut() async throws {
+        let context = try MCPTestContext()
+        let app = try context.insertTrackedApp(appStoreID: 123, name: "Target")
+        let track = try insertKeyword("budget", of: app, in: context.modelContext)
+        try context.insertDailyRanking(track: track, rank: .min, resultCount: 10, searchedAt: isoDate("2026-05-05T10:00:00Z"))
+        try context.insertDailyRanking(track: track, rank: 1, resultCount: 10, searchedAt: isoDate("2026-05-06T10:00:00Z"))
+
+        let keyword = try #require(try await context.service.listKeywords(appStoreID: 123).items.first)
+        #expect(keyword.latestRank == 1)
+        #expect(keyword.previousRank == nil)
+        #expect(keyword.rankDelta == nil)
+        #expect(try await context.service.listKeywordRankingHistory(appStoreID: 123).items.map(\.rank) == [1, nil])
     }
 
     @Test
