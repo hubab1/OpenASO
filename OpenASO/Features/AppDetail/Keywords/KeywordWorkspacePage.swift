@@ -6,7 +6,7 @@ struct KeywordWorkspaceOptions: Equatable {
     var searchText = ""
     var state = KeywordWorkspaceState()
     /// The keywords in the chart. Nil stands for the ten best ones.
-    var chartKeys: Set<String>?
+    var chartKeys: Set<ExactText>?
     var sortOrder = [KeyPathComparator(\KeywordTablePresentationRow.positionSortValue)]
 
     fileprivate var filters: KeywordWorkspaceProjection.Filters {
@@ -82,7 +82,7 @@ struct KeywordWorkspacePage {
     let hasKeywords: Bool
     let rows: [KeywordTablePresentationRow]
     let showsPlatforms: Bool
-    let chartKeys: Set<String>
+    let chartKeys: Set<ExactText>
     let chart: KeywordRankingChart
     let summary: KeywordWorkspaceSummary
 
@@ -93,7 +93,7 @@ struct KeywordWorkspacePage {
             filters: options.filters
         )
         let chartKeys = options.chartKeys ?? Self.bestKeywords(in: rows)
-        let series = rows.filter { chartKeys.contains($0.id) }.compactMap(KeywordRankingChartSeries.init)
+        let series = rows.filter { chartKeys.contains(ExactText($0.id)) }.compactMap(KeywordRankingChartSeries.init)
 
         hasKeywords = !storefrontRows.isEmpty
         showsPlatforms = Set(rows.map(\.track.platform)).count > 1
@@ -103,13 +103,13 @@ struct KeywordWorkspacePage {
 
         if options.sortOrder.contains(where: { $0.keyPath == \KeywordTablePresentationRow.chartSelectionSortValue }) {
             self.rows = rows
-                .map { KeywordTablePresentationRow(row: $0, isSelectedForChart: chartKeys.contains($0.id)) }
+                .map { KeywordTablePresentationRow(row: $0, isSelectedForChart: chartKeys.contains(ExactText($0.id))) }
                 .sorted(using: options.sortOrder)
         } else {
             let ids = Set(rows.map { ExactText($0.id) })
             self.rows = keywords.tableRows.filter { ids.contains(ExactText($0.id)) }.map { row in
                 var row = row
-                row.isSelectedForChart = chartKeys.contains(row.id)
+                row.isSelectedForChart = chartKeys.contains(ExactText(row.id))
                 return row
             }
         }
@@ -117,12 +117,12 @@ struct KeywordWorkspacePage {
 
     /// The ten best ranked keywords. Equal ranks go by popularity and then
     /// keep the order of `rows`, which is alphabetical.
-    private static func bestKeywords(in rows: [KeywordWorkspaceRow]) -> Set<String> {
+    private static func bestKeywords(in rows: [KeywordWorkspaceRow]) -> Set<ExactText> {
         let candidates = rows.indices.filter { !rows[$0].trendPoints.isEmpty }.map { index in
             (rank: rows[index].positionSortValue, popularity: rows[index].popularitySortValue, index: index)
         }
         let best = candidates.sorted { ($0.rank, $1.popularity, $0.index) < ($1.rank, $0.popularity, $1.index) }
-        return Set(best.prefix(10).map { rows[$0.index].id })
+        return Set(best.prefix(10).map { ExactText(rows[$0.index].id) })
     }
 }
 

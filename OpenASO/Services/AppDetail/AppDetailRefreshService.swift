@@ -415,9 +415,9 @@ final class AppDetailRefreshService: Sendable {
                     }
                 )
                 let tracks = try modelContext.fetch(descriptor)
-                let foundIdentityKeys = Set(tracks.map(\.identityKey))
+                let foundIdentityKeys = Set(tracks.map { ExactText($0.identityKey) })
                 let missingOutcomes = request.trackIdentityKeys
-                    .filter { !foundIdentityKeys.contains($0) }
+                    .filter { !foundIdentityKeys.contains(ExactText($0)) }
                     .map { KeywordBackgroundRefreshOutcome(trackIdentityKey: $0, error: .appNotFound) }
                 return (tracks.map(RankingRefreshRequest.init), missingOutcomes)
             }

@@ -169,10 +169,10 @@ struct KeywordWorkspacePageTests {
         #expect(best.chartKeys.count == 10)
         #expect(best.chart.lines.count == 10)
         // Two keywords share rank 6 and only one of them fits: the popular one.
-        #expect(best.chartKeys == Set((rows[0...8] + [rows[10]]).map(\.id)))
+        #expect(best.chartKeys == Set((rows[0...8] + [rows[10]]).map { ExactText($0.id) }))
 
         var options = KeywordWorkspaceOptions()
-        options.chartKeys = [rows[12].id, rows[2].id]
+        options.chartKeys = [ExactText(rows[12].id), ExactText(rows[2].id)]
         let chosen = makePage(rows, options: options)
         #expect(chosen.chart.lines.map(\.keyword) == ["keyword 3", "keyword 13"])
         #expect(chosen.rows.filter(\.isSelectedForChart).count == 2)
@@ -185,7 +185,7 @@ struct KeywordWorkspacePageTests {
     func extremePopularityOnlyDecidesTheOrder() {
         let popularities = [Int.min, .max] + Array(1...9)
         let rows = popularities.map { makeKeywordRow("keyword \($0)", ranks: [1], popularity: $0) }
-        #expect(makePage(rows).chartKeys == Set(rows.dropFirst().map(\.id)))
+        #expect(makePage(rows).chartKeys == Set(rows.dropFirst().map { ExactText($0.id) }))
     }
 
     @Test
@@ -195,15 +195,15 @@ struct KeywordWorkspacePageTests {
             makeKeywordRow("a", ranks: [2], popularity: 30),
             makeKeywordRow("c", ranks: [3], popularity: 20)
         ]
-        func terms(_ order: KeyPathComparator<KeywordTablePresentationRow>, chartKeys: Set<String>? = nil) -> [String] {
+        func terms(_ order: KeyPathComparator<KeywordTablePresentationRow>, chartKeys: Set<ExactText>? = nil) -> [String] {
             makePage(rows, options: .init(chartKeys: chartKeys, sortOrder: [order])).rows.map(\.row.track.term)
         }
 
         #expect(terms(.init(\.positionSortValue)) == ["b", "a", "c"])
         #expect(terms(.init(\.keywordSortValue, comparator: .localizedStandard)) == ["a", "b", "c"])
         #expect(terms(.init(\.popularitySortValue, order: .reverse)) == ["a", "c", "b"])
-        #expect(terms(.init(\.chartSelectionSortValue), chartKeys: [rows[2].id]) == ["c", "b", "a"])
-        #expect(terms(.init(\.chartSelectionSortValue, order: .reverse), chartKeys: [rows[0].id]) == ["a", "c", "b"])
+        #expect(terms(.init(\.chartSelectionSortValue), chartKeys: [ExactText(rows[2].id)]) == ["c", "b", "a"])
+        #expect(terms(.init(\.chartSelectionSortValue, order: .reverse), chartKeys: [ExactText(rows[0].id)]) == ["a", "c", "b"])
     }
 
     @Test

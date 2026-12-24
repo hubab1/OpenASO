@@ -33,7 +33,7 @@ struct KeywordRankingChartSeries: Identifiable, Equatable {
 /// ten lines and the chart changes with every search, filter and app.
 struct KeywordRankingChart: Equatable {
     struct Line: Identifiable, Equatable {
-        let id: String
+        let id: ExactText
         let keyword: String
         let contextLabel: String?
         /// Nil when all lines belong to the same platform.
@@ -59,7 +59,7 @@ struct KeywordRankingChart: Equatable {
 
         let lines = series.map { keyword in
             Line(
-                id: keyword.id,
+                id: ExactText(keyword.id),
                 keyword: keyword.keyword,
                 contextLabel: keyword.contextLabel,
                 platform: showsPlatform ? keyword.platform : nil,
@@ -188,7 +188,7 @@ struct KeywordRankingChartView: View {
     var chartHeight: CGFloat = 220
     var legendWidth: CGFloat = 156
 
-    @State private var selectedLineID: String?
+    @State private var selectedLineID: ExactText?
 
     var body: some View {
         Group {
@@ -253,7 +253,7 @@ private struct KeywordRankingChartPlot: View, Equatable {
     private static let overflow: CGFloat = 8
 
     let chart: KeywordRankingChart
-    let focusedLineID: String?
+    let focusedLineID: ExactText?
 
     var body: some View {
         Canvas { context, size in
@@ -393,8 +393,8 @@ private extension Path {
 
 private struct KeywordRankingChartLegend: View {
     let lines: [KeywordRankingChart.Line]
-    let focusedLineID: String?
-    let toggleFocus: (String) -> Void
+    let focusedLineID: ExactText?
+    let toggleFocus: (ExactText) -> Void
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {

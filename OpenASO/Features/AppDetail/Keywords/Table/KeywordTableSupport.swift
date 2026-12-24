@@ -256,28 +256,7 @@ struct KeywordMetricsSnapshot: Equatable, Sendable {
         for queryKeys: [String],
         in modelContext: ModelContext
     ) throws -> [String: KeywordMetricsSnapshot] {
-        guard !queryKeys.isEmpty else {
-            return [:]
-        }
-
-        var snapshotsByQueryKey: [String: KeywordMetricsSnapshot] = [:]
-        snapshotsByQueryKey.reserveCapacity(queryKeys.count)
-
-        for queryKey in Set(queryKeys) {
-            let targetQueryKey = queryKey
-            var descriptor = FetchDescriptor<KeywordDailyMetric>(
-                predicate: #Predicate { metrics in
-                    metrics.queryKey == targetQueryKey
-                }
-            )
-            descriptor.fetchLimit = 1
-
-            if let metrics = try modelContext.fetch(descriptor).first {
-                snapshotsByQueryKey[metrics.queryKey] = KeywordMetricsSnapshot(metrics)
-            }
-        }
-
-        return snapshotsByQueryKey
+        try KeywordDailyMetric.byQueryKey(queryKeys, in: modelContext).mapValues { KeywordMetricsSnapshot($0) }
     }
 }
 

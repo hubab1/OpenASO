@@ -10,7 +10,7 @@ struct KeywordTableView: View {
     let workspace: KeywordWorkspaceModel
     let page: KeywordWorkspacePage
     @Bindable var table: KeywordTableState
-    let saveChartKeys: (Set<String>) -> Void
+    let saveChartKeys: (Set<ExactText>) -> Void
 
     @State private var sheet: KeywordTableSheet?
     @State private var keywordsPendingDeletion: [KeywordWorkspaceRow] = []
@@ -166,7 +166,8 @@ struct KeywordTableView: View {
         case .editNotes(let row):
             sheet = .notes(row)
         case .setChart(let row, let isSelected):
-            saveChartKeys(isSelected ? page.chartKeys.union([row.id]) : page.chartKeys.subtracting([row.id]))
+            let id = ExactText(row.id)
+            saveChartKeys(isSelected ? page.chartKeys.union([id]) : page.chartKeys.subtracting([id]))
         case .openAppleAdsSettings:
             services.settingsStore.requestSettingsFocus(.webSession)
             openSettings()
@@ -240,7 +241,7 @@ struct KeywordTableView: View {
     private func delete(_ keywords: [KeywordWorkspaceRow]) {
         let keywordIDs = Set(keywords.map(\.id))
         let chartKeys = page.chartKeys
-        saveChartKeys(chartKeys.subtracting(keywordIDs))
+        saveChartKeys(chartKeys.filter { !keywordIDs.contains($0.value) })
         run {
             do {
                 try await services.keywordWorkspaces.delete(keywordIDs, ofApp: workspace.appStoreID)

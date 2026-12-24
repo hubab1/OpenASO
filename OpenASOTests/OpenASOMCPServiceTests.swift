@@ -2165,7 +2165,7 @@ struct OpenASOMCPServiceTests {
         let plan = await scheduler.makeReconciliationPlan()
         await scheduler.reconcile(
             appStoreID: 123,
-            activeAppIdentityKeys: [requests[1].identityKey],
+            activeAppIdentityKeys: [ExactText(requests[1].identityKey)],
             activeGlobalIdentityKeys: nil,
             globalSweepToken: plan.globalSweepToken,
             attemptsBefore: plan.attemptsBefore
@@ -4641,4 +4641,196 @@ private func makeReviewsFeed(reviewCount: Int, startIndex: Int = 1) -> Data {
       }
     }
     """.utf8)
+}
+
+/// An app from an earlier version with two keywords that only differ in the bytes of their accents.
+@MainActor
+struct RespelledKeywordPairTests {
+    private func pair(append: Bool = true, useCoordinator: Bool = true, fail: Bool = false, db: ModelContainer? = nil) throws -> MCPTestContext {
+        let context = try MCPTestContext(
+            modelContainer: db, rankingProvider: StubMCPRankingProvider(pages: [:], failures: fail ? ["caf\u{E9}::us::iphone": .providerUnavailable("offline")] : [:]),
+            useRankingRefreshCoordinator: useCoordinator
+        )
+        let app = try context.insertTrackedApp(appStoreID: 123, name: "Target")
+        let date = isoDate("2026-05-05T10:00:00Z")
+        for (index, spelling) in ["Caf\u{E9}", "Cafe\u{301}"].enumerated() {
+            let query = KeywordQuery(term: spelling, storefront: "us", platform: .iphone)
+            let track = TrackedAppKeyword(term: spelling, storefront: "us", platform: .iphone, trackedApp: app, query: query, createdAt: date.addingTimeInterval(Double(index)))
+            track.notes = "note \(index)"
+            context.modelContext.insert(query)
+            context.modelContext.insert(track)
+            if append || (db != nil && index == 0) { app.keywordTracks.append(track) }
+            try context.insertRankingCrawl(keyword: spelling, query: query, storefront: "us", observedAt: date, rows: [RankingRow(position: 1, appStoreID: Int64(index + 7), name: "App")])
+        }
+        return context
+    }
+
+    @Test func readersFindKeywordsWithoutRelationship() async throws {
+        let context = try pair(append: false)
+        #expect(try await context.service.listKeywords(appStoreID: 123).total == 2)
+        #expect(try await context.service.listKeywordRankingResults(appStoreID: 123).total == 2)
+        let competitors = try await context.service.listCompetitors(appStoreID: 123).map(\.appStoreID).sorted()
+        #expect(competitors == ["7", "8"])
+        let plan = try await DailyRefreshPlanLoader(backgroundModelStore: context.backgroundModelStore).load(
+            configuration: DailyRefreshPlanConfiguration(
+                fallbackStorefrontCodes: ["us"], refreshRatingsAndReviews: false, popularityContextAppStoreID: nil,
+                appleAdsWebSession: nil,
+                appStoreConnectCredentials: AppStoreConnectCredentials(issuerID: "", keyID: "", privateKey: "")
+            )
+        )
+        let dailyKeys = plan.apps.flatMap(\.appDetailRequest.trackIdentityKeys)
+        #expect(dailyKeys.count == 2)
+    }
+
+    @Test func bothKeywordsKeepTheirErrorAndAttempt() async throws {
+        let context = try pair(fail: true)
+        let result = try await context.service.refreshKeywordRankings(appStoreID: 123, limit: 2)
+        #expect(result.outcomes.count == 2)
+        #expect(result.summary.failed == 2)
+        let db = ModelContext(context.container)
+        let attempts = try db.fetch(FetchDescriptor<TrackedAppKeywordRefreshAttempt>()).map(\.trackIdentityKey)
+        #expect(attempts.count == 2)
+        let statuses = try db.fetch(FetchDescriptor<TrackedKeywordRefreshStatus>()).compactMap(\.message)
+        #expect(statuses.count == 2)
+        let returnedErrors = result.outcomes.compactMap(\.track.rankingStatusMessage)
+        #expect(returnedErrors.count == 2)
+        let listedErrors = try await context.service.listKeywords(appStoreID: 123).items.compactMap(\.rankingStatusMessage)
+        #expect(listedErrors.count == 2)
+        let workspaceErrors = try KeywordWorkspaceLoader.load(appStoreID: 123, in: db).rows.compactMap(\.refreshStatus.rankingMessage)
+        #expect(workspaceErrors.count == 2)
+    }
+
+    @Test func singleRefreshesTakeTurns() async throws {
+        let context = try pair(fail: true)
+        var seen = [String]()
+        for _ in 0..<4 {
+            let result = try await context.service.refreshKeywordRankings(appStoreID: 123, limit: 1)
+            seen.append(contentsOf: result.outcomes.map(\.track.notes))
+        }
+        #expect(Set(seen) == ["note 0", "note 1"])
+    }
+
+    @Test func refreshWithoutCoordinatorSavesBothResults() async throws {
+        let context = try pair(useCoordinator: false)
+        let result = try await context.service.refreshKeywordRankings(appStoreID: 123, limit: 2)
+        #expect(result.summary.refreshed == 2)
+        let refreshed = try await context.service.listKeywordRankingHistory(appStoreID: 123)
+        #expect(refreshed.total == 2)
+        let crawls = try await context.service.listKeywordRankingResults(appStoreID: 123)
+        #expect(crawls.total == 4)
+    }
+
+    @Test func pagesHoldBothSearches() async throws {
+        let context = try pair()
+        let first = try await context.service.listKeywordRankingResults(appStoreID: 123, page: .init(limit: 1, cursor: nil))
+        let cursor = try #require(first.nextCursor)
+        let second = try await context.service.listKeywordRankingResults(appStoreID: 123, page: .init(limit: 1, cursor: cursor))
+        #expect(Set((first.items + second.items).map { ExactText($0.queryKey) }).count == 2)
+    }
+
+    @Test func chartShowsOnlyTheChosenKeyword() throws {
+        let context = try pair()
+        let content = try KeywordWorkspaceLoader.load(appStoreID: 123, in: ModelContext(context.container))
+        let rows = content.rows.enumerated().map { index, row in
+            KeywordWorkspaceRow(track: row.track, storefront: nil, metrics: nil, history: [
+                KeywordRankingCrawlSummary(id: row.id, rank: index + 1, searchedAt: .now, source: .appStoreWeb, resultCount: 2)
+            ], rankingApps: [])
+        }
+        var options = KeywordWorkspaceOptions()
+        options.chartKeys = [ExactText(rows[0].id)]
+        let page = KeywordWorkspacePage(RangedKeywords(rows, since: nil, sortOrder: options.sortOrder), options: options)
+        #expect(page.chart.lines.count == 1)
+        #expect(page.summary.chartedCount == 1)
+    }
+}
+
+extension RespelledKeywordPairTests {
+    @Test func popularityDoesNotDependOnThePage() async throws {
+        let context = try pair()
+        let ordered = try await context.service.listKeywords(appStoreID: 123).items
+        let second = try #require(ordered.last)
+        context.modelContext.insert(KeywordDailyMetric(queryKey: second.queryKey, keyword: second.keyword, storefront: "us", platform: .iphone, popularityScore: 77, difficultyScore: nil, source: .appleAdsPopularity))
+        try context.modelContext.save()
+        let together = try await context.service.listKeywords(appStoreID: 123).items
+        let separate = try await context.service.listKeywords(appStoreID: 123, page: .init(limit: 1, cursor: "1")).items
+        #expect(separate.first?.popularityScore == 77)
+        #expect(together.last?.popularityScore == separate.first?.popularityScore)
+        let rows = try KeywordWorkspaceLoader.load(appStoreID: 123, in: ModelContext(context.container)).rows
+        #expect(rows.compactMap(\.displayedPopularityScore) == [77, 77])
+    }
+
+    @Test func storedKeywordsWithoutRelationshipCount() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("OpenASO-respelled-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let db = try ModelContainerFactory.makePersistentModelContainer(at: folder.appendingPathComponent("default.store"))
+        let context = try pair(append: false, db: db)
+        let overview = try await context.service.getAppOverview(appStoreID: 123)
+        #expect(overview.app.keywordCount == 2)
+        #expect(overview.keywordSummary.totalCount == 2)
+        let competitors = try await context.service.listCompetitors(appStoreID: 123).map(\.appStoreID).sorted()
+        #expect(competitors == ["7", "8"])
+        let plan = try await DailyRefreshPlanLoader(backgroundModelStore: context.backgroundModelStore).load(
+            configuration: DailyRefreshPlanConfiguration(
+                fallbackStorefrontCodes: ["us"], refreshRatingsAndReviews: false, popularityContextAppStoreID: nil,
+                appleAdsWebSession: nil,
+                appStoreConnectCredentials: AppStoreConnectCredentials(issuerID: "", keyID: "", privateKey: "")
+            )
+        )
+        let dailyKeys = plan.apps.flatMap(\.appDetailRequest.trackIdentityKeys)
+        #expect(dailyKeys.count == 2)
+        let removed = try await context.service.removeKeywords(appStoreID: 123, keywords: ["Café"], storefronts: ["us"])
+        #expect(removed.summary.removed == 2)
+    }
+}
+
+extension RespelledKeywordPairTests {
+    @Test func chartStopsAtTenKeywords() throws {
+        let terms = ["Caf\u{E9}"] + (2...10).map { "keyword \($0)" } + ["Cafe\u{301}"]
+        let rows = terms.enumerated().map { index, term in
+            let track = KeywordTrackSnapshot(identityKey: "123::\(term.lowercased())::us::iphone", appStoreID: 123, queryKey: "\(term.lowercased())::us::iphone", term: term, storefront: "us", platform: .iphone, rankingAppCount: nil, lastRefreshAt: .now, notes: "", statusMessage: nil, createdAt: .now)
+            return KeywordWorkspaceRow(track: track, storefront: nil, metrics: nil, history: [
+                KeywordRankingCrawlSummary(id: track.identityKey, rank: index + 1, searchedAt: .now, source: .appStoreWeb, resultCount: 20)
+            ], rankingApps: [])
+        }
+        let options = KeywordWorkspaceOptions()
+        let page = KeywordWorkspacePage(RangedKeywords(rows, since: nil, sortOrder: options.sortOrder), options: options)
+        #expect(page.chart.lines.count == 10)
+        #expect(page.summary.chartedCount == 10)
+    }
+}
+
+@MainActor
+struct RecoveredRankingListTests {
+    @Test func sameDayRefreshMustNotRepurposeAnotherAppsRecoveredList() async throws {
+        let page = SearchRankingPage(items: [SearchRankingItem(position: 1, appStoreID: 456, bundleID: nil, name: "Other", sellerName: nil)], source: .iTunesFallback)
+        let context = try MCPTestContext(rankingProvider: StubMCPRankingProvider(pages: ["budget::us::iphone": page]), useRankingRefreshCoordinator: true)
+        let first = try context.insertTrackedApp(appStoreID: 123, name: "Target")
+        let second = try context.insertTrackedApp(appStoreID: 456, name: "Other")
+        let track = try context.insertKeyword("budget", trackedApp: first.storeApp, storefront: "us")
+        _ = try context.insertKeyword("budget", trackedApp: second.storeApp, storefront: "us")
+        // The shape RankingSchemaV6Migrator.makeRecoveryCrawl emits for a tracked-only snapshot.
+        try context.insertDailyRanking(track: track, rank: 1, resultCount: 1,
+            searchedAt: isoDate("2026-05-07T10:00:00Z"), source: .iTunesFallback,
+            rows: [RankingRow(position: 1, appStoreID: 123, name: "Target")])
+        let before = try await context.service.listKeywordRankingHistory(appStoreID: 123, resultLimit: 10)
+        #expect(before.items.flatMap(\.rankedApps).map(\.appStoreID) == ["123"])
+        #expect(try await context.service.listKeywordRankingResults(appStoreID: 123).total == 0)
+        let refreshed = try await context.service.refreshKeywordRankings(appStoreID: 456, limit: 1)
+        #expect(refreshed.summary.refreshed == 1)
+        let after = try await context.service.listKeywordRankingHistory(appStoreID: 123, resultLimit: 10)
+        #expect(after.items.first?.rank == 1)
+        #expect(after.items.first?.searchedAt == before.items.first?.searchedAt)
+        let idsAfter = after.items.flatMap(\.rankedApps).map(\.appStoreID)
+        #expect(idsAfter == ["123"])
+        let secondHistory = try await context.service.listKeywordRankingHistory(appStoreID: 456, resultLimit: 10)
+        #expect(secondHistory.items.flatMap(\.rankedApps).map(\.appStoreID) == ["456"])
+        let db = ModelContext(context.container)
+        let crawls = try db.fetch(FetchDescriptor<RankingCrawlRecord>())
+        let keysAfter = crawls.map(\.observationKey)
+        #expect(keysAfter.count == 2)
+        #expect(crawls.filter(\.isTrackedRecovery).count == 1)
+        let persistedLists = try RankingResultStore.lists(of: crawls, in: db).values.map { $0.apps.map(\.appStoreID) }
+        #expect(Set(persistedLists) == [[123],[456]])
+    }
 }

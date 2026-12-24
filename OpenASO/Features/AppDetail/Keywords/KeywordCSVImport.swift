@@ -187,14 +187,7 @@ struct KeywordCSVImport: Sendable {
     private func saveMetrics(of entries: [Entry], in modelContext: ModelContext) throws {
         // The last row of each search that has any.
         let entries = Dictionary(entries.filter(\.hasMetrics).map { ($0.keyword.queryKey, $0) }) { $1 }
-        var storedMetrics: [String: KeywordDailyMetric] = [:]
-        for queryKeys in Array(entries.keys).batches(of: 500) {
-            for metrics in try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>(
-                predicate: #Predicate { queryKeys.contains($0.queryKey) }
-            )) {
-                storedMetrics[metrics.queryKey] = metrics
-            }
-        }
+        let storedMetrics = try KeywordDailyMetric.byQueryKey(entries.keys, in: modelContext)
 
         for (queryKey, entry) in entries {
             let keyword = entry.keyword

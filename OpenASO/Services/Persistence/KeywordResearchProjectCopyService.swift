@@ -297,7 +297,7 @@ actor KeywordResearchProjectCopyService {
                 target: preview.target,
                 trackIdentityKeys: Self.identityKeys(of: tracks, for: preview.items),
                 insertedTrackIdentityKeys: insertedTracks.map(\.identityKey),
-                alreadyPresentTrackIdentityKeys: Self.identityKeys(of: tracks, for: presentItems),
+                alreadyPresentTrackIdentityKeys: Self.identityKeys(of: currentTracks, for: presentItems),
                 convergedCompletedCopy: false
             )
         }
@@ -383,8 +383,8 @@ private extension KeywordResearchProjectCopyService {
     static func requireQueries(
         for keywords: [KeywordResearchKeyword],
         in modelContext: ModelContext
-    ) throws -> [String: KeywordQuery] {
-        let queryKeys = Array(Set(keywords.map(\.queryKey)))
+    ) throws -> [ExactText: KeywordQuery] {
+        let queryKeys = Set(keywords.map { ExactText($0.queryKey) }).map(\.value)
         guard !queryKeys.isEmpty else { return [:] }
 
         let descriptor = FetchDescriptor<KeywordQuery>(
@@ -393,7 +393,7 @@ private extension KeywordResearchProjectCopyService {
             }
         )
         let queries = try modelContext.fetch(descriptor)
-        let queriesByKey = Dictionary(uniqueKeysWithValues: queries.map { ($0.queryKey, $0) })
+        let queriesByKey = Dictionary(uniqueKeysWithValues: queries.map { (ExactText($0.queryKey), $0) })
         for keyword in keywords {
             guard let query = queriesByKey[keyword.queryKey] else {
                 throw KeywordResearchProjectCopyError.sharedQueryNotFound(keyword.queryKey)

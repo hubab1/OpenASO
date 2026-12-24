@@ -24,7 +24,7 @@ struct AppKeywordsView: View {
             storefront: storefront,
             searchText: searchText,
             state: state,
-            chartKeys: chartSelections[chartSelectionKey].map(Set.init),
+            chartKeys: chartSelections[chartSelectionKey].map { Set($0.map(ExactText.init)) },
             sortOrder: table.sortOrder
         ))
         let isReady = workspace.rows != nil && page.hasKeywords
@@ -37,7 +37,7 @@ struct AppKeywordsView: View {
                     screenshotDownloadProgressStore: services.screenshotDownloadProgressStore
                 )
                 KeywordTableView(workspace: workspace, page: page, table: table) { keywordIDs in
-                    chartSelections[chartSelectionKey] = keywordIDs.sorted()
+                    chartSelections[chartSelectionKey] = keywordIDs.sorted().map(\.value)
                 }
             }
             .frame(minHeight: 300)

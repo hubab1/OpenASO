@@ -55,19 +55,7 @@ final class KeywordMetricsService: Sendable {
     }
 
     func metricsMap(for queryKeys: [String], in modelContext: ModelContext) throws -> [String: KeywordDailyMetric] {
-        let uniqueQueryKeys = Array(Set(queryKeys))
-        guard !uniqueQueryKeys.isEmpty else {
-            return [:]
-        }
-
-        let targetQueryKeys = uniqueQueryKeys
-        let descriptor = FetchDescriptor<KeywordDailyMetric>(
-            predicate: #Predicate { metrics in
-                targetQueryKeys.contains(metrics.queryKey)
-            }
-        )
-        let metrics = try modelContext.fetch(descriptor)
-        return Dictionary(metrics.map { ($0.queryKey, $0) }) { first, _ in first }
+        try KeywordDailyMetric.byQueryKey(queryKeys, in: modelContext)
     }
 
     /// Fetches Apple Ads popularity evidence for app-independent query scopes.
@@ -1017,14 +1005,7 @@ final class KeywordMetricsService: Sendable {
         evidence: [KeywordPopularityMetricEvidence],
         in modelContext: ModelContext
     ) throws -> [KeywordPopularityMetricOutcome] {
-        let queryKeys = evidence.map(\.target.queryKey)
-        let descriptor = FetchDescriptor<KeywordDailyMetric>(
-            predicate: #Predicate { metric in
-                queryKeys.contains(metric.queryKey)
-            }
-        )
-        let existingMetrics = try modelContext.fetch(descriptor)
-        var metricsByQueryKey = Dictionary(existingMetrics.map { ($0.queryKey, $0) }) { first, _ in first }
+        var metricsByQueryKey = try KeywordDailyMetric.byQueryKey(evidence.map(\.target.queryKey), in: modelContext)
         var outcomes: [KeywordPopularityMetricOutcome] = []
         outcomes.reserveCapacity(evidence.count)
 
@@ -1100,13 +1081,7 @@ final class KeywordMetricsService: Sendable {
     }
 
     private static func fetchMetrics(queryKey: String, in modelContext: ModelContext) throws -> KeywordDailyMetric? {
-        let targetQueryKey = queryKey
-        let descriptor = FetchDescriptor<KeywordDailyMetric>(
-            predicate: #Predicate { metrics in
-                metrics.queryKey == targetQueryKey
-            }
-        )
-        return try modelContext.fetch(descriptor).first
+        try KeywordDailyMetric.byQueryKey([queryKey], in: modelContext)[queryKey]
     }
 
     private static func upsertMetrics(_ payload: KeywordMetricsPayload, for track: TrackedAppKeyword, in modelContext: ModelContext) {

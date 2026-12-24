@@ -83,7 +83,7 @@ enum KeywordWorkspaceLoader {
             predicate: #Predicate { $0.appStoreID == appStoreID }
         )).map(KeywordTrackSnapshot.init)
         let queryKeys = Set(tracks.map { ExactText($0.queryKey) }).map(\.value)
-        let metrics = try fetchMetrics(queryKeys: queryKeys, in: modelContext)
+        let metrics = try KeywordMetricsSnapshot.map(for: queryKeys, in: modelContext)
         let statuses = try TrackedKeywordRefreshStatusStore.snapshots(for: tracks.map(\.identityKey), in: modelContext)
         try Task.checkCancellation()
         let histories = try loadHistories(
@@ -113,15 +113,6 @@ enum KeywordWorkspaceLoader {
             )
         }
         return KeywordWorkspaceContent(rows: KeywordWorkspaceProjection.orderedRows(rows), histories: histories)
-    }
-
-    private static func fetchMetrics(
-        queryKeys: [String], in modelContext: ModelContext
-    ) throws -> [String: KeywordMetricsSnapshot] {
-        let metrics = try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>(
-            predicate: #Predicate { queryKeys.contains($0.queryKey) }
-        ))
-        return Dictionary(metrics.map { ($0.queryKey, KeywordMetricsSnapshot($0)) }) { first, _ in first }
     }
 
     private static func loadHistories(

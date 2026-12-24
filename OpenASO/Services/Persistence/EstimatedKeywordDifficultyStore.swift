@@ -378,7 +378,7 @@ enum EstimatedKeywordDifficultyStore {
         queryKeys: [String],
         in modelContext: ModelContext
     ) throws -> [String: EstimatedKeywordDifficultySnapshot] {
-        let targetQueryKeys = Array(Set(queryKeys))
+        let targetQueryKeys = Set(queryKeys.map(ExactText.init)).map(\.value)
         guard !targetQueryKeys.isEmpty else { return [:] }
 
         let descriptor = FetchDescriptor<EstimatedKeywordDifficultyMetric>(
@@ -402,7 +402,7 @@ enum EstimatedKeywordDifficultyStore {
         queryKeys: [String],
         in modelContext: ModelContext
     ) throws {
-        let targetQueryKeys = Array(Set(queryKeys))
+        let targetQueryKeys = Set(queryKeys.map(ExactText.init)).map(\.value)
         guard !targetQueryKeys.isEmpty else { return }
 
         let metricDescriptor = FetchDescriptor<EstimatedKeywordDifficultyMetric>(

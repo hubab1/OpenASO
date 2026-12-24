@@ -927,7 +927,11 @@ final class RankingRefreshCoordinator: Sendable {
             },
             sortBy: [SortDescriptor(\.observedAt, order: .reverse)]
         )
-        return try modelContext.fetch(sameDayDescriptor).first(where: \.queryKey, isExactly: queryKey)
+        // A recovered list belongs to the history of one app. A new search must
+        // not replace it.
+        return try modelContext.fetch(sameDayDescriptor)
+            .filter { !$0.isTrackedRecovery }
+            .first(where: \.queryKey, isExactly: queryKey)
     }
 
     private func storefrontRatingSource(for rankingSource: RankingSource) -> AppStorefrontSource {

@@ -151,8 +151,8 @@ enum TrackedKeywordRefreshStatusStore {
     static func snapshots(
         for trackIdentityKeys: [String],
         in modelContext: ModelContext
-    ) throws -> [String: KeywordRefreshStatusSnapshot] {
-        let identityKeys = Array(Set(trackIdentityKeys))
+    ) throws -> [ExactText: KeywordRefreshStatusSnapshot] {
+        let identityKeys = Set(trackIdentityKeys.map(ExactText.init)).map(\.value)
         guard !identityKeys.isEmpty else { return [:] }
 
         let descriptor = FetchDescriptor<TrackedKeywordRefreshStatus>(
@@ -165,8 +165,8 @@ enum TrackedKeywordRefreshStatusStore {
 
     static func snapshots(
         from records: [TrackedKeywordRefreshStatus]
-    ) -> [String: KeywordRefreshStatusSnapshot] {
-        let grouped = Dictionary(grouping: records, by: \.trackIdentityKey)
+    ) -> [ExactText: KeywordRefreshStatusSnapshot] {
+        let grouped = Dictionary(grouping: records) { ExactText($0.trackIdentityKey) }
         return grouped.mapValues(snapshot(from:))
     }
 
@@ -196,6 +196,7 @@ enum TrackedKeywordRefreshStatusStore {
             }
         )
         let existingRecords = try modelContext.fetch(descriptor)
+            .filter { ExactText($0.trackIdentityKey) == ExactText(trackIdentityKey) }
         if let latest = latestRecord(for: domain, in: existingRecords) {
             guard latest.updatedAt <= updatedAt else { return }
             if latest.updatedAt == updatedAt {
@@ -222,7 +223,7 @@ enum TrackedKeywordRefreshStatusStore {
         for trackIdentityKeys: [String],
         in modelContext: ModelContext
     ) throws {
-        let identityKeys = Array(Set(trackIdentityKeys))
+        let identityKeys = Set(trackIdentityKeys.map(ExactText.init)).map(\.value)
         guard !identityKeys.isEmpty else { return }
 
         let descriptor = FetchDescriptor<TrackedKeywordRefreshStatus>(
@@ -262,16 +263,15 @@ enum TrackedKeywordRefreshStatusStore {
         let trackIdentityKey = track.identityKey
         let trackCreatedAt = track.createdAt
         let domainRaw = domain.rawValue
-        var descriptor = FetchDescriptor<TrackedKeywordRefreshStatus>(
+        let descriptor = FetchDescriptor<TrackedKeywordRefreshStatus>(
             predicate: #Predicate { status in
                 status.trackIdentityKey == trackIdentityKey
                     && status.trackCreatedAt == trackCreatedAt
                     && status.domainRaw == domainRaw
             }
         )
-        descriptor.fetchLimit = 1
 
-        if try modelContext.fetch(descriptor).isEmpty {
+        if try modelContext.fetch(descriptor).first(where: \.trackIdentityKey, isExactly: trackIdentityKey) == nil {
             modelContext.insert(TrackedKeywordRefreshStatus(
                 trackIdentityKey: track.identityKey,
                 trackCreatedAt: track.createdAt,

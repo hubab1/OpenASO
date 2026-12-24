@@ -72,12 +72,19 @@ final class DailyRefreshPlanLoader: Sendable {
                 SortDescriptor(\.appStoreID, order: .forward),
             ])
             let apps = try modelContext.fetch(descriptor)
+            // `keywordTracks` can miss rows from older versions.
+            let tracksByApp = Dictionary(
+                grouping: try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>()), by: \.appStoreID
+            )
             let fallbackStorefrontCodes = configuration.fallbackStorefrontCodes
             return try HeadlessRefreshPlan(apps: apps.map { app in
                 guard app.storeApp.appStoreID == app.appStoreID else {
                     throw DailyRefreshPlanLoaderError.inconsistentTrackedApp
                 }
-                guard app.keywordTracks.allSatisfy({ track in
+                let storedTracks = tracksByApp[app.appStoreID] ?? []
+                let storedIDs = Set(storedTracks.map(\.persistentModelID))
+                let tracks = storedTracks + app.keywordTracks.filter { !storedIDs.contains($0.persistentModelID) }
+                guard tracks.allSatisfy({ track in
                     guard let platform = AppPlatform(rawValue: track.platformRaw) else {
                         return false
                     }
@@ -105,14 +112,14 @@ final class DailyRefreshPlanLoader: Sendable {
                 }) else {
                     throw DailyRefreshPlanLoaderError.inconsistentTrackedApp
                 }
-                let trackIdentityKeys = app.keywordTracks.map(\.identityKey).sorted()
+                let trackIdentityKeys = tracks.map { ExactText($0.identityKey) }.sorted().map(\.value)
                 let storefrontCodes = DailyRefreshStorefrontScope.codes(
-                    trackedStorefronts: app.keywordTracks.map(\.storefront),
+                    trackedStorefronts: tracks.map(\.storefront),
                     defaultStorefront: app.storeApp.defaultStorefront,
                     fallback: fallbackStorefrontCodes
                 )
                 let metadataStorefrontCodes = DailyRefreshStorefrontScope.metadataCodes(
-                    trackedStorefronts: app.keywordTracks.map(\.storefront),
+                    trackedStorefronts: tracks.map(\.storefront),
                     defaultStorefront: app.storeApp.defaultStorefront,
                     fallback: fallbackStorefrontCodes
                 )
