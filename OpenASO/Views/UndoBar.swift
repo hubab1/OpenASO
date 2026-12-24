@@ -7,6 +7,8 @@ final class UndoOffer {
     private(set) var message: String?
     /// The button next to the message. Nil when there is only a message.
     private(set) var actionTitle: String?
+    /// Grows with every message, because the same one can come twice.
+    private(set) var count = 0
 
     @ObservationIgnored private var action: (() -> Void)?
     @ObservationIgnored private weak var undoManager: UndoManager?
@@ -38,12 +40,20 @@ final class UndoOffer {
     ) {
         close()
         self.message = message
+        count += 1
         self.actionTitle = actionTitle
         self.action = action
         expiry = Task { [weak self] in
             try? await Task.sleep(for: duration)
             if !Task.isCancelled { self?.close() }
         }
+    }
+
+    /// For VoiceOver: "3 keywords deleted. Undo is available for ten seconds."
+    var spokenText: String? {
+        guard let message, let actionTitle else { return message }
+        let end = message.hasSuffix(".") ? "" : "."
+        return "\(message)\(end) \(actionTitle) is available for ten seconds."
     }
 
     /// What the button does.
@@ -93,9 +103,8 @@ private struct UndoBar: ViewModifier {
                 .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
                 .padding(.bottom, 16 + inset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .onChange(of: message, initial: true) {
-                    let button = offer.actionTitle.map { ". \($0) is available for ten seconds." }
-                    AccessibilityNotification.Announcement(message + (button ?? "")).post()
+                .onChange(of: offer.count, initial: true) {
+                    AccessibilityNotification.Announcement(offer.spokenText ?? message).post()
                 }
             }
         }

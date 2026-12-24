@@ -93,6 +93,8 @@ final class KeywordTableState {
     var sortOrder = KeywordTableColumn.defaultSortOrder
     /// The IDs of the selected keywords.
     var selection: Set<String> = []
+    /// Asks the table to scroll to the first of them.
+    var revealsSelection = false
 }
 
 enum AppDetailWorkspaceView: String, CaseIterable, Identifiable {

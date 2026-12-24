@@ -194,13 +194,15 @@ extension KeywordFigures.Median {
         rank?.formatted(.number.precision(.fractionLength(0...1)))
     }
 
-    /// "26 of 34 rank"
+    /// "26 of 34 rank" or "0 checked"
     var label: String {
-        "\(rankedCount.formatted()) of \(checkedCount.formatted()) \(checkedCount == 1 ? "ranks" : "rank")"
+        guard checkedCount > 0 else { return "0 checked" }
+        return "\(rankedCount.formatted()) of \(checkedCount.formatted()) \(checkedCount == 1 ? "ranks" : "rank")"
     }
 
     /// The numbers as one sentence.
     var text: String {
+        guard checkedCount > 0 else { return "No median rank, 0 keywords checked" }
         let keywords = "\(rankedCount.formatted()) of \(DisplayText.count(checkedCount, "keyword")) \(checkedCount == 1 ? "ranks" : "rank")"
         return rankText.map { "Median rank \($0), \(keywords)" } ?? "No median rank, \(keywords)"
     }

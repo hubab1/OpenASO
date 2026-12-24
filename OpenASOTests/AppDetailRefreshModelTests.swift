@@ -203,13 +203,16 @@ struct AppDetailRefreshModelTests {
         options.workspaceView = .ratings
         options.storefrontCode = "de"
         options.searchText = "notes"
-        options.show([track("us")])
+        let table = options.keywordTable(for: 1)
+        options.show([track("us")], ofApp: 1)
         #expect(options.workspaceView == .keywords)
         #expect(options.storefrontCode == nil)
         #expect(options.searchText.isEmpty)
+        #expect(table.selection == [track("us").identityKey])
+        #expect(table.revealsSelection)
 
         options.storefrontCode = "de"
-        options.show([track("us"), track("de")])
+        options.show([track("us"), track("de")], ofApp: 1)
         #expect(options.storefrontCode == "de")
     }
 

@@ -81,7 +81,12 @@ struct KeywordPopularityNote: Equatable {
             reason = "The next refresh updates it."
             action = .refresh
         }
-        let state = updatedAt.map { "Popularity is from \(Self.day($0, now: now))." } ?? "No popularity yet."
+        let state = switch updatedAt {
+        case nil: "No popularity yet."
+        // The file did not say when.
+        case .distantPast?: "Popularity is from an imported file."
+        case let date?: "Popularity is from \(Self.day(date, now: now))."
+        }
         text = "\(state) \(reason)"
     }
 

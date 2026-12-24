@@ -10,14 +10,14 @@ struct KeywordTableTextTests {
     /// One check a day, the last one now.
     private func row(
         ranks: [Int?] = [], sources: [RankingSource] = [], storefront: String = "us", platform: AppPlatform = .iphone,
-        popularity: Int? = nil, popularityAge: TimeInterval = 0, status: KeywordRefreshStatusSnapshot = .empty
+        popularity: Int? = nil, popularityDate: Date? = nil, status: KeywordRefreshStatusSnapshot = .empty
     ) -> KeywordWorkspaceRow {
         let row = makeKeywordRow("meeting notes", storefront: storefront, platform: platform, ranks: ranks, latestSearch: now)
         return KeywordWorkspaceRow(
             track: row.track,
             storefront: row.storefront,
             metrics: KeywordMetricsSnapshot(
-                popularityScore: popularity, difficultyScore: nil, updatedAt: now - popularityAge, notes: nil
+                popularityScore: popularity, difficultyScore: nil, updatedAt: popularityDate ?? now, notes: nil
             ),
             refreshStatus: status,
             history: row.trendSnapshots.enumerated().map { index, check in
@@ -46,6 +46,11 @@ struct KeywordTableTextTests {
         #expect(service.isFromSearchService)
         #expect(service.help.hasPrefix("From Apple's search service. An iPad can show another order."))
         #expect(service.spokenText == "Rank 18, from Apple's search service")
+
+        let imported = KeywordRankText(row(ranks: [18], sources: [.importedFile]), isChecking: false)
+        #expect(!imported.isFromSearchService)
+        #expect(imported.help.hasPrefix("From an imported file."))
+        #expect(imported.spokenText == "Rank 18, from an imported file")
     }
 
     @Test
@@ -109,13 +114,14 @@ struct KeywordTableTextTests {
     // MARK: - Popularity
 
     private func note(
-        popularity: Int? = nil, age: TimeInterval = 0, message: String? = nil, access: KeywordPopularityAccess = .connected
+        popularity: Int? = nil, age: TimeInterval = 0, date: Date? = nil, message: String? = nil,
+        access: KeywordPopularityAccess = .connected
     ) -> KeywordPopularityNote? {
         let status = KeywordRefreshStatusSnapshot(
             rankingMessage: nil, rankingUpdatedAt: nil, popularityMessage: message, popularityUpdatedAt: now
         )
         return KeywordPopularityNote(
-            row(popularity: popularity, popularityAge: age, status: status),
+            row(popularity: popularity, popularityDate: date ?? now - age, status: status),
             access: access, freshDate: now - 7 * 86_400, now: now
         )
     }
@@ -168,6 +174,13 @@ struct KeywordTableTextTests {
         let lastYear = note(popularity: 27, age: 200 * 86_400)
         let dayWithYear = (now - 200 * 86_400).formatted(.dateTime.day().month(.wide).year())
         #expect(lastYear?.text.hasPrefix("Popularity is from \(dayWithYear).") == true)
+    }
+
+    @Test
+    func aPopularityFromAFileWithoutADateSaysSo() {
+        let imported = note(popularity: 27, date: .distantPast)
+        #expect(imported?.text == "Popularity is from an imported file. The next refresh updates it.")
+        #expect(imported?.action == .refresh)
     }
 
     @Test

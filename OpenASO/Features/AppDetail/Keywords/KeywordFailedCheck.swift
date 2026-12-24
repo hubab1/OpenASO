@@ -43,11 +43,11 @@ struct KeywordFailures: Equatable {
         reasons = counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
     }
 
-    /// "4 of 36 keywords could not be refreshed."
+    /// "4 of 36 keywords could not be updated."
     var text: ErrorText {
         let keywords = "\(keywordIDs.count.formatted()) of \(DisplayText.count(keywordCount, "keyword"))"
         return ErrorText(
-            "\(keywords) could not be refreshed.",
+            "\(keywords) could not be updated.",
             details: reasons.isEmpty ? nil : reasons.prefix(3).joined(separator: "\n")
         )
     }

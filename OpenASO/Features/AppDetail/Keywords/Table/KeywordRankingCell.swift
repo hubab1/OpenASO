@@ -21,7 +21,7 @@ struct KeywordRankingCellState: Equatable {
 
     /// Explains the ranks that are not from the App Store's page.
     func note(forRank rank: Int) -> String? {
-        guard let source, !source.isFromAppStorePage(rank: rank) else { return nil }
+        guard source?.origin(ofRank: rank) == .iTunesFallback else { return nil }
         return RankText.searchServiceNote(for: [keyword.platform])
     }
 }

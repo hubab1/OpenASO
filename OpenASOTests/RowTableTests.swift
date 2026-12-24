@@ -157,6 +157,26 @@ struct RowTableTests {
         #expect(offset(of: table, in: scrollView) == 0)
     }
 
+    @Test(arguments: [0, 3, 30])
+    func aScrolledListThatGetsShorterShowsItsRows(count: Int) async throws {
+        let (table, scrollView) = try show()
+        try await eventually { table.numberOfRows == 100 }
+        table.scrollRowToVisible(99)
+
+        content.ids = Array(0..<count)
+        try await eventually { table.numberOfRows == count }
+        if count == 30 {
+            #expect(table.rows(in: table.visibleRect).contains(29))
+            #expect(offset(of: table, in: scrollView) > 0)
+        } else {
+            #expect(offset(of: table, in: scrollView) == 0)
+        }
+
+        content.ids = Array(0..<100)
+        try await eventually { table.numberOfRows == 100 }
+        #expect(table.rows(in: table.visibleRect).length > 0)
+    }
+
     @Test
     func theSelectionFollowsItsRowsAndReportsClicks() async throws {
         let (table, _) = try show()

@@ -44,6 +44,7 @@ struct KeywordTableView: View {
                 deselectMissingKeywords()
                 shareSelection()
             }
+            .onChange(of: table.revealsSelection, initial: true) { revealSelection() }
             .onChange(of: workspace.pendingDeletions) { deselectMissingKeywords() }
             // Every app keeps its own selection.
             .onChange(of: Selection(appStoreID: workspace.appStoreID, keywordIDs: table.selection), initial: true) {
@@ -272,6 +273,13 @@ struct KeywordTableView: View {
         }
         table.selection = Set(ids)
         scrollTarget = ids.first
+    }
+
+    /// Scrolls to the first of the keywords that "Add Keywords" has just selected.
+    private func revealSelection() {
+        guard table.revealsSelection else { return }
+        table.revealsSelection = false
+        scrollTarget = page.rows.first { table.selection.contains($0.id) }?.id
     }
 
     // MARK: - Deleting

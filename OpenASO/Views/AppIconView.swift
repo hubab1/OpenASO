@@ -115,7 +115,12 @@ struct AppIconImageView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .task(id: LoadID(request: request, isMissing: image == nil && loaded == nil)) {
-            await loadImage()
+            if image == nil, let cachedImage {
+                // Another view loaded the icon after this one was drawn.
+                self.loaded = (request, cachedImage)
+            } else {
+                await loadImage()
+            }
         }
     }
 

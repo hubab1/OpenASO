@@ -58,6 +58,8 @@ private struct KeywordRankingChartPlot: View {
             let geometry = KeywordRankingChartGeometry(chart, size: proxy.size)
             KeywordRankingChartLines(chart: chart, geometry: geometry, highlightedLineID: highlightedLineID)
                 .equatable()
+                // macOS 15 can go on showing the drawing of the app that was open before.
+                .id(chart.lines.map(\.id))
                 .overlay {
                     KeywordRankingChartPointer(chart: chart, geometry: geometry)
                 }

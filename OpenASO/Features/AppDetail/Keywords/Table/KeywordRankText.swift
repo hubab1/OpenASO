@@ -37,8 +37,11 @@ struct KeywordRankText: Equatable {
             return
         }
         text = rank.formatted()
-        isFromSearchService = !check.source.isFromAppStorePage(rank: rank)
-        if isFromSearchService {
+        isFromSearchService = check.isFromSearchService
+        if check.source == .importedFile {
+            help = "From an imported file.\n\(checked)"
+            spokenText = "Rank \(rank), from an imported file"
+        } else if isFromSearchService {
             let device = row.track.platform == .mac ? "A Mac" : "An \(row.track.platform.displayName)"
             help = "From Apple's search service. \(device) can show another order.\n\(checked)"
             spokenText = "Rank \(rank), from Apple's search service"

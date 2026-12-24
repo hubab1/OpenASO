@@ -156,6 +156,17 @@ struct UndoOfferTests {
     }
 
     @Test
+    func voiceOverReadsWholeSentences() {
+        let offer = UndoOffer()
+        offer.show("3 keywords deleted", undoManager: nil) {}
+        #expect(offer.spokenText == "3 keywords deleted. Undo is available for ten seconds.")
+        offer.show("3 keywords imported. Ranks are being checked.", undoManager: nil) {}
+        #expect(offer.spokenText == "3 keywords imported. Ranks are being checked. Undo is available for ten seconds.")
+        offer.tell("Copied")
+        #expect(offer.spokenText == "Copied")
+    }
+
+    @Test
     func aMessageCanLeadToWhatWasDone() {
         let undoManager = UndoManager()
         let offer = UndoOffer()

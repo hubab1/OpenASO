@@ -86,12 +86,12 @@ struct AppDetailMessageTests {
             failing("diary", at: 1), failing("budget", country: "de", at: 3, reason: "Your Mac is offline.")
         ]
         let everywhere = try #require(makeFailures(rows))
-        #expect(everywhere.text.message == "4 of 36 keywords could not be refreshed.")
+        #expect(everywhere.text.message == "4 of 36 keywords could not be updated.")
         #expect(everywhere.text.details == "Apple is limiting requests.\nYour Mac is offline.")
         #expect(everywhere.lastFailedAt == start.addingTimeInterval(3 * 3_600))
 
         let germany = try #require(makeFailures(rows, in: .storefront(code: "de", title: "Germany")))
-        #expect(germany.text == ErrorText("1 of 6 keywords could not be refreshed.", details: "Your Mac is offline."))
+        #expect(germany.text == ErrorText("1 of 6 keywords could not be updated.", details: "Your Mac is offline."))
         #expect(germany.keywordIDs == [rows[3].id])
         #expect(makeFailures(rows, in: .storefront(code: "fr", title: "France")) == nil)
     }
