@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// The files a person saves from the pages of an app, or adds to them.
@@ -16,25 +17,36 @@ final class AppDetailTransfer {
         let id = UUID()
         let title: String
         let text: String
+        /// The file that was saved.
+        var fileURL: URL?
     }
 
     /// Shows the dialog in which a person picks the file to import.
     var isChoosingFile = false
-    private(set) var isImporting = false
+    /// The file that is being imported, while its sheet is open.
+    fileprivate(set) var keywordImport: KeywordImportModel?
+    fileprivate var choosesOtherFile = false
     fileprivate var isSaving = false
     fileprivate var message: Message?
-    /// What to say once the file is saved.
-    private var savedMessage: Message?
+    /// What the file holds that is about to be saved.
+    private var contents: String?
+    private var isPreparingFile = false
     fileprivate private(set) var document = CSVDocument(text: "")
     fileprivate private(set) var filename = "keywords.csv"
+    private var openFile: ((URL) -> Void)?
+
+    var isImporting: Bool { keywordImport != nil }
 
     // MARK: - Export
 
     func export(_ file: File, of app: AppDetailRefreshAppSnapshot, options: AppDetailOptions, services: AppServices) {
+        guard !isPreparingFile else { return }
+        isPreparingFile = true
         let state = options.keywordState
         let (storefront, searchText) = (options.storefront, options.searchText)
         let export = KeywordCSVExport(
-            appStoreID: app.appStoreID, appName: app.name, storefront: storefront, searchText: searchText, state: state
+            appStoreID: app.appStoreID, appName: app.name, storefront: storefront, searchText: searchText, state: state,
+            rows: services.keywordWorkspaces.workspace(for: app.appStoreID).rows
         )
         let ratingsPeriod = options.ratingsPeriod
         let appStoreConnectStatus = services.ratings.ratings(for: app.appStoreID)
@@ -44,14 +56,15 @@ final class AppDetailTransfer {
             canReply: appStoreConnectStatus.mayBeOwnApp
         )
         Task {
+            defer { isPreparingFile = false }
             do {
                 guard let modelStore = services.backgroundModelStore else { throw Self.unavailable }
                 let csvExport = try await modelStore.read { modelContext in
                     switch file {
                     case .keywords:
-                        CSVExport(csv: try export.keywords(in: modelContext))
+                        try export.keywords(in: modelContext)
                     case .rankingHistory:
-                        CSVExport(csv: try export.rankingHistory(in: modelContext))
+                        try export.rankingHistory(in: modelContext)
                     case .ratings:
                         try AppDetailRatingsCSVExporter.latest(
                             appStoreID: app.appStoreID, appName: app.name,
@@ -69,14 +82,16 @@ final class AppDetailTransfer {
                 guard !csvExport.isEmpty else {
                     message = Message(
                         title: "Nothing to Export",
-                        text: "There is nothing for the country, period and filters that you chose."
+                        text: csvExport.emptyText ?? "There is nothing for the country, period and filters that you chose."
                     )
                     return
                 }
                 document = CSVDocument(text: csvExport.csv)
-                savedMessage = csvExport.contents.map { Message(title: "Export Complete", text: "\($0) exported.") }
-                let period = file == .ratingHistory ? ratingsPeriod : state.period
-                filename = Self.filename(for: file, appName: app.name, period: period)
+                contents = csvExport.contents
+                filename = file.name(
+                    appName: app.name, country: storefront.storefrontCode, device: state.selectedPlatformFilter,
+                    period: file == .ratingHistory ? ratingsPeriod : state.period
+                )
                 isSaving = true
                 services.analyticsService.capture(.csvExported(type: file.rawValue))
             } catch {
@@ -85,86 +100,73 @@ final class AppDetailTransfer {
         }
     }
 
-    fileprivate func exportFinished() {
-        message = savedMessage
+    /// Says what the saved file holds.
+    func exportFinished(_ url: URL) {
+        document = CSVDocument(text: "")
+        message = Message(
+            title: "\(contents ?? "File") exported",
+            text: "“\(url.lastPathComponent)” is saved in “\(url.deletingLastPathComponent().lastPathComponent)”.",
+            fileURL: url
+        )
     }
 
-    fileprivate func exportFailed(_ error: Error) {
-        message = Message(title: "Export Failed", text: OpenASOError.map(error).localizedDescription)
-    }
-
-    private static func filename(for file: File, appName: String, period: Period) -> String {
-        func slug(_ text: String) -> String {
-            text.components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { !$0.isEmpty }
-                .joined(separator: "-")
-                .lowercased()
-        }
-        let app = slug(appName)
-        return switch file {
-        case .keywords:
-            app.isEmpty ? "keywords.csv" : "\(app)-keywords.csv"
-        case .rankingHistory:
-            "\(app.isEmpty ? "keywords" : app)-ranking-history-\(slug(period.title)).csv"
-        case .ratings:
-            app.isEmpty ? "ratings.csv" : "\(app)-ratings.csv"
-        case .ratingHistory:
-            "\(app.isEmpty ? "app" : app)-rating-history-\(slug(period.title)).csv"
-        case .reviews:
-            app.isEmpty ? "reviews.csv" : "\(app)-reviews.csv"
-        }
+    fileprivate func exportFailed(_ error: any Error) {
+        message = Message(title: "The File Could Not Be Saved", text: ErrorText(error).message)
     }
 
     // MARK: - Import
 
-    fileprivate func importFile(
-        _ selection: Result<[URL], Error>, into app: AppDetailRefreshAppSnapshot,
-        refresh: AppDetailRefreshModel, services: AppServices
-    ) {
-        guard !isImporting else { return }
-        isImporting = true
-        Task {
-            defer { isImporting = false }
-            do {
-                guard let url = try selection.get().first else { return }
-                guard let modelStore = services.backgroundModelStore else { throw Self.unavailable }
-                let csvImport = KeywordCSVImport(
-                    appStoreID: app.appStoreID,
-                    platform: app.defaultPlatform,
-                    appCatalogService: services.appCatalogService
-                )
-                let rows = try await KeywordCSVImport.readRows(ofFileAt: url)
-                let result = try await modelStore.write { try csvImport.add(rows, in: $0) }
-                finishImport(result, into: app, refresh: refresh, services: services)
-            } catch {
-                services.analyticsService.capture(.csvImported(rowCount: 0, result: "failure"))
-                message = Message(title: "Import Failed", text: OpenASOError.map(error).localizedDescription)
-            }
+    /// Whether a file can be dropped now.
+    var canImportFile: Bool { openFile != nil && !isImporting }
+
+    /// Shows what the import of the file will do.
+    func importFile(at url: URL) {
+        guard canImportFile else { return }
+        openFile?(url)
+    }
+
+    /// The app on screen gets the next file.
+    fileprivate func follow(_ app: AppDetailRefreshAppSnapshot, services: AppServices) {
+        openFile = { [weak self] url in
+            self?.keywordImport = KeywordImportModel(fileURL: url, app: app, modelStore: services.backgroundModelStore)
         }
     }
 
-    private func finishImport(
-        _ result: KeywordCSVImport.Result, into app: AppDetailRefreshAppSnapshot,
-        refresh: AppDetailRefreshModel, services: AppServices
-    ) {
-        let summary = result.summary
-        for platform in result.createdAppPlatforms {
-            services.analyticsService.capture(.trackedAppAdded(platform: platform, source: "csv_import"))
+    fileprivate func importFile(_ selection: Result<[URL], any Error>) {
+        switch selection {
+        case .success(let urls):
+            if let url = urls.first { importFile(at: url) }
+        case .failure(let error):
+            message = Message(title: "The File Could Not Be Opened", text: ErrorText(error).message)
         }
-        services.analyticsService.capture(.csvImported(rowCount: summary.insertedCount, result: "success"))
-        refresh.refreshImportedKeywords(result.addedKeywords, first: app.appStoreID, services: services)
-        message = if summary.insertedCount == 0 {
-            Message(title: "Nothing Imported", text: summary.nothingImportedMessage)
-        } else {
-            Message(
-                title: "Import Complete",
-                text: "Imported \(DisplayText.count(summary.insertedCount, "keyword")) across \(DisplayText.count(summary.importedAppIDs.count, "app")). Created \(DisplayText.count(summary.createdAppCount, "app")). \(summary.skippedRowsMessage)"
-            )
-        }
+    }
+
+    fileprivate func showImportError(_ error: any Error) {
+        message = Message(title: "The Import Could Not Be Undone", text: ErrorText(error).message)
     }
 
     private static var unavailable: OpenASOError {
         .providerUnavailable("The background model store is unavailable.")
+    }
+}
+
+extension AppDetailTransfer.File {
+    /// "granola-keywords-germany.csv". Only the name says what the page was limited to.
+    func name(appName: String, country: String?, device: PlatformFilter, period: Period) -> String {
+        let app = DisplayText.shortAppName(appName)
+        let country = country.map { StorefrontCatalog.country($0).name }
+        let device = if case .platform(let platform) = device { platform.displayName } else { String?.none }
+        let parts = switch self {
+        case .keywords: [app, "keywords", country, device]
+        case .rankingHistory: [app, "ranking history", country, device, period.title]
+        case .ratings: [app, "ratings", country]
+        case .ratingHistory: [app, "rating history", country, period.title]
+        case .reviews: [app, "reviews", country]
+        }
+        return parts.compactMap { $0?.lowercased() }
+            .flatMap { $0.components(separatedBy: CharacterSet.alphanumerics.inverted) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "-") + ".csv"
     }
 }
 
@@ -179,6 +181,10 @@ extension View {
 
 private struct AppDetailTransferDialogs: ViewModifier {
     @Environment(AppServices.self) private var services
+    @Environment(MainNavigation.self) private var navigation
+    @Environment(UndoOffer.self) private var undoOffer
+    @Environment(\.undoManager) private var undoManager
+    @Environment(\.modelContext) private var modelContext
 
     @Bindable var transfer: AppDetailTransfer
     let app: AppDetailRefreshAppSnapshot
@@ -186,6 +192,8 @@ private struct AppDetailTransferDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(transfer)
+            .onChange(of: app.appStoreID, initial: true) { transfer.follow(app, services: services) }
             .fileExporter(
                 isPresented: $transfer.isSaving,
                 document: transfer.document,
@@ -193,19 +201,87 @@ private struct AppDetailTransferDialogs: ViewModifier {
                 defaultFilename: transfer.filename
             ) { result in
                 switch result {
-                case .success: transfer.exportFinished()
+                case .success(let url): transfer.exportFinished(url)
                 case .failure(let error): transfer.exportFailed(error)
                 }
             }
             .fileImporter(
                 isPresented: $transfer.isChoosingFile,
-                allowedContentTypes: [.commaSeparatedText, .plainText],
+                allowedContentTypes: KeywordFile.contentTypes,
                 allowsMultipleSelection: false
             ) { selection in
-                transfer.importFile(selection, into: app, refresh: refresh, services: services)
+                transfer.importFile(selection)
             }
-            .alert(item: $transfer.message) { message in
-                Alert(title: Text(message.title), message: Text(message.text), dismissButton: .default(Text("OK")))
+            .sheet(item: $transfer.keywordImport, onDismiss: {
+                guard transfer.choosesOtherFile else { return }
+                transfer.choosesOtherFile = false
+                transfer.isChoosingFile = true
+            }) { keywordImport in
+                KeywordImportSheet(model: keywordImport) {
+                    transfer.choosesOtherFile = true
+                    transfer.keywordImport = nil
+                } finish: { record in
+                    finish(record, of: keywordImport)
+                }
             }
+            .alert(transfer.message?.title ?? "", isPresented: Binding {
+                transfer.message != nil
+            } set: {
+                if !$0 { transfer.message = nil }
+            }, presenting: transfer.message) { message in
+                Button("OK") {}
+                    .keyboardShortcut(.defaultAction)
+                if let fileURL = message.fileURL {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([fileURL]) }
+                }
+            } message: { message in
+                Text(message.text)
+            }
+    }
+
+    // MARK: - After the import
+
+    /// Checks the new keywords and offers to take them back.
+    private func finish(_ record: KeywordImportRecord, of keywordImport: KeywordImportModel) {
+        let openAppID = keywordImport.app.appStoreID
+        for addedApp in record.apps {
+            services.analyticsService.capture(.trackedAppAdded(platform: addedApp.platform, source: "csv_import"))
+        }
+        services.analyticsService.capture(.csvImported(rowCount: record.keywordCount, result: "success"))
+
+        let checks = refresh.refreshImportedKeywords(record.keywords, first: openAppID, services: services)
+        undoOffer.show(record.message, undoManager: undoManager) {
+            checks?.cancel()
+            takeBack(record, openAppID: openAppID)
+        }
+    }
+
+    private func takeBack(_ record: KeywordImportRecord, openAppID: Int64) {
+        guard let modelStore = services.backgroundModelStore else { return }
+        Task {
+            do {
+                deleteApps(try await KeywordImporter(modelStore: modelStore).takeBack(record), openAppID: openAppID)
+            } catch {
+                transfer.showImportError(error)
+            }
+        }
+    }
+
+    /// The sidebar works with this context, so apps go away here.
+    private func deleteApps(_ appStoreIDs: [Int64], openAppID: Int64) {
+        guard !appStoreIDs.isEmpty else { return }
+        func fetch(_ appStoreID: Int64) throws -> TrackedApp? {
+            try modelContext.fetch(FetchDescriptor<TrackedApp>(predicate: #Predicate { $0.appStoreID == appStoreID })).first
+        }
+        do {
+            if let selectedApp = navigation.selectedApp, appStoreIDs.contains(selectedApp.appStoreID),
+               let openApp = try fetch(openAppID) {
+                navigation.open(openApp)
+            }
+            for app in try appStoreIDs.compactMap(fetch) { modelContext.delete(app) }
+            try modelContext.save()
+        } catch {
+            transfer.showImportError(error)
+        }
     }
 }

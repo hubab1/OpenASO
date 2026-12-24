@@ -8,6 +8,7 @@ struct RankingSourceTests {
         (.appStoreWebFirst(0), "appStoreWebFirst0"),
         (.appStoreWebFirst(11), "appStoreWebFirst11"),
         (.iTunesFallback, "iTunesFallback"),
+        (.importedFile, "importedFile"),
     ])
     func savedTextCanBeReadAgain(source: RankingSource, text: String) {
         #expect(source.rawValue == text)

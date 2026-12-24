@@ -112,22 +112,37 @@ struct KeywordFileTests {
     }
 
     @Test
+    func devicesHaveTheNamesOfOtherProgramsToo() throws {
+        let file = try KeywordFile(text: """
+        Keyword,Country,Device
+        focus,us,iOS
+        focus,us,iPadOS
+        focus,us,macOS
+        focus,us,
+        focus,us,Android
+        """)
+
+        #expect(file.rows(in: []).map(\.platform) == ["iphone", "ipad", "mac", ""])
+        #expect(file.skippedRows.map(\.text) == ["Row 6: unknown device “Android”"])
+    }
+
+    @Test
     func keywordsWithoutCountriesKeepTheirOtherColumns() throws {
         let file = try KeywordFile(text: "Keyword,Device,Notes\nfocus,iPad,main\n,Mac,\n")
 
         #expect(file == .keywordsWithoutCountry(
-            [TrackedKeywordCSVRow(platform: "iPad", keyword: "focus", note: "main")],
+            [TrackedKeywordCSVRow(platform: "ipad", keyword: "focus", note: "main")],
             skipped: [.init(number: 3, reason: .noKeyword)]
         ))
     }
 
     @Test
-    func theErrorNamesTheColumnsOfTheFileAndTheTwoThatAreNeeded() {
+    func theErrorNamesTheColumnsOfTheFileAndTheOneThatIsNeeded() {
         #expect(message(for: "Name;Rang\nfocus;3\n") ==
-            "This file has the columns Name and Rang. OpenASO needs the columns Keyword and Country.")
+            "This file has the columns Name and Rang. OpenASO needs a column Keyword.")
         #expect(message(for: (1 ... 12).map { "C\($0)" }.joined(separator: ",") + "\nfocus,3\n") ==
             "This file has the columns C1, C2, C3, C4, C5, C6, C7, C8, and 4 more. "
-                + "OpenASO needs the columns Keyword and Country.")
+                + "OpenASO needs a column Keyword.")
     }
 
     @Test(arguments: ["", "\n \n", "Keyword,Country\n", "Keyword,Country\n,us\n"])

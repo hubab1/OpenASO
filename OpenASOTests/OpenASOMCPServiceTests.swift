@@ -4916,10 +4916,12 @@ struct WindowCatalogWriteTests {
             )
         }
         if addsApp {
-            let added = try await modelStore.write { try catalog.addTrackedApp(page, storefrontCode: "us", in: $0) }
-            #expect(added.isNew)
-            let repeated = try await modelStore.write { try catalog.addTrackedApp(page, storefrontCode: "us", in: $0) }
-            #expect(!repeated.isNew)
+            let services = AppServices.mocked(
+                httpClient: MockHTTPClient { _ in throw OpenASOError.networkUnavailable }, modelContainer: container
+            )
+            for _ in 1...2 {
+                try await AppAdder(services: services).add(page, storefrontCode: "us", source: "search")
+            }
             #expect(try ModelContext(otherProcess).fetchCount(FetchDescriptor<TrackedApp>()) == 1)
         } else {
             let icon = try await catalog.iconURLString(appStoreID: 123, storefrontCode: "us", in: window)

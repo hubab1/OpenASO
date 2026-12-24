@@ -7,6 +7,8 @@ struct CSVExport: Equatable, Sendable {
     var contents: String?
     /// Whether the file would only have its column titles.
     var isEmpty = false
+    /// Why it is empty, when there is more to say than that nothing matches.
+    var emptyText: String?
 }
 
 extension CSVTable {
@@ -14,7 +16,16 @@ extension CSVTable {
     /// when it starts with one of these characters.
     static func text(_ value: String?) -> String {
         guard let value else { return "" }
-        let isFormula = value.unicodeScalars.first.map { "=+-@＝＋－＠\t\r\n".unicodeScalars.contains($0) } ?? false
-        return isFormula ? "'" + value : value
+        return startsFormula(value) ? "'" + value : value
+    }
+
+    /// The text before `text(_:)` changed it.
+    static func withoutProtection(_ cell: String) -> String {
+        guard cell.first == "'", startsFormula(cell.dropFirst()) else { return cell }
+        return String(cell.dropFirst())
+    }
+
+    private static func startsFormula(_ text: some StringProtocol) -> Bool {
+        text.unicodeScalars.first.map { "=+-@＝＋－＠\t\r\n".unicodeScalars.contains($0) } ?? false
     }
 }

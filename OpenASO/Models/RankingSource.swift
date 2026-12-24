@@ -13,6 +13,9 @@ enum RankingSource: Hashable, Sendable {
     case appStoreWebFirst(Int)
     /// All ranks are from Apple's search service.
     case iTunesFallback
+    /// The rank was in a file that a person imported. Nobody knows which list
+    /// it is from.
+    case importedFile
 
     /// Tells where the rank of an app comes from. Pass nil for an app that is
     /// not among the results.
@@ -20,19 +23,21 @@ enum RankingSource: Hashable, Sendable {
         switch self {
         case .appStoreWeb: true
         case .appStoreWebFirst(let count): rank.map { $0 <= count } ?? false
-        case .iTunesFallback: false
+        case .iTunesFallback, .importedFile: false
         }
     }
 
     /// The source of one rank: the App Store's page or the search service.
     func origin(ofRank rank: Int?) -> RankingSource {
-        isFromAppStorePage(rank: rank) ? .appStoreWeb : .iTunesFallback
+        if self == .importedFile { return self }
+        return isFromAppStorePage(rank: rank) ? .appStoreWeb : .iTunesFallback
     }
 
     var displayName: String {
         switch self {
         case .appStoreWeb, .appStoreWebFirst: "App Store"
         case .iTunesFallback: "Apple's search service"
+        case .importedFile: "Imported file"
         }
     }
 }
@@ -48,6 +53,7 @@ extension RankingSource {
         case .appStoreWeb: "appStoreWeb"
         case .appStoreWebFirst: Self.firstAppsPrefix
         case .iTunesFallback: "iTunesFallback"
+        case .importedFile: "importedFile"
         }
     }
 
@@ -62,6 +68,8 @@ extension RankingSource: RawRepresentable {
             self = .appStoreWeb
         case "iTunesFallback":
             self = .iTunesFallback
+        case "importedFile":
+            self = .importedFile
         default:
             guard rawValue.hasPrefix(Self.firstAppsPrefix),
                   let count = Int(rawValue.dropFirst(Self.firstAppsPrefix.count)),
@@ -72,7 +80,7 @@ extension RankingSource: RawRepresentable {
 
     var rawValue: String {
         switch self {
-        case .appStoreWeb, .iTunesFallback: dayKey
+        case .appStoreWeb, .iTunesFallback, .importedFile: dayKey
         case .appStoreWebFirst(let count): "\(dayKey)\(count)"
         }
     }

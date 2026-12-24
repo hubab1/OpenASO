@@ -48,7 +48,7 @@ struct RowTableTests {
     private struct TestView: View {
         @Bindable var content: Content
         let allowsSelection: Bool
-        let selectsOneRow: Bool
+        var selectsOneRow = false
 
         var body: some View {
             let cellState = content.cellState

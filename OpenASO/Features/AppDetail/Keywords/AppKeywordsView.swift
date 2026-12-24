@@ -82,6 +82,7 @@ struct AppKeywordsView: View {
                     }
                 }
             }
+            .keywordFileDrop()
         }
         .background(.background)
         .onChange(of: workspace.appStoreID, initial: true) {

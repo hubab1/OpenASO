@@ -940,7 +940,7 @@ final class RankingRefreshCoordinator: Sendable {
         switch rankingSource {
         case .appStoreWeb:
             return .appStorePage
-        case .appStoreWebFirst, .iTunesFallback:
+        case .appStoreWebFirst, .iTunesFallback, .importedFile:
             return .iTunesSearch
         }
     }

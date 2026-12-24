@@ -57,6 +57,7 @@ enum RankChange: Equatable, Sendable {
 
     /// The change between two checks, nil when they can't be compared.
     static func between(_ earlier: CheckedRank, _ later: CheckedRank) -> RankChange? {
+        guard earlier.source != .importedFile, later.source != .importedFile else { return nil }
         if earlier.list == later.list, let old = earlier.rank, let new = later.rank {
             return .places(old - new)
         }
@@ -69,7 +70,7 @@ enum RankChange: Equatable, Sendable {
     /// can be compared with. The checks are in the order of their dates.
     static func over(_ checks: some BidirectionalCollection<CheckedRank>) -> RankChange? {
         guard let last = checks.last else { return nil }
-        for check in checks.dropLast() {
+        for check in checks.dropLast() where check.source != .importedFile {
             let change = between(check, last)
             // An app that is missing at both ends has no change, whatever
             // happened in between.

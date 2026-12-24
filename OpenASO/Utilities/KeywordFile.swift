@@ -13,6 +13,7 @@ enum KeywordFile: Equatable, Sendable {
             case noKeyword
             case noCountry
             case unknownCountry(String)
+            case unknownDevice(String)
             case invalidAppID(String)
         }
 
@@ -25,6 +26,7 @@ enum KeywordFile: Equatable, Sendable {
             case .noKeyword: "Row \(number): no keyword"
             case .noCountry: "Row \(number): no country"
             case .unknownCountry(let country): "Row \(number): unknown country “\(country.shortenedForMessage)”"
+            case .unknownDevice(let device): "Row \(number): unknown device “\(device.shortenedForMessage)”"
             case .invalidAppID(let appID): "Row \(number): “\(appID.shortenedForMessage)” isn't an App Store ID"
             }
         }
@@ -34,6 +36,21 @@ enum KeywordFile: Equatable, Sendable {
         switch self {
         case .keywords(_, let skipped), .keywordsWithoutCountry(_, let skipped): skipped
         }
+    }
+
+    var needsCountries: Bool {
+        if case .keywordsWithoutCountry = self { true } else { false }
+    }
+
+    /// The rows with a keyword, before countries are chosen.
+    var keywords: [TrackedKeywordCSVRow] {
+        switch self {
+        case .keywords(let rows, _), .keywordsWithoutCountry(let rows, _): rows
+        }
+    }
+
+    func rowCount(inCountries count: Int) -> Int {
+        keywords.count * (needsCountries ? count : 1)
     }
 
     /// The rows to import. Only a file without countries needs the codes.
@@ -83,7 +100,7 @@ extension KeywordFile {
     private static func list(_ rows: ArraySlice<Row>) throws -> KeywordFile {
         let keywords = rows.flatMap(\.cells).filter { !$0.isEmpty }
         guard !keywords.isEmpty else { throw CSVError.noKeywords }
-        return .keywordsWithoutCountry(keywords.map { TrackedKeywordCSVRow(keyword: $0) }, skipped: [])
+        return .keywordsWithoutCountry(keywords.map { TrackedKeywordCSVRow(keyword: CSVTable.withoutProtection($0)) }, skipped: [])
     }
 
     private static func table(_ rows: ArraySlice<Row>, columns: Columns) throws -> KeywordFile {
@@ -105,7 +122,7 @@ extension KeywordFile {
             : .keywordsWithoutCountry(keywords, skipped: skipped)
     }
 
-    /// Writes the country and the app the way the App Store does, or says why
+    /// Writes the country, the device and the app the way the App Store does, or says why
     /// the row can't be imported.
     private static func check(_ keyword: inout TrackedKeywordCSVRow, namesCountries: Bool) -> SkippedRow.Reason? {
         guard !keyword.keyword.isEmpty else { return .noKeyword }
@@ -115,6 +132,10 @@ extension KeywordFile {
             guard !country.isEmpty else { return .noCountry }
             guard let code = CountryNames.code(for: country) else { return .unknownCountry(country) }
             keyword.storeDomain = code
+        }
+        if !keyword.platform.isEmpty {
+            guard let device = devices[keyword.platform.lowercased()] else { return .unknownDevice(keyword.platform) }
+            keyword.platform = device?.rawValue ?? ""
         }
         if !keyword.appID.isEmpty {
             guard let appID = appStoreID(in: keyword.appID) else {
@@ -130,6 +151,12 @@ extension KeywordFile {
         if let id = Int64(text) { return id > 0 ? id : nil }
         return if case .app(let id, _) = AppSearchInput(text) { id } else { nil }
     }
+
+    /// Other programs write the system, or only that it is Apple's store.
+    private static let devices: [String: AppPlatform?] = [
+        "iphone": .iphone, "ios": .iphone, "ipad": .ipad, "ipados": .ipad,
+        "mac": .mac, "macos": .mac, "desktop": .mac, "app store": nil, "apple": nil
+    ]
 }
 
 // MARK: - Rows and columns
@@ -162,7 +189,7 @@ private extension KeywordFile {
             var row = TrackedKeywordCSVRow()
             for (field, indexes) in columns {
                 if let index = indexes.first(where: { $0 < cells.count && !cells[$0].isEmpty }) {
-                    row[keyPath: field] = cells[index]
+                    row[keyPath: field] = CSVTable.withoutProtection(cells[index])
                 }
             }
             return row

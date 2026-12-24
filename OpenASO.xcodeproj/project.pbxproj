@@ -242,7 +242,6 @@
 		B70000000000000000000007 /* KeywordWorkspaceModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000017 /* KeywordWorkspaceModel.swift */; };
 		17EF6CFF5DBC4779B8F7C02B /* KeywordWorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2026C0A37DD84F0E99474A4D /* KeywordWorkspaceStore.swift */; };
 		51D3EE4AF0404448B0DA04FA /* KeywordWorkspacePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30AF3A193C0445D693C9DFDC /* KeywordWorkspacePage.swift */; };
-		656916623F174FAE9A53E31F /* KeywordCSVImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61091A2565B4192B634FE68 /* KeywordCSVImport.swift */; };
 		BFFB10BD50BB4B35AA1173C9 /* KeywordCSVExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E24320C51DEE462B80B41A9D /* KeywordCSVExport.swift */; };
 		B70000000000000000000008 /* KeywordRankingListModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000018 /* KeywordRankingListModel.swift */; };
 		B71000000000000000000001 /* AddKeywordsQueryResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B71000000000000000000011 /* AddKeywordsQueryResolver.swift */; };
@@ -742,6 +741,14 @@
 		EEE7144598D03868DBE50A73 /* KeywordMarketSuggestionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EA2614A0F7620C5CB274402 /* KeywordMarketSuggestionsTests.swift */; };
 		97089C361A0AFEE80447E86D /* AddKeywordsPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF448B703E3E5994C63F366C /* AddKeywordsPlanTests.swift */; };
 		27390C9BAC81AA2EF5859360 /* KeywordSuggestionsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9AA1F390BFA4ABDD55D0D92 /* KeywordSuggestionsModelTests.swift */; };
+		68C32203E5B71F5A90672D1F /* KeywordImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CEF572A3E52F2ACAC367C4D /* KeywordImportSheet.swift */; };
+		401F7AB0970D453CC75F3EA1 /* KeywordImportModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F0777B24FAB0B92514F7A10 /* KeywordImportModel.swift */; };
+		A3B4D1A928B7A17D54F64E01 /* KeywordImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A22B1F8E23420B33FE108E /* KeywordImporter.swift */; };
+		51B9311B389C30D7D9FFC8CD /* KeywordFileDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 693825DFD1128584E63D84D9 /* KeywordFileDrop.swift */; };
+		62D332E9FA22EDE0A4BD61AF /* KeywordImportPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 932F009FABADA5FE02A0EB94 /* KeywordImportPlan.swift */; };
+		1D339E591850570B3DEDC71A /* ImportedRanks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5BA96F0A441714476E65941 /* ImportedRanks.swift */; };
+		296704B088029FAC64505450 /* KeywordImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F43D68FE5D60CACB2A6703 /* KeywordImportTests.swift */; };
+		FFD3B6A3C717A69BFEBC0A0B /* KeywordImportModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A2B23AD902BF1AD40710E3 /* KeywordImportModelTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -944,7 +951,6 @@
 		B70000000000000000000017 /* KeywordWorkspaceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordWorkspaceModel.swift; sourceTree = "<group>"; };
 		2026C0A37DD84F0E99474A4D /* KeywordWorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordWorkspaceStore.swift; sourceTree = "<group>"; };
 		30AF3A193C0445D693C9DFDC /* KeywordWorkspacePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordWorkspacePage.swift; sourceTree = "<group>"; };
-		A61091A2565B4192B634FE68 /* KeywordCSVImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordCSVImport.swift; sourceTree = "<group>"; };
 		E24320C51DEE462B80B41A9D /* KeywordCSVExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordCSVExport.swift; sourceTree = "<group>"; };
 		B70000000000000000000018 /* KeywordRankingListModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingListModel.swift; sourceTree = "<group>"; };
 		B71000000000000000000011 /* AddKeywordsQueryResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddKeywordsQueryResolver.swift; sourceTree = "<group>"; };
@@ -1402,6 +1408,14 @@
 		0EA2614A0F7620C5CB274402 /* KeywordMarketSuggestionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordMarketSuggestionsTests.swift; sourceTree = "<group>"; };
 		AF448B703E3E5994C63F366C /* AddKeywordsPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddKeywordsPlanTests.swift; sourceTree = "<group>"; };
 		A9AA1F390BFA4ABDD55D0D92 /* KeywordSuggestionsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordSuggestionsModelTests.swift; sourceTree = "<group>"; };
+		3CEF572A3E52F2ACAC367C4D /* KeywordImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordImportSheet.swift; sourceTree = "<group>"; };
+		6F0777B24FAB0B92514F7A10 /* KeywordImportModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordImportModel.swift; sourceTree = "<group>"; };
+		A2A22B1F8E23420B33FE108E /* KeywordImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordImporter.swift; sourceTree = "<group>"; };
+		693825DFD1128584E63D84D9 /* KeywordFileDrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordFileDrop.swift; sourceTree = "<group>"; };
+		932F009FABADA5FE02A0EB94 /* KeywordImportPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordImportPlan.swift; sourceTree = "<group>"; };
+		A5BA96F0A441714476E65941 /* ImportedRanks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportedRanks.swift; sourceTree = "<group>"; };
+		E4F43D68FE5D60CACB2A6703 /* KeywordImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordImportTests.swift; sourceTree = "<group>"; };
+		E0A2B23AD902BF1AD40710E3 /* KeywordImportModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordImportModelTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1484,6 +1498,8 @@
 				0C67D7824402F990438A5DD0 /* KeywordFiguresTests.swift */,
 				EB33AC5C0824D1D3D71A69F6 /* KeywordFileTests.swift */,
 				50178481C03BF8F18D815340 /* KeywordFilterTests.swift */,
+				E0A2B23AD902BF1AD40710E3 /* KeywordImportModelTests.swift */,
+				E4F43D68FE5D60CACB2A6703 /* KeywordImportTests.swift */,
 				0EA2614A0F7620C5CB274402 /* KeywordMarketSuggestionsTests.swift */,
 				BFEE034C20E7CA7651A9DF9A /* KeywordMovementTests.swift */,
 				DC4765A1F51142660C1BAE02 /* KeywordRankingAppsModelTests.swift */,
@@ -2012,17 +2028,23 @@
 				A0D71B4C000000000000000B /* AppKeywordsView.swift */,
 				B71000000000000000000011 /* AddKeywordsQueryResolver.swift */,
 				E87EC021EFE3EDFB1445FFA7 /* AddKeywordsSheet.swift */,
+				A5BA96F0A441714476E65941 /* ImportedRanks.swift */,
 				AC763CEF6F1C605E3C6F5270 /* KeywordChange.swift */,
 				53FE5BC2EDF489B134427469 /* KeywordChartSelection.swift */,
 				1E342A3BB055E4BB5B73930A /* KeywordCopies.swift */,
 				6A4A146F3A89D52AB513B191 /* KeywordDeletion.swift */,
 				9F503DE1361ED94E26D77E10 /* KeywordFailedCheck.swift */,
 				B309376EA2EEC706C60AA8A2 /* KeywordFigures.swift */,
+				693825DFD1128584E63D84D9 /* KeywordFileDrop.swift */,
 				D5FE9D8C3A2F8C683245DBAF /* KeywordFilterBar.swift */,
 				8FC89DF900CC71CF548A3BDF /* KeywordFilterPopover.swift */,
 				1B11A083BB7D809D68CBC787 /* KeywordFilterTag.swift */,
 				669DAB86792A1A4B5FCCA3AA /* KeywordFilterTagsRow.swift */,
 				A44F1A50E68CADA31F4454FD /* KeywordFirstCheckRow.swift */,
+				A2A22B1F8E23420B33FE108E /* KeywordImporter.swift */,
+				6F0777B24FAB0B92514F7A10 /* KeywordImportModel.swift */,
+				932F009FABADA5FE02A0EB94 /* KeywordImportPlan.swift */,
+				3CEF572A3E52F2ACAC367C4D /* KeywordImportSheet.swift */,
 				11DA56D0769D7DEB2C6821F1 /* KeywordMovement.swift */,
 				7488E9C0E2F85BC27F667422 /* KeywordPageContent.swift */,
 				6C6E2DAA9BA6A246CF108B21 /* KeywordPagePlaceholder.swift */,
@@ -2036,7 +2058,6 @@
 				2D74EE21AC35741A86408402 /* KeywordWorkspaceState.swift */,
 				2026C0A37DD84F0E99474A4D /* KeywordWorkspaceStore.swift */,
 				30AF3A193C0445D693C9DFDC /* KeywordWorkspacePage.swift */,
-				A61091A2565B4192B634FE68 /* KeywordCSVImport.swift */,
 				E24320C51DEE462B80B41A9D /* KeywordCSVExport.swift */,
 				B70000000000000000000012 /* KeywordWorkspaceProjection.swift */,
 				C10000000000000000000003 /* Insights */,
@@ -2460,6 +2481,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1D339E591850570B3DEDC71A /* ImportedRanks.swift in Sources */,
+				62D332E9FA22EDE0A4BD61AF /* KeywordImportPlan.swift in Sources */,
+				51B9311B389C30D7D9FFC8CD /* KeywordFileDrop.swift in Sources */,
+				A3B4D1A928B7A17D54F64E01 /* KeywordImporter.swift in Sources */,
+				401F7AB0970D453CC75F3EA1 /* KeywordImportModel.swift in Sources */,
+				68C32203E5B71F5A90672D1F /* KeywordImportSheet.swift in Sources */,
 				8DA8700A059C1C840B2EBD57 /* AppleAdsKeywordSuggester.swift in Sources */,
 				A45DDE5EAE8CCCC0BD9532DA /* KeywordMarketSuggestions.swift in Sources */,
 				6E7CC206C45B0FDCACA82F80 /* KeywordPhrases.swift in Sources */,
@@ -2849,7 +2876,6 @@
 				B70000000000000000000007 /* KeywordWorkspaceModel.swift in Sources */,
 				17EF6CFF5DBC4779B8F7C02B /* KeywordWorkspaceStore.swift in Sources */,
 				51D3EE4AF0404448B0DA04FA /* KeywordWorkspacePage.swift in Sources */,
-				656916623F174FAE9A53E31F /* KeywordCSVImport.swift in Sources */,
 				BFFB10BD50BB4B35AA1173C9 /* KeywordCSVExport.swift in Sources */,
 				B70000000000000000000002 /* KeywordWorkspaceProjection.swift in Sources */,
 				C0DEC0DE0000000000000002 /* CustomSegmentedPicker.swift in Sources */,
@@ -2921,6 +2947,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FFD3B6A3C717A69BFEBC0A0B /* KeywordImportModelTests.swift in Sources */,
+				296704B088029FAC64505450 /* KeywordImportTests.swift in Sources */,
 				27390C9BAC81AA2EF5859360 /* KeywordSuggestionsModelTests.swift in Sources */,
 				97089C361A0AFEE80447E86D /* AddKeywordsPlanTests.swift in Sources */,
 				EEE7144598D03868DBE50A73 /* KeywordMarketSuggestionsTests.swift in Sources */,
