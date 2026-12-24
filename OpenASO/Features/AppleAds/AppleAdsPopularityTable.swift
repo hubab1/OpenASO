@@ -54,7 +54,7 @@ struct AppleAdsPopularityTable: View {
             RowTableColumn(
                 "Popularity", sortedBy: KeyPathComparator(\.popularity, comparator: MissingLastComparator<Int>()), min: 95, ideal: 95, max: 200,
                 help: """
-                How often people searched for the term in \(query.countryName) in the latest week, from 1 to 100. \
+                How often people searched for the term in \(CountryNames.inSentence(query.countryCode)) in the latest week, from 1 to 100. \
                 100 is the most popular. Apple Ads shows the same value as 1 to 5.
                 The keyword table also goes from 1 to 100, but its value can be a week older or come from \
                 the Apple Ads website.

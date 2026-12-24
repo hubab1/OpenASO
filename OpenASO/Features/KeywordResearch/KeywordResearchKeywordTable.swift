@@ -84,7 +84,7 @@ struct KeywordResearchKeywordTable: View {
         let isSingle = rows.count == 1
         let count = isSingle ? "" : " \(rows.count.formatted()) Keywords"
         var items: [RowTableMenuItem] = [
-            .action("Show Ranking Apps…", isEnabled: isSingle) { perform(.showRankingApps(row.keyword)) },
+            .action("Apps in Ranking", isEnabled: isSingle) { perform(.showRankingApps(row.keyword)) },
             .action("Refresh\(count)") { perform(.refresh(ids)) },
             .action("Edit…", isEnabled: isSingle) { perform(.editKeyword(row.keyword)) }
         ]

@@ -67,9 +67,9 @@ struct AppleAdsPopularityReportTests {
 
     @Test
     func anAnswerWithoutAnyDataSaysWhatWasSearched() {
-        #expect(report(["a", "b", "c"], []).emptyTitle == "No popularity data for these 3 terms in United States")
-        #expect(report(["standup notes"], []).emptyTitle == "No popularity data for “standup notes” in United States")
-        #expect(report(["standup notes"], []).summary == "No popularity data for “standup notes” in United States")
+        #expect(report(["a", "b", "c"], []).emptyTitle == "No popularity data for these 3 terms in the United States")
+        #expect(report(["standup notes"], []).emptyTitle == "No popularity data for “standup notes” in the United States")
+        #expect(report(["standup notes"], []).summary == "No popularity data for “standup notes” in the United States")
         #expect(report(["standup notes"], []).latestWeek == nil)
     }
 

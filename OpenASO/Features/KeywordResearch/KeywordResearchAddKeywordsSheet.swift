@@ -107,7 +107,7 @@ struct KeywordResearchAddKeywordsSheet: View {
     }
 
     private func existingText(for keyword: KeywordResearchKeywordSnapshot) -> String {
-        let country = StorefrontCatalog.country(keyword.storefront).name
+        let country = CountryNames.inSentence(keyword.storefront)
         let text = "“\(keyword.term)” is already in this project for \(country), \(keyword.platform.displayName)."
         return keyword.notes.isEmpty ? text : "\(text) Its note is “\(keyword.notes)”."
     }
