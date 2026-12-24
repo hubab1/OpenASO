@@ -234,13 +234,19 @@ struct KeywordWorkspaceStoreTests {
 
     @Test
     func changesOfOtherDatabasesAreNotReported() async throws {
+        // All databases in memory have the same address, so messages of other tests would count too.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let modelStore = BackgroundModelStore(
+            modelContainer: try ModelContainerFactory.makePersistentModelContainer(at: folder.appendingPathComponent("own.store"))
+        )
         var changeCount = 0
         let changes = modelStore.changes()
         let observation = Task { for await _ in changes { changeCount += 1 } }
         defer { observation.cancel() }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).store")
+        let file = folder.appendingPathComponent("other.store")
         let other = try ModelContainer(for: TrackedApp.self, configurations: ModelConfiguration(url: file))
-        defer { try? FileManager.default.removeItem(at: file) }
         other.mainContext.insert(makeTrackedApp(1))
         try other.mainContext.save()
         try await Task.sleep(for: .milliseconds(200))
