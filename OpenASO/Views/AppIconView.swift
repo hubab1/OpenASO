@@ -170,12 +170,8 @@ struct AppIconImageView: View {
             return preferredIconURLString
         }
 
-        let storeApp = try await appCatalogService.storeApp(
-            appStoreID: appStoreID,
-            storefrontCode: storefrontCode,
-            in: modelContext
+        return try await appCatalogService.iconURLString(
+            appStoreID: appStoreID, storefrontCode: storefrontCode, in: modelContext
         )
-
-        return storeApp?.iconURLString
     }
 }

@@ -3,7 +3,6 @@ import SwiftUI
 
 struct AddAppSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
     @Environment(AppServices.self) private var services
 
     @Query(sort: [SortDescriptor(\Storefront.name, order: .forward)])
@@ -186,50 +185,17 @@ struct AddAppSheet: View {
 
     @MainActor
     private func addResolvedApp(_ resolvedApp: ResolvedApp, source: String) async {
-        let appStoreID = resolvedApp.appStoreID
-        let descriptor = FetchDescriptor<TrackedApp>(
-            predicate: #Predicate { trackedApp in
-                trackedApp.appStoreID == appStoreID
-            }
-        )
-
         do {
-            let storeApp = try services.appCatalogService.upsertStoreApp(
-                from: resolvedApp,
-                storefrontCode: storefrontCode,
-                in: modelContext
-            )
-
-            let didCreateTrackedApp: Bool
-            let trackedAppSnapshot: AppDetailRefreshAppSnapshot
-            if let existing = try modelContext.fetch(descriptor).first {
-                existing.storeApp = storeApp
-                existing.bundleID = resolvedApp.bundleID
-                existing.name = resolvedApp.name
-                existing.subtitle = resolvedApp.subtitle
-                existing.sellerName = resolvedApp.sellerName
-                didCreateTrackedApp = false
-                trackedAppSnapshot = AppDetailRefreshAppSnapshot(existing)
-            } else {
-                let sidebarSortOrder = try modelContext.fetch(FetchDescriptor<TrackedApp>())
-                    .filter { $0.folder == nil }
-                    .map(\.sidebarSortOrder)
-                    .max()
-                    .map { $0 + 1 } ?? 0
-                let trackedApp = TrackedApp(
-                    appStoreID: resolvedApp.appStoreID,
-                    storeApp: storeApp,
-                    sidebarSortOrder: sidebarSortOrder
-                )
-                modelContext.insert(trackedApp)
-                didCreateTrackedApp = true
-                trackedAppSnapshot = AppDetailRefreshAppSnapshot(trackedApp)
+            guard let modelStore = services.backgroundModelStore else {
+                throw OpenASOError.providerUnavailable("The background model store is unavailable.")
             }
-
-            try modelContext.save()
-            if didCreateTrackedApp {
+            let (catalog, storefrontCode) = (services.appCatalogService, storefrontCode)
+            let added = try await modelStore.write {
+                try catalog.addTrackedApp(resolvedApp, storefrontCode: storefrontCode, in: $0)
+            }
+            if added.isNew {
                 services.analyticsService.capture(.trackedAppAdded(platform: resolvedApp.defaultPlatform, source: source))
-                refreshRatingsAndReviewsForNewApp(trackedAppSnapshot)
+                refreshRatingsAndReviewsForNewApp(added.app)
             }
             dismiss()
         } catch {

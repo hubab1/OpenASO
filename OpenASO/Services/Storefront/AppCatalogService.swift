@@ -36,10 +36,14 @@ struct RankingMetadataEnrichmentRequest: Hashable, Sendable {
 
 final class AppCatalogService: Sendable {
     private let appResolver: any AppResolver
+    /// The packed App Store pages must only change in its transactions. A
+    /// context of a window can hold old rows and would save them over newer ones.
+    private let modelStore: BackgroundModelStore?
     private let confirmedDates = ConfirmedEvidenceDates()
 
-    init(appResolver: any AppResolver) {
+    init(appResolver: any AppResolver, modelStore: BackgroundModelStore? = nil) {
         self.appResolver = appResolver
+        self.modelStore = modelStore
     }
 
     /// One refresh meets the same app in the results of many keywords. While
@@ -370,45 +374,44 @@ final class AppCatalogService: Sendable {
         return storeApp
     }
 
+    /// The stored icon address of an app, or else the one on its App Store page,
+    /// which is saved for the next time.
     @MainActor
-    func enrichStorefrontMetadataIfNeeded(
-        appStoreID: Int64,
-        storefrontCode: String,
-        platform: AppPlatform,
-        freshnessInterval: TimeInterval,
-        in modelContext: ModelContext
-    ) async throws {
-        guard try shouldEnrichStorefrontMetadata(
-            appStoreID: appStoreID,
-            storefrontCode: storefrontCode,
-            platform: platform,
-            freshnessInterval: freshnessInterval,
-            in: modelContext
-        ) else {
-            return
-        }
-
-        let normalizedStorefront = normalizedStorefrontCode(storefrontCode)
-        let resolvedApp = try await appResolver.resolve(appStoreID: appStoreID, storefrontCode: normalizedStorefront)
-        _ = try upsertStoreApp(from: resolvedApp, storefrontCode: normalizedStorefront, in: modelContext)
-        try modelContext.save()
-    }
-
-    @MainActor
-    func storeApp(
-        appStoreID: Int64,
-        storefrontCode: String?,
-        in modelContext: ModelContext
-    ) async throws -> StoreApp? {
-        if let existing = try fetchStoreApp(appStoreID: appStoreID, in: modelContext), existing.iconURLString != nil {
-            return existing
+    func iconURLString(
+        appStoreID: Int64, storefrontCode: String?, in modelContext: ModelContext
+    ) async throws -> String? {
+        if let iconURLString = try fetchStoreApp(appStoreID: appStoreID, in: modelContext)?.iconURLString {
+            return iconURLString
         }
 
         let storefrontCode = normalizedStorefrontCode(storefrontCode)
         let resolvedApp = try await appResolver.resolve(appStoreID: appStoreID, storefrontCode: storefrontCode)
+        return try await modelStore?.write {
+            try upsertStoreApp(from: resolvedApp, storefrontCode: storefrontCode, in: $0).iconURLString
+        } ?? resolvedApp.iconURLString
+    }
+
+    /// Tracks an app from the App Store, or updates it when it is tracked already.
+    func addTrackedApp(
+        _ resolvedApp: ResolvedApp, storefrontCode: String, in modelContext: ModelContext
+    ) throws -> (app: AppDetailRefreshAppSnapshot, isNew: Bool) {
         let storeApp = try upsertStoreApp(from: resolvedApp, storefrontCode: storefrontCode, in: modelContext)
-        try modelContext.save()
-        return storeApp
+        let trackedApps = try modelContext.fetch(FetchDescriptor<TrackedApp>())
+        if let existing = trackedApps.first(where: { $0.appStoreID == resolvedApp.appStoreID }) {
+            existing.storeApp = storeApp
+            existing.bundleID = resolvedApp.bundleID
+            existing.name = resolvedApp.name
+            existing.subtitle = resolvedApp.subtitle
+            existing.sellerName = resolvedApp.sellerName
+            return (AppDetailRefreshAppSnapshot(existing), isNew: false)
+        }
+
+        let lastPosition = trackedApps.filter { $0.folder == nil }.map(\.sidebarSortOrder).max()
+        let trackedApp = TrackedApp(
+            appStoreID: resolvedApp.appStoreID, storeApp: storeApp, sidebarSortOrder: lastPosition.map { $0 + 1 } ?? 0
+        )
+        modelContext.insert(trackedApp)
+        return (AppDetailRefreshAppSnapshot(trackedApp), isNew: true)
     }
 
     func shouldEnrichStorefrontMetadata(

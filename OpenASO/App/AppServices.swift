@@ -159,7 +159,7 @@ final class AppServices {
         )
         let resolver = DefaultAppResolver(httpClient: httpClient)
         let appStoreWebMetadataProvider = AppStoreWebMetadataProvider(httpClient: httpClient)
-        let catalogService = AppCatalogService(appResolver: resolver)
+        let catalogService = AppCatalogService(appResolver: resolver, modelStore: backgroundModelStore)
         let appIconStore = AppIconStore(
             namespace: namespace,
             allowsNetworkFetches: allowsIconNetworkFetches

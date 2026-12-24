@@ -370,9 +370,9 @@ private struct RankingIconStrip: View {
 
         let scale = displayScale
         let resolveURL: @MainActor @Sendable (Int64) async -> String? = { id in
-            try? await appCatalogService.storeApp(
+            try? await appCatalogService.iconURLString(
                 appStoreID: id, storefrontCode: storefront, in: modelContext
-            )?.iconURLString
+            )
         }
         await withTaskGroup(of: (IconID, CGImage?).self) { group in
             for app in missingApps {

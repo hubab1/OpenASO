@@ -4834,3 +4834,56 @@ struct RecoveredRankingListTests {
         #expect(Set(persistedLists) == [[123],[456]])
     }
 }
+
+/// A window's context can hold rows from before another process saved.
+@MainActor
+struct WindowCatalogWriteTests {
+    @Test(arguments: [false, true])
+    func keepsPageTextThatAnotherProcessSaved(addsApp: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("OpenASO-catalog-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("default.store")
+        let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
+        let otherProcess = try ModelContainerFactory.makePersistentModelContainer(at: url)
+
+        let page = ResolvedApp(
+            appStoreID: 123, bundleID: nil, name: "Budget", sellerName: nil, iconURLString: "https://example.com/icon.png",
+            screenshotURLs: ["https://example.com/page.png"], defaultPlatform: .iphone
+        )
+        let modelStore = BackgroundModelStore(modelContainer: container)
+        let catalog = AppCatalogService(appResolver: StubMCPAppResolver(resolvedApps: [123: page]), modelStore: modelStore)
+        let window = ModelContext(container)
+        _ = try catalog.upsertStoreApp(
+            from: ResolvedApp(appStoreID: 123, bundleID: nil, name: "Budget", sellerName: nil, defaultPlatform: .iphone),
+            storefrontCode: "us", in: window
+        )
+        try window.save()
+        #expect(try window.fetchCount(FetchDescriptor<StorefrontListingArchive>()) == 0)
+
+        try ModelContainerFactory.withWriteTransaction(in: otherProcess) { context in
+            _ = try catalog.upsertStoreApp(
+                from: SearchRankingItem(
+                    position: 1, appStoreID: 123, bundleID: nil, name: "Budget", sellerName: nil,
+                    descriptionText: "Full description", releaseNotes: "Version 2"
+                ),
+                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: .now, requestedPlatform: .iphone, in: context
+            )
+        }
+        if addsApp {
+            let added = try await modelStore.write { try catalog.addTrackedApp(page, storefrontCode: "us", in: $0) }
+            #expect(added.isNew)
+            let repeated = try await modelStore.write { try catalog.addTrackedApp(page, storefrontCode: "us", in: $0) }
+            #expect(!repeated.isNew)
+            #expect(try ModelContext(otherProcess).fetchCount(FetchDescriptor<TrackedApp>()) == 1)
+        } else {
+            let icon = try await catalog.iconURLString(appStoreID: 123, storefrontCode: "us", in: window)
+            #expect(icon == "https://example.com/icon.png")
+        }
+
+        let listing = try #require(StorefrontListingStore.listings(appStoreID: 123, in: ModelContext(otherProcess))["us"])
+        #expect(listing.descriptionText == "Full description")
+        #expect(listing.releaseNotes == "Version 2")
+        #expect(!listing.screenshots.isEmpty)
+    }
+}
