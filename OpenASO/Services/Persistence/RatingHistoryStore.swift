@@ -27,7 +27,9 @@ struct RatingHistoryRecord: Codable, Equatable, Sendable {
     var chunkKey: String {
         RatingHistoryChunk.key(appStoreID: appStoreID, storefront: storefront, year: String(ratingDate.prefix(4)))
     }
+}
 
+extension RatingHistoryRecord {
     init(_ value: AppDailyRating) {
         identityKey = value.identityKey
         appStoreID = value.appStoreID
@@ -79,26 +81,6 @@ struct RatingHistoryRecord: Codable, Equatable, Sendable {
         fiveStarRatingCount = previous.fiveStarRatingCount
     }
 
-    func apply(to model: AppDailyRating, storeApp: StoreApp?) {
-        if model.identityKey != identityKey { model.identityKey = identityKey }
-        if model.appStoreID != appStoreID { model.appStoreID = appStoreID }
-        if model.storefront != storefront { model.storefront = storefront }
-        if model.ratingCount != ratingCount { model.ratingCount = ratingCount }
-        if model.averageRating != averageRating { model.averageRating = averageRating }
-        if model.oneStarRatingCount != oneStarRatingCount { model.oneStarRatingCount = oneStarRatingCount }
-        if model.twoStarRatingCount != twoStarRatingCount { model.twoStarRatingCount = twoStarRatingCount }
-        if model.threeStarRatingCount != threeStarRatingCount { model.threeStarRatingCount = threeStarRatingCount }
-        if model.fourStarRatingCount != fourStarRatingCount { model.fourStarRatingCount = fourStarRatingCount }
-        if model.fiveStarRatingCount != fiveStarRatingCount { model.fiveStarRatingCount = fiveStarRatingCount }
-        if model.ratingDate != ratingDate { model.ratingDate = ratingDate }
-        if model.observedAt != observedAt { model.observedAt = observedAt }
-        if model.submissionCount != submissionCount { model.submissionCount = submissionCount }
-        if model.winningCount != winningCount { model.winningCount = winningCount }
-        if model.confidenceRaw != confidenceRaw { model.confidenceRaw = confidenceRaw }
-        if model.sourceRaw != sourceRaw { model.sourceRaw = sourceRaw }
-        if model.storeApp !== storeApp { model.storeApp = storeApp }
-    }
-
     func apply(to model: LatestAppRating, storeApp: StoreApp?) {
         if model.ratingCount != ratingCount { model.ratingCount = ratingCount }
         if model.averageRating != averageRating { model.averageRating = averageRating }
@@ -116,8 +98,7 @@ struct RatingHistoryRecord: Codable, Equatable, Sendable {
         if model.storeApp !== storeApp { model.storeApp = storeApp }
     }
 
-    // A versioned positional payload avoids repeating property names and
-    // binary-plist offset tables in each small archive. Nulls keep their slots.
+    // Archives before schema V8 are positional JSON. Nulls keep their slots.
     init(from decoder: any Decoder) throws {
         var fields = try decoder.unkeyedContainer()
         identityKey = try fields.decode(String.self)
@@ -162,22 +143,6 @@ struct RatingHistoryRecord: Codable, Equatable, Sendable {
         try fields.encode(sourceRaw)
         try fields.encode(storeAppID)
     }
-
-    func makeModel(storeApp: StoreApp?) -> AppDailyRating {
-        let model = AppDailyRating(
-            appStoreID: appStoreID, storefront: storefront,
-            ratingCount: ratingCount, averageRating: averageRating,
-            oneStarRatingCount: oneStarRatingCount, twoStarRatingCount: twoStarRatingCount,
-            threeStarRatingCount: threeStarRatingCount, fourStarRatingCount: fourStarRatingCount,
-            fiveStarRatingCount: fiveStarRatingCount, ratingDate: ratingDate,
-            observedAt: observedAt, submissionCount: submissionCount,
-            winningCount: winningCount, confidence: confidenceRaw, source: source,
-            storeApp: storeApp
-        )
-        model.identityKey = identityKey
-        model.sourceRaw = sourceRaw
-        return model
-    }
 }
 
 enum RatingHistoryError: LocalizedError {
@@ -192,50 +157,133 @@ enum RatingHistoryError: LocalizedError {
     }
 }
 
-enum RatingHistoryStore {
-    static func records(in chunk: RatingHistoryChunk) throws -> [RatingHistoryRecord] {
-        guard chunk.formatVersion == 1, chunk.uncompressedByteCount > 0,
-              chunk.uncompressedByteCount <= 8 * 1_024 * 1_024 else {
-            throw RatingHistoryError.invalidArchive(chunk.identityKey)
+/// Everything one `RatingHistoryChunk` row holds, independent of its model.
+struct PackedRatingHistory: Equatable, Sendable {
+    /// Positional JSON, written before schema V8 and repacked by its upgrade.
+    static let jsonFormat = 1
+    static let columnFormat = 2
+    static let maximumRecordCount = 512
+
+    let appStoreID: Int64
+    let storefront: String
+    let year: String
+    let firstObservedAt: Date
+    let lastObservedAt: Date
+    let recordCount: Int
+    let formatVersion: Int
+    let uncompressedByteCount: Int
+    let digest: Data
+    let payload: Data
+
+    var identityKey: String { RatingHistoryChunk.key(appStoreID: appStoreID, storefront: storefront, year: year) }
+
+    /// Row metadata is enough to page through archives, so reject values that
+    /// cannot be right before trusting a row's counts and dates.
+    static func hasValidMetadata(recordCount: Int, formatVersion: Int, byteCount: Int) -> Bool {
+        (1...maximumRecordCount).contains(recordCount)
+            && (formatVersion == jsonFormat || formatVersion == columnFormat)
+            && byteCount > 0 && byteCount <= PackedPayload.maximumByteCount
+    }
+}
+
+extension PackedRatingHistory {
+    init(_ chunk: RatingHistoryChunk) {
+        appStoreID = chunk.appStoreID
+        storefront = chunk.storefront
+        year = chunk.year
+        firstObservedAt = chunk.firstObservedAt
+        lastObservedAt = chunk.lastObservedAt
+        recordCount = chunk.recordCount
+        formatVersion = chunk.formatVersion
+        uncompressedByteCount = chunk.uncompressedByteCount
+        digest = chunk.digest
+        payload = chunk.payload
+    }
+
+    init(records: [RatingHistoryRecord], appStoreID: Int64, storefront: String, year: String) throws {
+        let key = RatingHistoryChunk.key(appStoreID: appStoreID, storefront: storefront, year: year)
+        let sorted = records.sorted { $0.identityKey < $1.identityKey }
+        guard (1...Self.maximumRecordCount).contains(sorted.count),
+              zip(sorted, sorted.dropFirst()).allSatisfy({ $0.identityKey < $1.identityKey }),
+              sorted.allSatisfy({ $0.ratingDate.prefix(4) == year }) else {
+            throw RatingHistoryError.invalidArchive(key)
         }
-        let data = try (chunk.payload as NSData).decompressed(using: .zlib) as Data
-        guard data.count == chunk.uncompressedByteCount,
-              Data(SHA256.hash(data: data)) == chunk.digest else {
-            throw RatingHistoryError.invalidArchive(chunk.identityKey)
+        let bytes = RatingHistoryFormat.encode(sorted, appStoreID: appStoreID, storefront: storefront, year: year)
+        guard try RatingHistoryFormat.decode(bytes, appStoreID: appStoreID, storefront: storefront, year: year) == sorted else {
+            throw RatingHistoryError.invalidArchive(key)
         }
-        let values = try JSONDecoder().decode([RatingHistoryRecord].self, from: data)
-        guard values.count == chunk.recordCount,
-              Set(values.map(\.identityKey)).count == values.count,
-              values.allSatisfy({ $0.chunkKey == chunk.identityKey }),
-              values.map(\.observedAt).min() == chunk.firstObservedAt,
-              values.map(\.observedAt).max() == chunk.lastObservedAt else {
-            throw RatingHistoryError.invalidArchive(chunk.identityKey)
+        let packed = try PackedPayload(packing: bytes)
+        let dates = sorted.map(\.observedAt)
+        self.appStoreID = appStoreID
+        self.storefront = storefront
+        self.year = year
+        firstObservedAt = dates.min()!
+        lastObservedAt = dates.max()!
+        recordCount = sorted.count
+        formatVersion = Self.columnFormat
+        uncompressedByteCount = packed.byteCount
+        digest = withUnsafeBytes(of: packed.checksum.littleEndian) { Data($0) }
+        payload = packed.data
+    }
+
+    /// The daily records, ascending by identity key.
+    func records() throws -> [RatingHistoryRecord] {
+        guard Self.hasValidMetadata(
+            recordCount: recordCount, formatVersion: formatVersion, byteCount: uncompressedByteCount
+        ) else { throw RatingHistoryError.invalidArchive(identityKey) }
+        let values = formatVersion == Self.jsonFormat ? try jsonRecords() : try columnRecords()
+        let dates = values.map(\.observedAt)
+        guard dates.count == recordCount, dates.min() == firstObservedAt, dates.max() == lastObservedAt else {
+            throw RatingHistoryError.invalidArchive(identityKey)
         }
         return values
     }
 
+    private func columnRecords() throws -> [RatingHistoryRecord] {
+        guard digest.count == MemoryLayout<Int64>.size else { throw RatingHistoryError.invalidArchive(identityKey) }
+        let checksum = digest.withUnsafeBytes { Int64(littleEndian: $0.loadUnaligned(as: Int64.self)) }
+        let packed = PackedPayload(data: payload, byteCount: uncompressedByteCount, checksum: checksum)
+        return try RatingHistoryFormat.decode(packed.unpacked(), appStoreID: appStoreID, storefront: storefront, year: year)
+    }
+
+    private func jsonRecords() throws -> [RatingHistoryRecord] {
+        let data = try (payload as NSData).decompressed(using: .zlib) as Data
+        guard data.count == uncompressedByteCount, Data(SHA256.hash(data: data)) == digest else {
+            throw RatingHistoryError.invalidArchive(identityKey)
+        }
+        let values = try JSONDecoder().decode([RatingHistoryRecord].self, from: data)
+        let key = identityKey
+        guard Set(values.map(\.identityKey)).count == values.count,
+              values.allSatisfy({ $0.chunkKey == key }) else {
+            throw RatingHistoryError.invalidArchive(key)
+        }
+        return values.sorted { $0.identityKey < $1.identityKey }
+    }
+}
+
+extension RatingHistoryChunk {
+    fileprivate func hold(_ history: PackedRatingHistory) {
+        payload = history.payload
+        digest = history.digest
+        uncompressedByteCount = history.uncompressedByteCount
+        formatVersion = history.formatVersion
+        recordCount = history.recordCount
+        firstObservedAt = history.firstObservedAt
+        lastObservedAt = history.lastObservedAt
+    }
+}
+
+enum RatingHistoryStore {
+    static func records(in chunk: RatingHistoryChunk) throws -> [RatingHistoryRecord] {
+        let packed = PackedRatingHistory(chunk)
+        guard packed.identityKey == chunk.identityKey else { throw RatingHistoryError.invalidArchive(chunk.identityKey) }
+        return try packed.records()
+    }
+
     static func replace(_ records: [RatingHistoryRecord], in chunk: RatingHistoryChunk) throws {
-        let sorted = records.sorted { $0.identityKey < $1.identityKey }
-        guard !sorted.isEmpty, sorted.count <= 512,
-              Set(sorted.map(\.identityKey)).count == sorted.count,
-              sorted.allSatisfy({ $0.chunkKey == chunk.identityKey }) else {
-            throw RatingHistoryError.invalidArchive(chunk.identityKey)
-        }
-        let data = try JSONEncoder().encode(sorted)
-        guard data.count <= 8 * 1_024 * 1_024 else {
-            throw RatingHistoryError.invalidArchive(chunk.identityKey)
-        }
-        let compressed = try (data as NSData).compressed(using: .zlib) as Data
-        guard try JSONDecoder().decode([RatingHistoryRecord].self,
-            from: (compressed as NSData).decompressed(using: .zlib) as Data) == sorted else {
-            throw RatingHistoryError.invalidArchive(chunk.identityKey)
-        }
-        chunk.payload = compressed
-        chunk.digest = Data(SHA256.hash(data: data))
-        chunk.uncompressedByteCount = data.count
-        chunk.recordCount = sorted.count
-        chunk.firstObservedAt = sorted.map(\.observedAt).min()!
-        chunk.lastObservedAt = sorted.map(\.observedAt).max()!
+        chunk.hold(try PackedRatingHistory(
+            records: records, appStoreID: chunk.appStoreID, storefront: chunk.storefront, year: chunk.year
+        ))
     }
 
     static func fetch(
@@ -245,30 +293,14 @@ enum RatingHistoryStore {
     ) throws -> [RatingHistoryRecord] {
         guard !appStoreIDs.isEmpty else { return [] }
         let filtersStorefront = !storefronts.isEmpty
-        var legacyDescriptor = FetchDescriptor<AppDailyRating>(predicate: #Predicate {
-            appStoreIDs.contains($0.appStoreID)
-                && (!filtersStorefront || storefronts.contains($0.storefront))
-        })
-        legacyDescriptor.relationshipKeyPathsForPrefetching = [\.storeApp]
-        let legacy = try context.fetch(legacyDescriptor)
         let chunks = try context.fetch(FetchDescriptor<RatingHistoryChunk>(predicate: #Predicate {
             appStoreIDs.contains($0.appStoreID)
                 && (!filtersStorefront || storefronts.contains($0.storefront))
                 && $0.firstObservedAt <= to && $0.lastObservedAt >= from
         }))
-        var byKey: [String: RatingHistoryRecord] = [:]
-        for chunk in chunks {
-            for record in try records(in: chunk) where record.observedAt >= from && record.observedAt <= to {
-                byKey[record.identityKey] = record
-            }
-        }
-        for record in legacy.map(RatingHistoryRecord.init) {
-            if let archived = byKey[record.identityKey], archived.observedAt > record.observedAt { continue }
-            byKey[record.identityKey] = record
-        }
-        return byKey.values.filter { $0.observedAt >= from && $0.observedAt <= to }.sorted {
-            $0.observedAt == $1.observedAt ? $0.identityKey < $1.identityKey : $0.observedAt > $1.observedAt
-        }
+        return try chunks.flatMap(records)
+            .filter { $0.observedAt >= from && $0.observedAt <= to }
+            .sorted(by: RecentOrder.observationDate.precedes)
     }
 
     struct Observation: Sendable {
@@ -283,9 +315,10 @@ enum RatingHistoryStore {
         }
     }
 
-    /// Mutate only the caller's transaction. One live logical day per scope;
-    /// rollover and historical corrections update only the affected archives.
-    /// The caller commits or rolls back these changes with its other work.
+    /// Mutates only the caller's transaction, which commits or rolls back these
+    /// changes with its other work. Each observation goes straight into the
+    /// archive of its app, storefront and year, which holds one record per
+    /// logical day. No other archive is read or rewritten.
     /// Shared stores use BackgroundModelStore.write for transaction-wide access.
     static func ingest(
         _ observations: [Observation], storeApps: [Int64: StoreApp],
@@ -295,81 +328,54 @@ enum RatingHistoryStore {
         guard context.container.schema.entities.contains(where: { $0.name == "RatingHistoryChunk" }) else {
             throw RatingHistoryError.schemaUpgradeRequired
         }
-        let scopes = Dictionary(grouping: observations, by: { $0.record.scopeKey })
-        let appIDs = Array(Set(observations.map { $0.record.appStoreID }))
-        let storefronts = Array(Set(observations.map { $0.record.storefront }))
-        var descriptor = FetchDescriptor<AppDailyRating>(predicate: #Predicate {
-            appIDs.contains($0.appStoreID) && storefronts.contains($0.storefront)
-        })
-        descriptor.relationshipKeyPathsForPrefetching = [\.storeApp]
-        let live = try context.fetch(descriptor).filter { scopes[LatestAppRating.makeIdentityKey(
-            appStoreID: $0.appStoreID, storefront: $0.storefront)] != nil }
-        let liveByScope = Dictionary(grouping: live, by: {
-            LatestAppRating.makeIdentityKey(appStoreID: $0.appStoreID, storefront: $0.storefront)
-        })
-        let chunkKeys = Array(Set(observations.map { $0.record.chunkKey } + live.map { RatingHistoryRecord($0).chunkKey }))
-        let archives = ArchiveEdits(keys: chunkKeys, in: context)
-        let latestValues = try context.fetch(FetchDescriptor<LatestAppRating>(predicate: #Predicate {
-            appIDs.contains($0.appStoreID) && storefronts.contains($0.storefront)
-        }))
-        let latestByScope = Dictionary(uniqueKeysWithValues: latestValues.map { ($0.identityKey, $0) })
-        var hotUpdates: [(RatingHistoryRecord, AppDailyRating?)] = []
-        var obsolete: [AppDailyRating] = []
+        func isOutdated(_ date: Date, by record: RatingHistoryRecord) -> Bool {
+            date < record.observedAt || (acceptsEqualTimestamps && date == record.observedAt)
+        }
+        let scopes = observations.map(\.record.scopeKey)
+        let archiveKeys = observations.map(\.record.chunkKey)
+        let requestedScopes = Array(Set(scopes)), requestedKeys = Array(Set(archiveKeys))
+        let latestByScope = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<LatestAppRating>(
+            predicate: #Predicate { requestedScopes.contains($0.identityKey) }
+        )).map { ($0.identityKey, $0) })
+        var archives = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<RatingHistoryChunk>(
+            predicate: #Predicate { requestedKeys.contains($0.identityKey) }
+        )).map { ($0.identityKey, try OpenArchive($0)) })
         var latestUpdates: [String: RatingHistoryRecord] = [:]
 
-        for (scope, incoming) in scopes {
-            let rows = liveByScope[scope] ?? []
-            let hotRow = rows.max { $0.ratingDate < $1.ratingDate }
-            var hot = hotRow.map(RatingHistoryRecord.init)
-            // Covers raw legacy rows in a caller's existing transaction without
-            // scanning any app/storefront outside this ingestion batch.
-            for row in rows where row !== hotRow {
-                try archives.merge(RatingHistoryRecord(row))
-                obsolete.append(row)
+        for ((observation, scope), archiveKey) in zip(zip(observations, scopes), archiveKeys) {
+            var record = observation.record
+            if let previous = archives[archiveKey]?.record(for: record.identityKey) {
+                guard isOutdated(previous.observedAt, by: record) else { continue }
+                if !observation.replacesStarCounts { record.retainStarCounts(from: previous) }
             }
-            for observation in incoming {
-                var record = observation.record
-                let previous = hot?.identityKey == record.identityKey ? hot : try archives.record(record)
-                if let previous {
-                    guard record.observedAt > previous.observedAt
-                        || (acceptsEqualTimestamps && record.observedAt == previous.observedAt) else { continue }
-                    if !observation.replacesStarCounts { record.retainStarCounts(from: previous) }
+            archives[archiveKey, default: OpenArchive()].set(record)
+
+            let latest = latestByScope[scope]
+            if let date = latestUpdates[scope]?.observedAt ?? latest?.observedAt, !isOutdated(date, by: record) { continue }
+            var latestRecord = observation.record
+            if !observation.replacesStarCounts {
+                if let previous = latestUpdates[scope] { latestRecord.retainStarCounts(from: previous) }
+                else if let latest {
+                    latestRecord.oneStarRatingCount = latest.oneStarRatingCount
+                    latestRecord.twoStarRatingCount = latest.twoStarRatingCount
+                    latestRecord.threeStarRatingCount = latest.threeStarRatingCount
+                    latestRecord.fourStarRatingCount = latest.fourStarRatingCount
+                    latestRecord.fiveStarRatingCount = latest.fiveStarRatingCount
                 }
-                if let previous = hot, record.ratingDate > previous.ratingDate {
-                    try archives.merge(previous)
-                }
-                if hot == nil || record.ratingDate >= hot!.ratingDate {
-                    hot = record
-                } else {
-                    try archives.merge(record, replacesEqual: acceptsEqualTimestamps)
-                }
-                let latest = latestByScope[scope]
-                let previousDate = latestUpdates[scope]?.observedAt ?? latest?.observedAt
-                if let previousDate, record.observedAt < previousDate
-                    || (!acceptsEqualTimestamps && record.observedAt == previousDate) { continue }
-                var latestRecord = observation.record
-                if !observation.replacesStarCounts {
-                    if let previous = latestUpdates[scope] { latestRecord.retainStarCounts(from: previous) }
-                    else if let latest {
-                        latestRecord.oneStarRatingCount = latest.oneStarRatingCount
-                        latestRecord.twoStarRatingCount = latest.twoStarRatingCount
-                        latestRecord.threeStarRatingCount = latest.threeStarRatingCount
-                        latestRecord.fourStarRatingCount = latest.fourStarRatingCount
-                        latestRecord.fiveStarRatingCount = latest.fiveStarRatingCount
-                    }
-                }
-                latestUpdates[scope] = latestRecord
             }
-            if let hot { hotUpdates.append((hot, hotRow)) }
+            latestUpdates[scope] = latestRecord
         }
-        // Validate every compressed update before changing or removing live rows.
-        try archives.apply(in: context)
-        for (record, row) in hotUpdates {
-            let app = record.storeAppID.flatMap { storeApps[$0] } ?? row?.storeApp
-            if let row { record.apply(to: row, storeApp: app) }
-            else { context.insert(record.makeModel(storeApp: app)) }
+
+        // Pack and check every changed archive before the first row changes.
+        let changes = try archives.filter(\.value.isChanged).sorted { $0.key < $1.key }
+            .map { ($0.value.row, try $0.value.packed()) }
+        for (row, history) in changes {
+            let row = row ?? RatingHistoryChunk(
+                appStoreID: history.appStoreID, storefront: history.storefront, year: history.year
+            )
+            row.hold(history)
+            if row.modelContext == nil { context.insert(row) }
         }
-        for row in obsolete { context.delete(row) }
         for (scope, record) in latestUpdates {
             let app = record.storeAppID.flatMap { storeApps[$0] }
             let latest = latestByScope[scope] ?? LatestAppRating(
@@ -381,57 +387,45 @@ enum RatingHistoryStore {
         }
     }
 
-    private final class ArchiveEdits {
-        private var chunks: [String: RatingHistoryChunk]?
-        private let keys: [String]
-        private let context: ModelContext
-        private var decoded: [String: [String: RatingHistoryRecord]] = [:]
-        private var changed = Set<String>()
+    /// An archive whose records an ingestion reads and changes.
+    private struct OpenArchive {
+        private(set) var row: RatingHistoryChunk?
+        /// Ascending by identity key, so a new day nearly always comes last.
+        private var records: [RatingHistoryRecord] = []
+        private(set) var isChanged = false
 
-        init(keys: [String], in context: ModelContext) {
-            self.keys = keys
-            self.context = context
+        init() {}
+
+        init(_ row: RatingHistoryChunk) throws {
+            self.row = row
+            records = try RatingHistoryStore.records(in: row)
         }
 
-        private func values(for key: String) throws -> [String: RatingHistoryRecord] {
-            if let values = decoded[key] { return values }
-            if chunks == nil {
-                let requestedKeys = keys
-                chunks = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<RatingHistoryChunk>(
-                    predicate: #Predicate { requestedKeys.contains($0.identityKey) }
-                )).map { ($0.identityKey, $0) })
+        /// The last record that does not come behind this key.
+        private func position(of key: String) -> Int? { records.lastIndex { $0.identityKey <= key } }
+
+        func record(for key: String) -> RatingHistoryRecord? {
+            guard let position = position(of: key), records[position].identityKey == key else { return nil }
+            return records[position]
+        }
+
+        mutating func set(_ record: RatingHistoryRecord) {
+            let position = position(of: record.identityKey)
+            if let position, records[position].identityKey == record.identityKey {
+                guard records[position] != record else { return }
+                records[position] = record
+            } else {
+                records.insert(record, at: position.map { $0 + 1 } ?? 0)
             }
-            let values = try chunks?[key].map { chunk in
-                Dictionary(uniqueKeysWithValues: try records(in: chunk).map { ($0.identityKey, $0) })
-            } ?? [:]
-            decoded[key] = values
-            return values
+            isChanged = true
         }
 
-        func record(_ record: RatingHistoryRecord) throws -> RatingHistoryRecord? {
-            try values(for: record.chunkKey)[record.identityKey]
-        }
-
-        func merge(_ record: RatingHistoryRecord, replacesEqual: Bool = true) throws {
-            var values = try values(for: record.chunkKey)
-            if let previous = values[record.identityKey] {
-                guard record != previous, record.observedAt > previous.observedAt
-                    || (replacesEqual && record.observedAt == previous.observedAt) else { return }
-            }
-            values[record.identityKey] = record
-            decoded[record.chunkKey] = values
-            changed.insert(record.chunkKey)
-        }
-
-        func apply(in context: ModelContext) throws {
-            for key in changed.sorted() {
-                let values = Array(decoded[key]!.values)
-                let first = values[0]
-                let chunk = chunks?[key] ?? RatingHistoryChunk(appStoreID: first.appStoreID,
-                    storefront: first.storefront, year: String(first.ratingDate.prefix(4)))
-                try replace(values, in: chunk)
-                if chunk.modelContext == nil { context.insert(chunk) }
-            }
+        func packed() throws -> PackedRatingHistory {
+            let first = records[0]
+            return try PackedRatingHistory(
+                records: records, appStoreID: first.appStoreID, storefront: first.storefront,
+                year: String(first.ratingDate.prefix(4))
+            )
         }
     }
 

@@ -45,7 +45,7 @@ enum OpenASOMCPRuntime {
     ) async throws {
         try await run(
             serverProvider: serverProvider,
-            transport: StdioTransport()
+            transport: OpenASOMCPStdioTransport()
         )
     }
 

@@ -635,7 +635,7 @@ struct AppStorefrontMetadataDisplayValue: Sendable {
     let currentVersionReleaseDate: Date?
     let screenshots: [AppStoreScreenshotDisplayValue]
 
-    init(_ metadata: AppStorefrontMetadata, includeScreenshots: Bool) {
+    init(_ metadata: AppStorefrontMetadata, screenshots: [ListingScreenshot] = []) {
         self.appStoreID = metadata.appStoreID
         self.name = metadata.name
         self.subtitle = metadata.subtitle
@@ -643,9 +643,9 @@ struct AppStorefrontMetadataDisplayValue: Sendable {
         self.iconURLString = metadata.iconURLString
         self.releaseDate = metadata.releaseDate
         self.currentVersionReleaseDate = metadata.currentVersionReleaseDate
-        self.screenshots = includeScreenshots
-            ? metadata.screenshots.map(AppStoreScreenshotDisplayValue.init)
-            : []
+        self.screenshots = screenshots.map {
+            AppStoreScreenshotDisplayValue($0, appStoreID: metadata.appStoreID, storefront: metadata.storefront)
+        }
     }
 }
 
@@ -677,8 +677,8 @@ struct AppStoreScreenshotDisplayValue: Identifiable, Hashable, Sendable {
         }
     }
 
-    init(_ screenshot: AppStoreScreenshot) {
-        self.id = screenshot.identityKey
+    init(_ screenshot: ListingScreenshot, appStoreID: Int64, storefront: String) {
+        self.id = screenshot.identityKey(appStoreID: appStoreID, storefront: storefront)
         self.platformRaw = screenshot.platformRaw
         self.displayTypeRaw = screenshot.displayTypeRaw
         self.sortOrder = screenshot.sortOrder

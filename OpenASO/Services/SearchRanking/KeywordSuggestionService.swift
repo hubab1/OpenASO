@@ -27,7 +27,7 @@ final class KeywordSuggestionService: Sendable {
     ) async throws -> AppSuggestions {
         let now = now()
         let watermark = try await backgroundModelStore.read { modelContext in
-            try Self.watermark(for: request, cutoffDate: now.addingTimeInterval(-Self.maximumSuggestionAge), in: modelContext)
+            try Self.watermark(cutoffDate: now.addingTimeInterval(-Self.maximumSuggestionAge), in: modelContext)
         }
         let cacheKey = KeywordSuggestionCacheKey(request: request, watermark: watermark)
 
@@ -85,31 +85,19 @@ final class KeywordSuggestionService: Sendable {
         let targetAppStoreID = request.appStoreID
         let maximumCutoffDate = now.addingTimeInterval(-maximumSuggestionAge)
         let strongCutoffDate = now.addingTimeInterval(-strongSuggestionAge)
-        var targetItemDescriptor = FetchDescriptor<RankingFact>(
-            predicate: #Predicate { item in
-                item.appStoreID == targetAppStoreID
-            },
-            sortBy: [
-                SortDescriptor(\RankingFact.observation.observedAt, order: .reverse),
-                SortDescriptor(\.position, order: .forward)
-            ]
-        )
-        targetItemDescriptor.fetchLimit = Self.targetItemFetchLimit
+        let targetItems = try rankedItems(since: maximumCutoffDate, in: modelContext) { appStoreID, _ in
+            appStoreID == targetAppStoreID
+        }
 
-        for item in try modelContext.fetch(targetItemDescriptor) {
-            guard
-                !item.queryKey.isEmpty,
-                !item.storefront.isEmpty,
-                let platform = AppPlatform(rawValue: item.platformRaw),
-                let keyword = keyword(from: item, queryKey: item.queryKey)
-            else {
-                continue
-            }
+        for item in targetItems.prefix(Self.targetItemFetchLimit) {
+            guard let query = KeywordQuery.components(from: item.queryKey) else { continue }
+            let keyword = query.term
+            let platform = query.platform
 
             let identityKey = TrackedAppKeyword.makeIdentityKey(
                 appStoreID: request.appStoreID,
                 term: keyword,
-                storefront: item.storefront,
+                storefront: query.storefront,
                 platform: platform
             )
 
@@ -117,43 +105,32 @@ final class KeywordSuggestionService: Sendable {
                 continue
             }
 
-            let observedAt = item.observedAt
-            guard observedAt >= maximumCutoffDate else { continue }
-            guard observedAt >= strongCutoffDate || item.position <= 5 else { continue }
+            guard item.observedAt >= strongCutoffDate || item.app.position <= 5 else { continue }
 
             keywordEvidenceByIdentity[identityKey, default: KeywordSuggestionEvidence(
                 keyword: keyword,
-                storefront: item.storefront,
+                storefront: query.storefront,
                 platform: platform
-            )].add(item: item, observedAt: observedAt)
+            )].add(item)
         }
 
         var appEvidenceByID: [Int64: AppSuggestionEvidence] = [:]
 
         for queryKey in request.trackedQueryKeys {
-            var competitorDescriptor = FetchDescriptor<RankingFact>(
-                predicate: #Predicate { item in
-                    item.observation.queryKey == queryKey
-                    && item.appStoreID != targetAppStoreID
-                    && item.position <= 10
-                },
-                sortBy: [
-                    SortDescriptor(\RankingFact.observation.observedAt, order: .reverse),
-                    SortDescriptor(\.position, order: .forward)
-                ]
-            )
-            competitorDescriptor.fetchLimit = Self.competitorItemFetchLimit
+            let competitorItems = try rankedItems(
+                queryKeys: [queryKey], since: maximumCutoffDate, in: modelContext
+            ) { appStoreID, position in
+                appStoreID != targetAppStoreID && position <= 10
+            }
 
-            for item in try modelContext.fetch(competitorDescriptor) {
-                let observedAt = item.observedAt
-                guard observedAt >= maximumCutoffDate else { continue }
-                guard observedAt >= strongCutoffDate || item.position <= 5 else { continue }
+            for item in competitorItems.prefix(Self.competitorItemFetchLimit) {
+                guard item.observedAt >= strongCutoffDate || item.app.position <= 5 else { continue }
 
-                appEvidenceByID[item.appStoreID, default: AppSuggestionEvidence(
-                    appStoreID: item.appStoreID,
-                    name: item.name,
-                    sellerName: item.sellerName
-                )].add(item: item, queryKey: queryKey, observedAt: observedAt)
+                appEvidenceByID[item.app.appStoreID, default: AppSuggestionEvidence(
+                    appStoreID: item.app.appStoreID,
+                    name: item.app.name,
+                    sellerName: item.app.sellerName
+                )].add(item)
             }
         }
 
@@ -192,53 +169,56 @@ final class KeywordSuggestionService: Sendable {
         )
     }
 
-    private static func watermark(
-        for request: KeywordSuggestionRequest,
-        cutoffDate: Date,
-        in modelContext: ModelContext
-    ) throws -> Date? {
-        let targetAppStoreID = request.appStoreID
-        var latestDate: Date?
-
-        var targetDescriptor = FetchDescriptor<RankingFact>(
-            predicate: #Predicate { item in
-                item.appStoreID == targetAppStoreID
-            },
-            sortBy: [SortDescriptor(\RankingFact.observation.observedAt, order: .reverse)]
+    /// The newest stored search. Any later one can change the suggestions.
+    private static func watermark(cutoffDate: Date, in modelContext: ModelContext) throws -> Date? {
+        var descriptor = FetchDescriptor<RankingCrawlRecord>(
+            predicate: #Predicate { $0.observedAt >= cutoffDate },
+            sortBy: [SortDescriptor(\.observedAt, order: .reverse)]
         )
-        targetDescriptor.fetchLimit = 1
-        if let observedAt = try modelContext.fetch(targetDescriptor).first?.observedAt, observedAt >= cutoffDate {
-            latestDate = observedAt
-        }
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first?.observedAt
+    }
 
-        for queryKey in request.trackedQueryKeys {
-            var competitorDescriptor = FetchDescriptor<RankingFact>(
-                predicate: #Predicate { item in
-                    item.observation.queryKey == queryKey
-                    && item.appStoreID != targetAppStoreID
-                    && item.position <= 10
-                },
-                sortBy: [SortDescriptor(\RankingFact.observation.observedAt, order: .reverse)]
-            )
-            competitorDescriptor.fetchLimit = 1
-
-            if let observedAt = try modelContext.fetch(competitorDescriptor).first?.observedAt, observedAt >= cutoffDate {
-                latestDate = max(latestDate ?? observedAt, observedAt)
+    /// Matching places in the stored result lists, newest search first and
+    /// best position first within it.
+    private static func rankedItems(
+        queryKeys: [String]? = nil,
+        since cutoffDate: Date,
+        in modelContext: ModelContext,
+        where isIncluded: @Sendable (_ appStoreID: Int64, _ position: Int) -> Bool
+    ) throws -> [RankedItem] {
+        let queryKeys = try queryKeys ?? modelContext.fetch(FetchDescriptor<KeywordQuery>()).map(\.queryKey)
+        return try RankingResultStore.chunks(queryKeys: queryKeys, since: cutoffDate, in: modelContext)
+            .concurrentMap { chunk in
+                let lists = try chunk.expandedLists()
+                let texts = try chunk.expandedTexts()
+                return try lists.crawls.enumerated().filter { $0.element.observedAt >= cutoffDate }.flatMap { index, crawl in
+                    try lists.entries(inCrawl: index)
+                        .filter { isIncluded(lists.appStoreIDs[$0.record], $0.position) }
+                        .map { entry in
+                            RankedItem(
+                                queryKey: chunk.queryKey,
+                                observedAt: crawl.observedAt,
+                                source: crawl.source,
+                                app: try texts.app(
+                                    record: entry.record, position: entry.position,
+                                    appStoreID: lists.appStoreIDs[entry.record]
+                                )
+                            )
+                        }
+                }
             }
-        }
-
-        return latestDate
+            .joined()
+            .sorted { ($1.observedAt, $0.app.position) < ($0.observedAt, $1.app.position) }
     }
+}
 
-    private static func keyword(from item: RankingFact, queryKey: String) -> String? {
-        let suffix = "::\(item.storefront.lowercased())::\(item.platformRaw)"
-        guard queryKey.hasSuffix(suffix) else {
-            return queryKey
-        }
-
-        let keyword = String(queryKey.dropLast(suffix.count))
-        return keyword.isEmpty ? nil : keyword
-    }
+/// One app's place in one stored search.
+private struct RankedItem: Sendable {
+    let queryKey: String
+    let observedAt: Date
+    let source: RankingSource
+    let app: RankedApp
 }
 
 struct KeywordSuggestionRequest: Sendable {
@@ -420,27 +400,17 @@ private struct KeywordSuggestionEvidence {
         self.platform = platform
     }
 
-    mutating func add(item: RankingFact, observedAt: Date) {
+    mutating func add(_ item: RankedItem) {
+        let position = item.app.position
+        let observedAt = item.observedAt
         let day = RankingCrawlRecord.utcDayBucket(for: observedAt)
-        let evidenceKey = "\(item.queryKey)|\(day)"
-        guard collapsedEvidenceKeys.insert(evidenceKey).inserted else {
-            if item.position < bestObservedRank {
-                bestObservedRank = item.position
-            }
-            if observedAt > latestObservedAt || (observedAt == latestObservedAt && item.position < currentObservedRank) {
-                latestObservedAt = observedAt
-                currentObservedRank = item.position
-                source = item.observation.source
-            }
-            return
-        }
-
-        bestObservedRank = min(bestObservedRank, item.position)
-        if observedAt > latestObservedAt || (observedAt == latestObservedAt && item.position < currentObservedRank) {
+        bestObservedRank = min(bestObservedRank, position)
+        if observedAt > latestObservedAt || (observedAt == latestObservedAt && position < currentObservedRank) {
             latestObservedAt = observedAt
-            currentObservedRank = item.position
-            source = item.observation.source
+            currentObservedRank = position
+            source = item.source
         }
+        guard collapsedEvidenceKeys.insert("\(item.queryKey)|\(day)").inserted else { return }
         observationCount += 1
         observedDays.insert(day)
     }
@@ -464,32 +434,22 @@ private struct AppSuggestionEvidence {
         self.sellerName = sellerName
     }
 
-    mutating func add(item: RankingFact, queryKey: String, observedAt: Date) {
+    mutating func add(_ item: RankedItem) {
+        let position = item.app.position
+        let observedAt = item.observedAt
         let day = RankingCrawlRecord.utcDayBucket(for: observedAt)
-        let evidenceKey = "\(queryKey)|\(day)"
-        guard collapsedEvidenceKeys.insert(evidenceKey).inserted else {
-            if item.position < bestObservedRank {
-                bestObservedRank = item.position
-            }
-            if observedAt > latestObservedAt {
-                latestObservedAt = observedAt
-                name = item.name
-                sellerName = item.sellerName ?? sellerName
-            }
-            return
+        let isFirstOfDay = collapsedEvidenceKeys.insert("\(item.queryKey)|\(day)").inserted
+        bestObservedRank = min(bestObservedRank, position)
+        if observedAt > latestObservedAt || (isFirstOfDay && observedAt == latestObservedAt) {
+            latestObservedAt = observedAt
+            name = item.app.name
+            sellerName = item.app.sellerName ?? sellerName
         }
-
-        bestObservedRank = min(bestObservedRank, item.position)
-        latestObservedAt = max(latestObservedAt, observedAt)
-        positionSum += item.position
+        guard isFirstOfDay else { return }
+        positionSum += position
         observationCount += 1
-        queryKeys.insert(queryKey)
+        queryKeys.insert(item.queryKey)
         observedDays.insert(day)
-
-        if observedAt >= latestObservedAt {
-            name = item.name
-            sellerName = item.sellerName ?? sellerName
-        }
     }
 }
 

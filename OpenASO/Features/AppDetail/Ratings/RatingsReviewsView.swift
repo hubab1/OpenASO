@@ -2,76 +2,36 @@ import SwiftData
 import SwiftUI
 
 struct RatingsReviewsView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(AppServices.self) private var services
 
     let appStoreID: Int64
-    let selectedStorefrontFilter: StorefrontFilter
-    let searchText: String
-    let refreshToken: Int
-    let backgroundModelStore: BackgroundModelStore?
-    let backgroundModelStoreRevision: Int
+    let storefront: StorefrontFilter
     let appStoreConnectStatus: RatingsAppStoreConnectStatus
-    let storefrontDefinitions: [StorefrontDefinition]
-    let replyService: AppStoreConnectReviewService
-    let translationService: ReviewTranslationService
-    let analyticsService: AnalyticsService
-    let openAppStoreConnectSettings: () -> Void
 
+    @State private var list: ReviewListModel
     @State private var timeFrame = ReviewTimeFrame.all
     @State private var ratingFilter = ReviewRatingFilter.all
-    @State private var loadedReviewCount = 0
-    @State private var totalReviewCount = 0
-    @State private var localRevision = 0
-    @State private var translatingReviewKeys: Set<String> = []
-    @State private var translationErrors: [String: String] = [:]
+    @State private var translations: [AppStoreReviewValue.ID: ReviewTranslationState] = [:]
     @State private var replyDraft: ReviewReplyDraft?
     @State private var replyErrorMessage: String?
     @State private var isSendingReply = false
-    @State private var canTranslateReviews = false
 
-    private var resetID: String {
-        [
-            String(appStoreID),
-            selectedStorefrontFilter.id,
-            normalizedSearchText,
-            timeFrame.resetKey,
-            ratingFilter.resetKey,
-            String(refreshToken),
-            String(backgroundModelStoreRevision),
-            String(appStoreConnectStatus.usesAppStoreConnectReviews),
-            String(localRevision)
-        ].joined(separator: "::")
-    }
-
-    private var normalizedSearchText: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var emptyState: ReviewEmptyState {
-        timeFrame == .all && ratingFilter == .all ? .noReviews : .noMatchingReviews
-    }
-
-    private var loader: ReviewsPageLoader {
-        ReviewsPageLoader(
-            appStoreID: appStoreID,
-            storefrontCode: selectedStorefrontFilter.storefrontCode,
-            cutoffDate: timeFrame.cutoffDate(relativeTo: .now),
-            rating: ratingFilter.rating,
-            source: appStoreConnectStatus.usesAppStoreConnectReviews ? .appStoreConnect : nil,
-            backgroundModelStore: backgroundModelStore
-        )
-    }
-
-    private var storefrontLookup: [String: StorefrontDefinition] {
-        Dictionary(uniqueKeysWithValues: storefrontDefinitions.map { ($0.code.lowercased(), $0) })
+    init(
+        appStoreID: Int64,
+        storefront: StorefrontFilter,
+        appStoreConnectStatus: RatingsAppStoreConnectStatus,
+        modelStore: BackgroundModelStore?
+    ) {
+        self.appStoreID = appStoreID
+        self.storefront = storefront
+        self.appStoreConnectStatus = appStoreConnectStatus
+        _list = State(initialValue: ReviewListModel(modelStore: modelStore))
     }
 
     var body: some View {
-        let loader = loader
-        let storefrontLookup = storefrontLookup
-
         VStack(alignment: .leading, spacing: 12) {
-            appStoreConnectIndicator
+            AppStoreConnectIndicator(status: appStoreConnectStatus)
+                .padding(.top, 14)
                 .padding(.horizontal, 18)
 
             HStack(spacing: 10) {
@@ -103,45 +63,31 @@ struct RatingsReviewsView: View {
 
                 Spacer()
 
-                Text("\(loadedReviewCount.formatted())/\(totalReviewCount.formatted()) Reviews")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                ReviewCountLabel(list: list)
             }
             .padding(.top, 14)
             .padding(.horizontal, 18)
 
-            PaginatedList(
-                resetID: resetID,
-                pageSize: 25,
-                contentInsets: EdgeInsets(top: 0, leading: 18, bottom: 18, trailing: 18),
-                loadPage: { request in
-                    try await loader.load(request: request)
-                },
-                row: { review in
-                    ReviewCard(
-                        review: review,
-                        storefrontDefinition: storefrontLookup[review.storefront],
-                        canReply: appStoreConnectStatus.usesAppStoreConnectReviews && review.ascReviewID != nil,
-                        canTranslate: canTranslateReviews,
-                        isTranslating: translatingReviewKeys.contains(review.reviewKey),
-                        translationError: translationErrors[review.reviewKey],
-                        translateAction: {
-                            translate(review)
-                        },
-                        replyAction: {
-                            replyErrorMessage = nil
-                            replyDraft = ReviewReplyDraft(review: review)
-                        }
-                    )
-                },
-                emptyContent: {
-                    ReviewEmptyContent(state: emptyState)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                },
-                onItemsChange: { reviews in
-                    loadedReviewCount = reviews.count
+            ReviewList(
+                list: list,
+                emptyState: timeFrame == .all && ratingFilter == .all ? .noReviews : .noMatchingReviews,
+                canReply: appStoreConnectStatus.usesAppStoreConnectReviews,
+                translations: translations,
+                translate: translate,
+                reply: { review in
+                    replyErrorMessage = nil
+                    replyDraft = ReviewReplyDraft(review: review)
                 }
             )
+        }
+        .followDatabase(ReviewFilter(
+            appStoreID: appStoreID,
+            storefrontCode: storefront.storefrontCode,
+            timeFrame: timeFrame,
+            rating: ratingFilter,
+            source: appStoreConnectStatus.usesAppStoreConnectReviews ? .appStoreConnect : nil
+        )) { filter in
+            await list.show(filter)
         }
         .sheet(item: $replyDraft) { draft in
             ReviewReplySheet(
@@ -155,17 +101,159 @@ struct RatingsReviewsView: View {
             .frame(width: 520)
             .frame(minHeight: 360)
         }
-        .task(id: resetID) {
-            await loadTotalReviewCount(loader)
-        }
-        .task {
-            canTranslateReviews = translationService.canTranslateReviews
+    }
+
+    private func sendReply(_ body: String, for review: AppStoreReviewValue) {
+        guard !isSendingReply, let modelStore = services.backgroundModelStore else { return }
+
+        isSendingReply = true
+        replyErrorMessage = nil
+        Task {
+            do {
+                if let review = try await services.appStoreConnectReviewService.reply(to: review, body: body, in: modelStore) {
+                    list.update(review)
+                }
+                replyDraft = nil
+                services.analyticsService.capture(.reviewReplySent(result: "success"))
+            } catch {
+                services.analyticsService.capture(.reviewReplySent(result: "failure"))
+                replyErrorMessage = OpenASOError.map(error).localizedDescription
+            }
+            isSendingReply = false
         }
     }
 
-    @ViewBuilder
-    private var appStoreConnectIndicator: some View {
-        switch appStoreConnectStatus {
+    private func translate(_ review: AppStoreReviewValue) {
+        guard translations[review.id] != .running, let modelStore = services.backgroundModelStore else { return }
+
+        translations[review.id] = .running
+        Task {
+            let result: String
+            do {
+                list.update(try await services.reviewTranslationService.translate(review, to: "English", in: modelStore))
+                translations[review.id] = nil
+                result = "success"
+            } catch {
+                translations[review.id] = .failed(OpenASOError.map(error).localizedDescription)
+                result = "failure"
+            }
+            services.analyticsService.capture(.reviewTranslated(
+                sourceLanguageKnown: review.assumedLanguageCode?.isEmpty == false,
+                result: result
+            ))
+        }
+    }
+}
+
+enum ReviewTranslationState: Equatable {
+    case running
+    case failed(String)
+}
+
+private struct ReviewCountLabel: View {
+    let list: ReviewListModel
+
+    var body: some View {
+        Text("\(list.reviews.count.formatted())/\(list.totalCount.formatted()) Reviews")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+    }
+}
+
+private struct ReviewList: View {
+    @Environment(AppServices.self) private var services
+
+    let list: ReviewListModel
+    let emptyState: ReviewEmptyState
+    let canReply: Bool
+    let translations: [AppStoreReviewValue.ID: ReviewTranslationState]
+    let translate: (AppStoreReviewValue) -> Void
+    let reply: (AppStoreReviewValue) -> Void
+
+    @State private var canTranslate = false
+
+    var body: some View {
+        ZStack {
+            if !list.reviews.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        ForEach(list.reviews) { review in
+                            ReviewCard(
+                                review: review,
+                                canReply: canReply && review.ascReviewID != nil,
+                                canTranslate: canTranslate,
+                                translation: translations[review.id],
+                                translateAction: { translate(review) },
+                                replyAction: { reply(review) }
+                            )
+                            .onAppear {
+                                Task { await list.didShow(review) }
+                            }
+                        }
+
+                        ReviewListFooter(list: list)
+                    }
+                    .padding(EdgeInsets(top: 0, leading: 18, bottom: 18, trailing: 18))
+                }
+                // Other reviews begin at the top.
+                .id(list.listID)
+            } else {
+                switch list.state {
+                case .loading:
+                    DelayedProgressView()
+                case .loaded:
+                    ReviewEmptyContent(state: emptyState)
+                case .failed:
+                    ReviewListRetryView(list: list)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            canTranslate = services.reviewTranslationService.canTranslateReviews
+        }
+    }
+}
+
+private struct ReviewListFooter: View {
+    let list: ReviewListModel
+
+    var body: some View {
+        if list.state == .failed {
+            ReviewListRetryView(list: list)
+                .padding(.vertical, 10)
+        } else if list.hasMore {
+            ProgressView()
+                .padding(.vertical, 10)
+                .task(id: list.reviews.count) { await list.loadMore() }
+        }
+    }
+}
+
+private struct ReviewListRetryView: View {
+    let list: ReviewListModel
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("Could not load more results.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            Button("Retry") {
+                Task { await list.retry() }
+            }
+        }
+    }
+}
+
+private struct AppStoreConnectIndicator: View {
+    @Environment(AppServices.self) private var services
+    @Environment(\.openSettings) private var openSettings
+
+    let status: RatingsAppStoreConnectStatus
+
+    var body: some View {
+        switch status {
         case .notConnected:
             HStack(alignment: .center, spacing: 12) {
                 Image(systemName: "bubble.left.and.bubble.right")
@@ -183,17 +271,18 @@ struct RatingsReviewsView: View {
             .padding(12)
             .background(Color.accentColor.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .padding(.top, 14)
+        case .checking:
+            Label("Checking App Store Connect…", systemImage: "arrow.triangle.2.circlepath")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
         case .owned:
             Label("App Store Connect reviews enabled", systemImage: "checkmark.circle.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.green)
-                .padding(.top, 14)
         case .publicOnly(let message):
             Label("Public reviews only. \(message)", systemImage: "info.circle")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.top, 14)
         case .error(let message):
             HStack(spacing: 8) {
                 Label("App Store Connect issue: \(message)", systemImage: "exclamationmark.triangle.fill")
@@ -202,62 +291,12 @@ struct RatingsReviewsView: View {
                 Spacer()
                 Button("Settings", action: openAppStoreConnectSettings)
             }
-            .padding(.top, 14)
         }
     }
 
-    private func sendReply(_ body: String, for review: AppStoreReviewValue) {
-        guard !isSendingReply else { return }
-
-        Task { @MainActor in
-            do {
-                isSendingReply = true
-                replyErrorMessage = nil
-                _ = try await replyService.reply(to: review, body: body, in: modelContext)
-                localRevision += 1
-                replyDraft = nil
-                analyticsService.capture(.reviewReplySent(result: "success"))
-            } catch {
-                analyticsService.capture(.reviewReplySent(result: "failure"))
-                replyErrorMessage = OpenASOError.map(error).localizedDescription
-            }
-            isSendingReply = false
-        }
-    }
-
-    private func translate(_ review: AppStoreReviewValue) {
-        guard !translatingReviewKeys.contains(review.reviewKey) else { return }
-
-        translatingReviewKeys.insert(review.reviewKey)
-        translationErrors[review.reviewKey] = nil
-
-        Task { @MainActor in
-            do {
-                _ = try await translationService.translate(review: review, to: "English", in: modelContext)
-                localRevision += 1
-                analyticsService.capture(.reviewTranslated(
-                    sourceLanguageKnown: review.assumedLanguageCode?.isEmpty == false,
-                    result: "success"
-                ))
-            } catch {
-                analyticsService.capture(.reviewTranslated(
-                    sourceLanguageKnown: review.assumedLanguageCode?.isEmpty == false,
-                    result: "failure"
-                ))
-                translationErrors[review.reviewKey] = OpenASOError.map(error).localizedDescription
-            }
-            translatingReviewKeys.remove(review.reviewKey)
-        }
-    }
-
-    @MainActor
-    private func loadTotalReviewCount(_ loader: ReviewsPageLoader) async {
-        totalReviewCount = 0
-        do {
-            totalReviewCount = try await loader.count()
-        } catch {
-            totalReviewCount = 0
-        }
+    private func openAppStoreConnectSettings() {
+        services.settingsStore.requestSettingsFocus(.appStoreConnect)
+        openSettings()
     }
 }
 
@@ -283,29 +322,14 @@ private struct RatingsReviewsPreview: View {
     var body: some View {
         RatingsReviewsView(
             appStoreID: 6448311069,
-            selectedStorefrontFilter: .all,
-            searchText: "",
-            refreshToken: 0,
-            backgroundModelStore: services.backgroundModelStore,
-            backgroundModelStoreRevision: services.backgroundModelStoreRevision,
+            storefront: .all,
             appStoreConnectStatus: .owned,
-            storefrontDefinitions: Self.storefrontDefinitions,
-            replyService: services.appStoreConnectReviewService,
-            translationService: services.reviewTranslationService,
-            analyticsService: services.analyticsService,
-            openAppStoreConnectSettings: {}
+            modelStore: services.backgroundModelStore
         )
         .modelContainer(previewContainer.modelContainer)
         .environment(services)
         .frame(width: 760, height: 640)
     }
-
-    private static let storefrontDefinitions: [StorefrontDefinition] = [
-        StorefrontDefinition(code: "us", name: "United States", flagEmoji: "🇺🇸", title: "🇺🇸 United States"),
-        StorefrontDefinition(code: "gb", name: "United Kingdom", flagEmoji: "🇬🇧", title: "🇬🇧 United Kingdom"),
-        StorefrontDefinition(code: "ca", name: "Canada", flagEmoji: "🇨🇦", title: "🇨🇦 Canada"),
-        StorefrontDefinition(code: "de", name: "Germany", flagEmoji: "🇩🇪", title: "🇩🇪 Germany")
-    ]
 
     private static func seed(in modelContext: ModelContext) {
         let storeApp = StoreApp(

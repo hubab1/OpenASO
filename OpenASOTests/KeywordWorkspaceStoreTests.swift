@@ -1,0 +1,345 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import OpenASO
+
+/// Reads keywords from a store and follows its changes.
+@MainActor
+struct KeywordWorkspaceStoreTests {
+    private let container: ModelContainer
+    private let modelStore: BackgroundModelStore
+    private let store: KeywordWorkspaceStore
+
+    init() throws {
+        container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
+        modelStore = BackgroundModelStore(modelContainer: container)
+        store = KeywordWorkspaceStore(modelStore: modelStore)
+    }
+
+    // MARK: - Reading
+
+    @Test
+    func databaseReadsAndWritesStayOffTheMainThread() async throws {
+        let readIsMain = try await modelStore.read { _ in Thread.isMainThread }
+        let writeIsMain = try await modelStore.write { _ in Thread.isMainThread }
+        #expect(!readIsMain)
+        #expect(!writeIsMain)
+    }
+
+    @Test
+    func keywordsComeWithMetricsRanksAndTopApps() async throws {
+        let now = Date.now
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(101)
+            modelContext.insert(app)
+            let track = try insertKeyword("focus timer", of: app, in: modelContext)
+            try insertSearch(for: track, at: now.addingTimeInterval(-45 * 86_400), apps: [7, 101], in: modelContext)
+            try insertSearch(for: track, at: now.addingTimeInterval(-86_400), apps: [202, 7, 101, 9, 10, 11], in: modelContext)
+            modelContext.insert(KeywordDailyMetric(
+                queryKey: track.queryKey, keyword: track.term, storefront: "us", platform: .iphone,
+                popularityScore: 73, difficultyScore: 41, source: .appleAdsPopularity
+            ))
+            modelContext.insert(StoreApp(
+                appStoreID: 202, bundleID: nil, name: "Competitor", sellerName: nil,
+                iconURLString: "https://example.com/competitor.png", defaultPlatform: .iphone
+            ))
+        }
+
+        await store.workspace(for: 101).reload()
+        let row = try #require(store.workspace(for: 101).rows?.first)
+        #expect(row.metrics?.popularityScore == 73)
+        #expect(row.metrics?.difficultyScore == 41)
+        #expect(row.storefront?.name == "United States")
+        #expect(row.currentRank == 3)
+        #expect(row.trendSnapshots.map(\.rank) == [2, 3])
+        #expect(row.rankingApps.map(\.appStoreID) == [202, 7, 101, 9, 10])
+        #expect(row.rankingApps.map(\.position) == [1, 2, 3, 4, 5])
+        #expect(row.rankingApps[0].iconURLString == "https://example.com/competitor.png")
+        #expect(row.rankingApps[1].iconURLString == nil)
+    }
+
+    @Test
+    func theNewestRegularSearchStaysOutsideTheTrendPeriod() async throws {
+        let oldDate = Date.now.addingTimeInterval(-30 * 86_400)
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(303)
+            modelContext.insert(app)
+            let track = try insertKeyword("archived keyword", of: app, in: modelContext)
+            try insertSearch(for: track, at: oldDate, apps: [1, 2, 303], in: modelContext)
+            // Older versions stored recovered ranks as a search of their own.
+            let recovery = RankingCrawlRecord(
+                keyword: track.term, storefront: "us", platform: .iphone,
+                observedAt: oldDate.addingTimeInterval(86_400), source: .appStoreWeb, resultCount: 1
+            )
+            recovery.observationKey = RankingCrawlRecord.makeTrackedRecoveryObservationKey(snapshotKey: "recovery")
+            modelContext.insert(recovery)
+            try RankingResultStore.replaceList(of: recovery, with: [
+                RankedApp(position: 1, appStoreID: 303, bundleID: nil, name: "App", subtitle: nil, sellerName: nil)
+            ], in: modelContext)
+        }
+
+        let workspace = store.workspace(for: 303)
+        await workspace.reload()
+        let row = try #require(workspace.page(for: .init()).rows.first?.row)
+        #expect(row.currentRank == 3)
+        #expect(row.latestSnapshot?.searchedAt == oldDate)
+        #expect(row.trendSnapshots.isEmpty)
+        #expect(row.rankingApps.map(\.position) == [1, 2, 3])
+    }
+
+    /// Reloads take over what did not change. That must never show old ranks.
+    @Test
+    func aReloadFindsEveryChange() async throws {
+        let start = Date.now.addingTimeInterval(-300 * 86_400)
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(101)
+            modelContext.insert(app)
+            for term in ["one", "two", "three"] {
+                let track = try insertKeyword(term, of: app, in: modelContext)
+                for day in stride(from: 0, to: 290, by: 10) {
+                    let date = start.addingTimeInterval(TimeInterval(day) * 86_400)
+                    try insertSearch(for: track, at: date, apps: [5, 101, 6], in: modelContext)
+                }
+            }
+        }
+        var content = try await load()
+        #expect(content.rows.map(\.trendSnapshots.count) == [29, 29, 29])
+
+        let changes: [@Sendable (ModelContext) throws -> Void] = [
+            // Nothing.
+            { _ in },
+            // A new search.
+            { try insertSearch(for: track("one", in: $0), at: start.addingTimeInterval(299 * 86_400), apps: [101], in: $0) },
+            // Another result for an old search.
+            { modelContext in
+                let queryKey = try track("two", in: modelContext).queryKey
+                let crawls = try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>(
+                    predicate: #Predicate { $0.queryKey == queryKey }, sortBy: [SortDescriptor(\.observedAt)]
+                ))
+                try RankingResultStore.replaceList(of: crawls[2], with: [], in: modelContext)
+            },
+            // Another app on the first place of the newest search.
+            { modelContext in
+                let queryKey = try track("three", in: modelContext).queryKey
+                let crawl = try #require(try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>(
+                    predicate: #Predicate { $0.queryKey == queryKey },
+                    sortBy: [SortDescriptor(\.observedAt, order: .reverse)]
+                )).first)
+                try RankingResultStore.replaceList(of: crawl, with: [
+                    RankedApp(position: 1, appStoreID: 77, bundleID: nil, name: "New", subtitle: nil, sellerName: nil),
+                    RankedApp(position: 2, appStoreID: 101, bundleID: nil, name: "App", subtitle: nil, sellerName: nil)
+                ], in: modelContext)
+            },
+            // A keyword less.
+            { try TrackedKeywordWriter.delete(identityKeys: [track("one", in: $0).identityKey], in: $0) }
+        ]
+        for change in changes {
+            try await modelStore.write(change)
+            let reloaded = try await load(previous: content)
+            let fresh = try await load()
+            #expect(reloaded.rows == fresh.rows)
+            content = reloaded
+        }
+        #expect(content.rows.map(\.track.term) == ["three", "two"])
+        #expect(content.rows[0].rankingApps.map(\.appStoreID) == [77, 101])
+        #expect(content.rows[1].trendSnapshots[2].rank == nil)
+    }
+
+    private func load(previous: KeywordWorkspaceContent? = nil) async throws -> KeywordWorkspaceContent {
+        try await modelStore.read {
+            try KeywordWorkspaceLoader.load(appStoreID: 101, previous: previous, in: $0)
+        }
+    }
+
+    // MARK: - Following changes
+
+    @Test
+    func everyAppIsReadAtTheStartAndAgainAfterAnyChange() async throws {
+        try await modelStore.write { modelContext in
+            for id in Int64(1)...3 {
+                let app = makeTrackedApp(id, sidebarSortOrder: Int(id))
+                modelContext.insert(app)
+                try insertKeyword("budget", of: app, in: modelContext)
+            }
+        }
+        store.start()
+        try await eventually { store.keywordCounts == [1: 1, 2: 1, 3: 1] }
+        try await eventually { (1...3).allSatisfy { store.workspace(for: $0).rows?.count == 1 } }
+
+        // The main context saves without the background store, like other processes.
+        let app = try #require(try container.mainContext.fetch(FetchDescriptor<TrackedApp>()).first { $0.appStoreID == 2 })
+        try insertKeyword("savings", of: app, in: container.mainContext)
+        try container.mainContext.save()
+        try await eventually { store.keywordCounts[2] == 2 }
+        try await eventually { store.workspace(for: 2).rows?.count == 2 }
+        #expect(store.workspace(for: 1).rows?.count == 1)
+    }
+
+    @Test
+    func changesOfOtherDatabasesAreNotReported() async throws {
+        var changeCount = 0
+        let changes = modelStore.changes()
+        let observation = Task { for await _ in changes { changeCount += 1 } }
+        defer { observation.cancel() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).store")
+        let other = try ModelContainer(for: TrackedApp.self, configurations: ModelConfiguration(url: file))
+        defer { try? FileManager.default.removeItem(at: file) }
+        other.mainContext.insert(makeTrackedApp(1))
+        try other.mainContext.save()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(changeCount == 0)
+
+        try await modelStore.write { $0.insert(makeTrackedApp(1)) }
+        try await eventually { changeCount > 0 }
+    }
+
+    @Test
+    func anAppOnScreenIsReadWithoutTheOthers() async throws {
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(1)
+            modelContext.insert(app)
+            try insertKeyword("budget", of: app, in: modelContext)
+        }
+        store.show(1)
+        try await eventually { store.workspace(for: 1).rows?.count == 1 }
+        #expect(store.keywordCounts.isEmpty)
+    }
+
+    @Test
+    func keywordsOfAnAppThatIsGoneAreForgotten() async throws {
+        try await modelStore.write { modelContext in
+            for id in Int64(1)...2 { modelContext.insert(makeTrackedApp(id)) }
+        }
+        store.start()
+        try await eventually { store.keywordCounts == [1: 0, 2: 0] }
+        let workspace = store.workspace(for: 1)
+
+        try await modelStore.write { try $0.delete(model: TrackedApp.self, where: #Predicate { $0.appStoreID == 1 }) }
+        try await eventually { store.keywordCounts == [2: 0] }
+        #expect(store.workspace(for: 1) !== workspace)
+    }
+
+    @Test
+    func aMissingDatabaseIsReported() async throws {
+        let store = KeywordWorkspaceStore(modelStore: nil)
+        store.start()
+        await store.workspace(for: 1).reload()
+        #expect(store.workspace(for: 1).loadError != nil)
+        await #expect(throws: OpenASOError.self) { try await store.setNotes("", keywordID: "", ofApp: 1) }
+    }
+
+    // MARK: - Editing
+
+    @Test
+    func addingReturnsOnlyKeywordsTheAppDoesNotHave() async throws {
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(1)
+            modelContext.insert(app)
+            try insertKeyword("budget", platform: .ipad, of: app, in: modelContext).notes = "keep"
+        }
+        let added = try await store.add([
+            .init(term: "Budget ", storefront: "US", platform: .ipad),
+            .init(term: "budget", storefront: "us", platform: .iphone),
+            .init(term: "BUDGET", storefront: "us", platform: .iphone),
+            .init(term: "budget", storefront: "de", platform: .ipad, notes: "copied")
+        ], toApp: 1)
+        #expect(added.map { "\($0.storefront) \($0.platform.rawValue) \($0.notes)" } == ["us iphone ", "de ipad copied"])
+
+        let rows = try #require(store.workspace(for: 1).rows)
+        #expect(rows.count == 3)
+        #expect(rows.first { $0.track.platform == .ipad && $0.track.storefront == "us" }?.track.notes == "keep")
+        #expect(try await store.add([.init(term: "budget", storefront: "de", platform: .ipad)], toApp: 1).isEmpty)
+        await #expect(throws: OpenASOError.self) {
+            try await store.add([.init(term: "budget", storefront: "de", platform: .ipad)], toApp: 99)
+        }
+    }
+
+    @Test
+    func deletedKeywordsLeaveNothingBehindButTheSharedSearches() async throws {
+        try await modelStore.write { modelContext in
+            for id in Int64(1)...2 {
+                let app = makeTrackedApp(id)
+                modelContext.insert(app)
+                for term in ["budget", "budget app"] {
+                    let track = try insertKeyword(term, of: app, in: modelContext)
+                    try insertSearch(for: track, at: .now, apps: [id], in: modelContext)
+                    modelContext.insert(TrackedKeywordDailyRanking(
+                        rank: 1, searchedAt: .now, source: .appStoreWeb, resultCount: 1, keywordTrack: track
+                    ))
+                }
+            }
+        }
+        await store.workspace(for: 1).reload()
+        let budget = try #require(store.workspace(for: 1).rows?.first { $0.track.term == "budget" })
+
+        try await store.delete([budget.id], ofApp: 1)
+        #expect(store.workspace(for: 1).rows?.map(\.track.term) == ["budget app"])
+        #expect(try await countRanks() == 3)
+
+        #expect(try await store.deleteAll(ofApp: 1) == 1)
+        #expect(try await countRanks() == 2)
+        await store.workspace(for: 2).reload()
+        #expect(store.workspace(for: 2).rows?.map(\.currentRank) == [1, 1])
+    }
+
+    private func countRanks() async throws -> Int {
+        try await modelStore.read { try $0.fetchCount(FetchDescriptor<TrackedKeywordDailyRanking>()) }
+    }
+
+    /// The sidebar removes an app this way.
+    @Test
+    func anAppCanBeDeletedOnTheMainContextAfterItsKeywords() async throws {
+        let mainContext = container.mainContext
+        let app = makeTrackedApp(1)
+        mainContext.insert(app)
+        mainContext.insert(makeTrackedApp(2))
+        try mainContext.save()
+        try await modelStore.write { modelContext in
+            let app = try #require(try modelContext.fetch(FetchDescriptor<TrackedApp>()).first { $0.appStoreID == 1 })
+            for term in ["budget", "savings"] {
+                let track = try insertKeyword(term, of: app, in: modelContext)
+                modelContext.insert(TrackedKeywordDailyRanking(
+                    rank: 1, searchedAt: .now, source: .appStoreWeb, resultCount: 1, keywordTrack: track
+                ))
+            }
+        }
+        // The main context can know the keywords already.
+        #expect(try mainContext.fetch(FetchDescriptor<TrackedAppKeyword>()).count == 2)
+
+        #expect(try await store.deleteAll(ofApp: 1) == 2)
+        mainContext.delete(app)
+        try mainContext.save()
+
+        #expect(try mainContext.fetch(FetchDescriptor<TrackedApp>()).map(\.appStoreID) == [2])
+        #expect(try mainContext.fetchCount(FetchDescriptor<TrackedAppKeyword>()) == 0)
+        #expect(try await countRanks() == 0)
+    }
+
+    @Test
+    func notesAreSavedAndShownAtOnce() async throws {
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(1)
+            modelContext.insert(app)
+            try insertKeyword("budget", of: app, in: modelContext)
+        }
+        let workspace = store.workspace(for: 1)
+        await workspace.reload()
+        let keywordID = try #require(workspace.rows?.first?.id)
+
+        try await store.setNotes("important", keywordID: keywordID, ofApp: 1)
+        #expect(workspace.rows?.first?.track.notes == "important")
+        let stored = try await modelStore.read { try $0.fetch(FetchDescriptor<TrackedAppKeyword>()).map(\.notes) }
+        #expect(stored == ["important"])
+
+        try await store.delete([keywordID], ofApp: 1)
+        await #expect(throws: OpenASOError.self) {
+            try await store.setNotes("lost", keywordID: keywordID, ofApp: 1)
+        }
+    }
+}
+
+private func track(_ term: String, in modelContext: ModelContext) throws -> TrackedAppKeyword {
+    try #require(try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+        predicate: #Predicate { $0.term == term }
+    )).first)
+}

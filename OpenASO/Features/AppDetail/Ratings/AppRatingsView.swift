@@ -1,195 +1,75 @@
 import SwiftData
 import SwiftUI
 
+/// The ratings page. One instance shows every app and only takes over their
+/// values, because building the lists anew takes much longer.
 struct AppRatingsView: View {
     @Environment(AppServices.self) private var services
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.isCovered) private var isCovered
 
-    let appStoreID: Int64
+    let model: AppRatingsModel
     let bundleID: String?
-    let selectedStorefrontFilter: StorefrontFilter
+    let storefront: StorefrontFilter
     let searchText: String
-    let refreshToken: Int
-
-    @State private var storefrontDefinitions: [StorefrontDefinition] = []
-    @State private var latestRatings: [RatingLatestValue] = []
-    @State private var ratingSnapshots: [RatingSnapshotValue] = []
-    @State private var isLoadingRatings = false
-    @State private var activeRatingsLoad: UUID?
-    @State private var loadedRatingsAppID: Int64?
-    @State private var ratingsLoadError: String?
-    @State private var appStoreConnectStatus = RatingsAppStoreConnectStatus.notConnected
-    @State private var metric = RatingsMetric.ratingCount
-
-    private var dashboardModel: RatingsDashboardModel {
-        RatingsDashboardModel(
-            appStoreID: appStoreID,
-            selectedStorefrontFilter: selectedStorefrontFilter,
-            searchText: searchText,
-            metric: metric,
-            latestRatings: latestRatings,
-            ratingSnapshots: ratingSnapshots,
-            storefrontDefinitions: storefrontDefinitions
-        )
-    }
+    let finishedRefreshCount: Int
 
     var body: some View {
-        let dashboardModel = dashboardModel
-
         HSplitView {
-            RatingsSidebar(
-                rows: dashboardModel.rows,
-                totalRatingCount: dashboardModel.totalRatingCount,
-                totalRatingCountTrend: dashboardModel.totalRatingCountTrend,
-                averageRating: dashboardModel.averageRating,
-                averageRatingTrend: dashboardModel.averageRatingTrend,
-                historyPoints: dashboardModel.historyPoints,
-                metric: $metric
-            )
-            .frame(minWidth: 300, idealWidth: 480, maxWidth: 620)
+            RatingsSidebar(ratings: model.ratings, storefront: storefront, searchText: searchText)
+                .frame(minWidth: 300, idealWidth: 480, maxWidth: 620)
 
             RatingsReviewsView(
-                appStoreID: appStoreID,
-                selectedStorefrontFilter: selectedStorefrontFilter,
-                searchText: searchText,
-                refreshToken: refreshToken,
-                backgroundModelStore: services.backgroundModelStore,
-                backgroundModelStoreRevision: services.backgroundModelStoreRevision,
+                appStoreID: model.appStoreID,
+                storefront: storefront,
                 appStoreConnectStatus: appStoreConnectStatus,
-                storefrontDefinitions: storefrontDefinitions,
-                replyService: services.appStoreConnectReviewService,
-                translationService: services.reviewTranslationService,
-                analyticsService: services.analyticsService,
-                openAppStoreConnectSettings: {
-                    services.settingsStore.requestSettingsFocus(.appStoreConnect)
-                    openSettings()
-                }
+                modelStore: services.backgroundModelStore
             )
             .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
         }
         .safeAreaInset(edge: .top) {
-            if let ratingsLoadError {
+            if let loadError = model.loadError {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Label("Rating history couldn’t be loaded", systemImage: "exclamationmark.triangle")
-                        Text(ratingsLoadError).font(.caption).foregroundStyle(.secondary)
+                        Text(loadError).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Retry") { Task { await loadRatings() } }
-                        .disabled(isLoadingRatings)
+                    Button("Retry") { Task { await model.reload() } }
                 }
                 .padding()
                 .background(.bar)
             }
         }
-        .task {
-            loadStorefrontDefinitionsIfNeeded()
+        .followDatabase(model.appStoreID) { _ in
+            await model.reload()
         }
-        .task(id: ratingsReloadID) {
-            await loadRatings()
-        }
-        .task(id: appStoreConnectReloadID) {
-            await updateAppStoreConnectStatus()
+        .task(id: ownershipCheck) {
+            guard ownershipCheck != nil else { return }
+            await model.checkAppStoreConnect(bundleID: bundleID, using: services.appStoreConnectReviewService)
         }
     }
 
-    private var ratingsReloadID: String {
-        "\(appStoreID)::\(refreshToken)::backgroundStore:\(services.backgroundModelStoreRevision)"
+    private var appStoreConnectStatus: RatingsAppStoreConnectStatus {
+        guard services.appStoreConnectCredentialStore.hasCompleteCredentials else { return .notConnected }
+        return model.appStoreConnectStatus ?? .checking
     }
 
-    private var appStoreConnectReloadID: String {
-        [
-            String(appStoreID),
-            bundleID ?? "",
-            String(services.appStoreConnectCredentialStore.hasCompleteCredentials),
-            services.appStoreConnectCredentialStore.credentials.issuerID,
-            services.appStoreConnectCredentialStore.credentials.keyID,
-            String(refreshToken)
-        ].joined(separator: "::")
+    private struct OwnershipCheck: Equatable {
+        let appStoreID: Int64
+        let bundleID: String?
+        let credentials: AppStoreConnectCredentials
+        let finishedRefreshCount: Int
     }
 
-    private func loadStorefrontDefinitionsIfNeeded() {
-        guard storefrontDefinitions.isEmpty else { return }
-        storefrontDefinitions = ((try? services.storefrontCatalog.bundledStorefronts()) ?? []).map {
-            StorefrontDefinition(
-                code: $0.code.lowercased(),
-                name: $0.name,
-                flagEmoji: $0.flagEmoji,
-                title: "\($0.flagEmoji) \($0.name)"
-            )
-        }
-    }
-
-    private func loadRatings() async {
-        guard let backgroundModelStore = services.backgroundModelStore else { return }
-        let loadID = UUID()
-        activeRatingsLoad = loadID
-        isLoadingRatings = true
-        ratingsLoadError = nil
-        defer { if activeRatingsLoad == loadID { isLoadingRatings = false } }
-
-        let targetAppStoreID = appStoreID
-        if loadedRatingsAppID != targetAppStoreID {
-            latestRatings = []
-            ratingSnapshots = []
-        }
-        do {
-            let data = try await backgroundModelStore.read { modelContext in
-                try Self.fetchRatingsDashboardData(
-                    appStoreID: targetAppStoreID,
-                    in: modelContext
-                )
-            }
-
-            guard !Task.isCancelled, activeRatingsLoad == loadID, appStoreID == targetAppStoreID else { return }
-            latestRatings = data.latestRatings
-            ratingSnapshots = data.ratingSnapshots.sorted { $0.observedAt < $1.observedAt }
-            loadedRatingsAppID = targetAppStoreID
-        } catch {
-            guard !Task.isCancelled, activeRatingsLoad == loadID, appStoreID == targetAppStoreID else { return }
-            ratingsLoadError = error.localizedDescription
-        }
-    }
-
-    private func updateAppStoreConnectStatus() async {
-        guard services.appStoreConnectCredentialStore.hasCompleteCredentials else {
-            appStoreConnectStatus = .notConnected
-            return
-        }
-
-        guard let bundleID = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !bundleID.isEmpty else {
-            appStoreConnectStatus = .publicOnly("This tracked app has no bundle ID, so ownership cannot be checked.")
-            return
-        }
-
-        do {
-            _ = try await services.appStoreConnectReviewService.resolveApp(bundleID: bundleID)
-            appStoreConnectStatus = .owned
-        } catch OpenASOError.appNotFound {
-            appStoreConnectStatus = .publicOnly("This app is not visible in your App Store Connect account.")
-        } catch {
-            appStoreConnectStatus = .error(OpenASOError.map(error).localizedDescription)
-        }
-    }
-
-    nonisolated private static func fetchRatingsDashboardData(
-        appStoreID: Int64,
-        in modelContext: ModelContext
-    ) throws -> RatingsDashboardData {
-        let targetAppStoreID = appStoreID
-        let latestDescriptor = FetchDescriptor<LatestAppRating>(
-            predicate: #Predicate { latest in
-                latest.appStoreID == targetAppStoreID
-            },
-            sortBy: [SortDescriptor(\.storefront, order: .forward)]
-        )
-        let latestRatings = try modelContext.fetch(latestDescriptor).map(RatingLatestValue.init)
-        let ratingSnapshots = try RatingHistoryStore.fetch(appStoreIDs: [appStoreID], in: modelContext)
-            .map(RatingSnapshotValue.init)
-
-        return RatingsDashboardData(
-            latestRatings: latestRatings,
-            ratingSnapshots: ratingSnapshots
+    /// Nil when there is nothing to ask App Store Connect.
+    private var ownershipCheck: OwnershipCheck? {
+        let credentials = services.appStoreConnectCredentialStore.credentials
+        guard !isCovered, credentials.isComplete else { return nil }
+        return OwnershipCheck(
+            appStoreID: model.appStoreID,
+            bundleID: bundleID,
+            credentials: credentials,
+            finishedRefreshCount: finishedRefreshCount
         )
     }
 }
@@ -200,18 +80,21 @@ struct AppRatingsView: View {
 
 private struct AppRatingsPreview: View {
     private let previewContainer: OpenASOPreviewContainer<Void>
+    private let model: AppRatingsModel
 
     init() {
-        self.previewContainer = OpenASOPreviewContainer(seed: Self.seed)
+        previewContainer = OpenASOPreviewContainer(seed: Self.seed)
+        model = AppRatingsStore(modelStore: BackgroundModelStore(modelContainer: previewContainer.modelContainer))
+            .ratings(for: 6448311069)
     }
 
     var body: some View {
         AppRatingsView(
-            appStoreID: 6448311069,
+            model: model,
             bundleID: "com.openai.chat",
-            selectedStorefrontFilter: .all,
+            storefront: .all,
             searchText: "",
-            refreshToken: 0
+            finishedRefreshCount: 0
         )
         .openASOPreviewEnvironment(previewContainer)
         .frame(width: 1180, height: 720)
@@ -245,51 +128,26 @@ private struct AppRatingsPreview: View {
             ("in", 54_120, 54_120, 4.195, 4.20)
         ]
 
-        for row in rows {
-            modelContext.insert(
-                LatestAppRating(
-                    appStoreID: storeApp.appStoreID,
-                    storefront: row.storefront,
-                    ratingCount: row.count,
-                    averageRating: row.rating,
-                    observedAt: date(hoursAgo: 1),
-                    storeApp: storeApp
+        let observations = rows.flatMap { row in
+            [
+                (row.previousCount - 120, row.previousRating - 0.01, date(daysAgo: 2)),
+                (row.previousCount, row.previousRating, date(daysAgo: 1)),
+                (row.count, row.rating, date(hoursAgo: 1))
+            ].map { count, rating, observedAt in
+                RatingHistoryStore.Observation(
+                    AppStorefrontRatingResult(
+                        appStoreID: storeApp.appStoreID,
+                        storefront: row.storefront,
+                        ratingCount: count,
+                        averageRating: rating,
+                        ratingCounts: nil,
+                        observedAt: observedAt,
+                        source: .appStorePage
+                    )
                 )
-            )
-
-            modelContext.insert(
-                AppDailyRating(
-                    appStoreID: storeApp.appStoreID,
-                    storefront: row.storefront,
-                    ratingCount: row.previousCount,
-                    averageRating: row.previousRating,
-                    observedAt: date(daysAgo: 1),
-                    storeApp: storeApp
-                )
-            )
-
-            modelContext.insert(
-                AppDailyRating(
-                    appStoreID: storeApp.appStoreID,
-                    storefront: row.storefront,
-                    ratingCount: row.count,
-                    averageRating: row.rating,
-                    observedAt: date(hoursAgo: 1),
-                    storeApp: storeApp
-                )
-            )
-
-            modelContext.insert(
-                AppDailyRating(
-                    appStoreID: storeApp.appStoreID,
-                    storefront: row.storefront,
-                    ratingCount: row.previousCount - 120,
-                    averageRating: row.previousRating - 0.01,
-                    observedAt: date(daysAgo: 2),
-                    storeApp: storeApp
-                )
-            )
+            }
         }
+        try? RatingHistoryStore.ingest(observations, storeApps: [storeApp.appStoreID: storeApp], in: modelContext)
 
         let reviewRows: [(storefront: String, reviewID: String, reviewer: String, title: String, content: String, rating: Int, daysAgo: Int)] = [
             ("us", "11001", "Maya", "Reliable every day", "The app opens quickly and the answers are useful for drafting and research. Voice mode has also been solid.", 5, 1),

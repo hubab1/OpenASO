@@ -504,7 +504,7 @@ private func seedObservations(
             throw OpenASOError.unexpectedResponse
         }
 
-        return seeds.map { seed in
+        return try seeds.map { seed in
             let observation = RankingCrawlRecord(
                 keyword: query.term,
                 storefront: query.storefront,
@@ -517,17 +517,16 @@ private func seedObservations(
             modelContext.insert(observation)
 
             for itemSeed in seed.items {
-                let item = makeRankingFact(
+                try addRankedApp(
                     position: itemSeed.position,
                     appStoreID: itemSeed.appStoreID,
                     bundleID: "com.example.\(itemSeed.appStoreID)",
                     name: itemSeed.name,
                     subtitle: "Subtitle \(itemSeed.appStoreID)",
                     sellerName: "Seller \(itemSeed.appStoreID)",
-                    observation: observation,
+                    to: observation,
                     in: modelContext
                 )
-                modelContext.insert(item)
             }
             return observation.observationKey
         }

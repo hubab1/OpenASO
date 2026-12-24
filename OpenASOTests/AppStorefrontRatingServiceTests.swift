@@ -223,14 +223,14 @@ struct AppStorefrontRatingServiceTests {
         #expect(outcomes.first?.error == nil)
 
         let latest = try modelContext.fetch(FetchDescriptor<LatestAppRating>())
-        let snapshots = try modelContext.fetch(FetchDescriptor<AppDailyRating>())
+        let history = try RatingHistoryStore.fetch(appStoreIDs: [storeApp.appStoreID], in: modelContext)
 
         #expect(latest.count == 1)
         #expect(latest.first?.storefront == "us")
         #expect(latest.first?.ratingCount == 123_400)
         #expect(latest.first?.averageRating == 4.9)
         #expect(latest.first?.source == .iTunesSearch)
-        #expect(snapshots.count == 1)
+        #expect(history.map(\.ratingCount) == [123_400])
     }
 
     @Test
@@ -269,14 +269,7 @@ struct AppStorefrontRatingServiceTests {
             averageRating: 4.1,
             storeApp: storeApp
         ))
-        modelContext.insert(AppDailyRating(
-            appStoreID: storeApp.appStoreID,
-            storefront: "ru",
-            ratingCount: 10,
-            averageRating: 4.1,
-            storeApp: storeApp
-        ))
-        try addArchivedRating(for: storeApp, storefront: "ru", in: modelContext)
+        try insertRatingHistory(for: storeApp, storefront: "ru", in: modelContext)
         try modelContext.save()
         let expectedHistory = try RatingHistoryStore.fetch(appStoreIDs: [storeApp.appStoreID], in: modelContext)
 
@@ -315,7 +308,7 @@ struct AppStorefrontRatingServiceTests {
         #expect(await progressRecorder.failureCounts == [0, 0])
         #expect(try modelContext.fetchCount(FetchDescriptor<LatestAppRating>()) == 1)
         #expect(try RatingHistoryStore.fetch(appStoreIDs: [storeApp.appStoreID], in: modelContext) == expectedHistory)
-        #expect(try modelContext.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 1)
+        #expect(try modelContext.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 2)
     }
 
     @Test
@@ -546,14 +539,7 @@ struct AppStorefrontRatingServiceTests {
             averageRating: 4.7,
             storeApp: storeApp
         ))
-        modelContext.insert(AppDailyRating(
-            appStoreID: storeApp.appStoreID,
-            storefront: "ad",
-            ratingCount: 151,
-            averageRating: 4.7,
-            storeApp: storeApp
-        ))
-        try addArchivedRating(for: storeApp, storefront: "ad", in: modelContext)
+        try insertRatingHistory(for: storeApp, storefront: "ad", in: modelContext)
         try modelContext.save()
         let expectedHistory = try RatingHistoryStore.fetch(appStoreIDs: [storeApp.appStoreID], in: modelContext)
 
@@ -609,18 +595,20 @@ struct AppStorefrontRatingServiceTests {
         ])
         #expect(try modelContext.fetchCount(FetchDescriptor<LatestAppRating>()) == 1)
         #expect(try RatingHistoryStore.fetch(appStoreIDs: [storeApp.appStoreID], in: modelContext) == expectedHistory)
-        #expect(try modelContext.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 1)
+        #expect(try modelContext.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 2)
     }
 
-    private func addArchivedRating(for app: StoreApp, storefront: String, in context: ModelContext) throws {
-        let older = AppDailyRating(appStoreID: app.appStoreID, storefront: storefront,
-                                   ratingCount: 7, averageRating: 4.0, ratingDate: "2020-01-01",
-                                   observedAt: Date(timeIntervalSince1970: 1_577_836_800), storeApp: nil)
-        let chunk = RatingHistoryChunk(appStoreID: app.appStoreID, storefront: storefront, year: "2020")
-        var record = RatingHistoryRecord(older)
-        record.storeAppID = app.appStoreID
-        try RatingHistoryStore.replace([record], in: chunk)
-        context.insert(chunk)
+    /// Ratings of two years, so two archives.
+    private func insertRatingHistory(for app: StoreApp, storefront: String, in context: ModelContext) throws {
+        try insertRatings([(7, 1_577_836_800), (10, 1_800_000_000)].map { count, observedAt in
+            RatingHistoryRecord(
+                AppStorefrontRatingResult(
+                    appStoreID: app.appStoreID, storefront: storefront, ratingCount: count, averageRating: 4.1,
+                    ratingCounts: nil, observedAt: Date(timeIntervalSince1970: observedAt), source: .appStorePage
+                ),
+                ratingDate: nil, submissionCount: 1, winningCount: 1, confidence: nil
+            )
+        }, in: context)
     }
 
     private static func reviewFeedJSON(entries: [String]) -> String {
@@ -676,6 +664,7 @@ private func makeRatingContainer() throws -> ModelContainer {
         StoreApp.self,
         AppStorefrontMetadata.self,
         AppStoreScreenshot.self,
+        StorefrontListingArchive.self,
         KeywordDailyMetric.self,
         KeywordRankingCrawl.self,
         KeywordAppRanking.self,
@@ -741,54 +730,6 @@ private actor ConcurrentRatingHTTPClient: HTTPClient {
             Data(payload.utf8),
             makeHTTPURLResponse(url: url, statusCode: 200)
         )
-    }
-}
-
-@MainActor
-struct ReviewsPageLoaderTests {
-    @Test
-    func pageAndCountApplyFiltersInsideSwiftData() async throws {
-        let container = try makeRatingContainer()
-        let modelContext = ModelContext(container)
-        let storeApp = StoreApp(
-            appStoreID: 123,
-            bundleID: "com.example.app",
-            name: "Example",
-            sellerName: "Example Inc.",
-            iconURLString: nil,
-            defaultPlatform: .iphone
-        )
-        modelContext.insert(storeApp)
-
-        for index in 0..<6 {
-            modelContext.insert(AppStorefrontReview(
-                appStoreID: storeApp.appStoreID,
-                storefront: index == 5 ? "gb" : "us",
-                reviewID: "review-\(index)",
-                reviewerName: "Reviewer \(index)",
-                title: "Review \(index)",
-                content: "Body \(index)",
-                rating: index == 4 ? 4 : 5,
-                reviewedAt: Date(timeIntervalSince1970: Double(1_000 + index)),
-                source: index == 3 ? .iTunesCustomerReviewsRSS : .appStoreConnect,
-                storeApp: storeApp
-            ))
-        }
-        try modelContext.save()
-
-        let loader = ReviewsPageLoader(
-            appStoreID: storeApp.appStoreID,
-            storefrontCode: "us",
-            cutoffDate: nil,
-            rating: 5,
-            source: .appStoreConnect,
-            backgroundModelStore: BackgroundModelStore(modelContainer: container)
-        )
-        let page = try await loader.load(request: PaginatedListPageRequest(offset: 1, limit: 2))
-
-        #expect(page.items.map(\.reviewID) == ["review-1", "review-0"])
-        #expect(!page.hasMore)
-        #expect(try await loader.count() == 3)
     }
 }
 

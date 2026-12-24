@@ -1,72 +1,91 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 
+/// Loads app icons and keeps them in memory and on disk, one for each size.
 actor AppIconStore {
-    private let fileManager: FileManager
-    private let cacheDirectoryURL: URL
-    private let allowsNetworkFetches: Bool
-    private let dataCache = NSCache<AppIconDataCacheKey, NSData>()
-    private let imageCache = NSCache<AppIconImageCacheKey, CGImage>()
-    private var inFlightRequests: [AppIconDataCacheKey: Task<Data?, Error>] = [:]
-    private var inFlightImages: [AppIconImageCacheKey: Task<CGImage?, Error>] = [:]
+    private nonisolated let directoryURL: URL
+    private nonisolated let allowsNetworkFetches: Bool
+    /// `NSCache` can be used from any thread.
+    private nonisolated(unsafe) let images = NSCache<AppIconKey, CGImage>()
+    private var keysInMemory: [Int64: Set<AppIconKey>] = [:]
+    private var loadsInProgress: [AppIconKey: Task<CGImage?, Error>] = [:]
 
-    init(
-        fileManager: FileManager = .default,
-        namespace: AppNamespace = .current,
-        allowsNetworkFetches: Bool = true
-    ) {
-        self.fileManager = fileManager
-        self.cacheDirectoryURL = Self.makeCacheDirectoryURL(
-            fileManager: fileManager,
-            namespace: namespace
-        )
+    init(namespace: AppNamespace = .current, allowsNetworkFetches: Bool = true) {
+        let cachesURL = (try? namespace.cachesDirectoryURL()) ?? FileManager.default.temporaryDirectory
+        directoryURL = cachesURL.appendingPathComponent("AppIconCache", isDirectory: true)
         self.allowsNetworkFetches = allowsNetworkFetches
-        self.dataCache.countLimit = 256
-        self.dataCache.totalCostLimit = 16 * 1024 * 1024
-        self.imageCache.countLimit = 512
-        self.imageCache.totalCostLimit = 32 * 1024 * 1024
+        images.countLimit = 4_000
+        images.totalCostLimit = 48 * 1024 * 1024
+    }
+
+    /// The icon if it is in memory, so that a view can show it in its first frame.
+    nonisolated func cachedImage(
+        for appStoreID: Int64, iconURLString: String?, pointSize: CGFloat, displayScale: CGFloat
+    ) -> CGImage? {
+        AppIconKey(appStoreID, iconURLString, pointSize: pointSize, displayScale: displayScale)
+            .flatMap(images.object(forKey:))
     }
 
     func image(
-        for appStoreID: Int64,
-        iconURLString: String?,
-        pointSize: CGFloat,
-        displayScale: CGFloat
+        for appStoreID: Int64, iconURLString: String?, pointSize: CGFloat, displayScale: CGFloat
     ) async throws -> CGImage? {
-        let pixelSize = max(1, Int((pointSize * displayScale).rounded(.up)))
-        let requestedIconURLString = Self.sizedArtworkURLString(iconURLString, pixelSize: pixelSize)
-        let cacheKey = AppIconImageCacheKey(
-            appStoreID: appStoreID,
-            iconURLString: requestedIconURLString,
-            pixelSize: pixelSize
-        )
+        guard let key = AppIconKey(appStoreID, iconURLString, pointSize: pointSize, displayScale: displayScale) else { return nil }
+        if let image = images.object(forKey: key) { return image }
+        if let load = loadsInProgress[key] { return try await load.value }
 
-        if let cachedImage = imageCache.object(forKey: cacheKey) {
-            return cachedImage
-        }
-
-        if let inFlightImage = inFlightImages[cacheKey] {
-            return try await inFlightImage.value
-        }
-
-        let requestTask = Task<CGImage?, Error> {
-            guard let data = try await self.imageData(for: appStoreID, iconURLString: requestedIconURLString) else {
-                return nil
-            }
-
-            return Self.downsampleImage(data: data, pixelSize: pixelSize)
-        }
-
-        inFlightImages[cacheKey] = requestTask
-        defer { inFlightImages[cacheKey] = nil }
-
-        let image = try await requestTask.value
-        if let image {
-            imageCache.setObject(image, forKey: cacheKey, cost: image.memoryCost)
-        }
-
+        let load = Task { try await loadImage(for: key) }
+        loadsInProgress[key] = load
+        defer { loadsInProgress[key] = nil }
+        guard let image = try await load.value else { return nil }
+        images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+        keysInMemory[appStoreID, default: []].insert(key)
         return image
+    }
+
+    func invalidate(appStoreID: Int64) {
+        for key in keysInMemory.removeValue(forKey: appStoreID) ?? [] { images.removeObject(forKey: key) }
+        try? FileManager.default.removeItem(at: directoryURL(for: appStoreID))
+    }
+
+    // MARK: - Files
+
+    /// Runs outside the actor, so icons are read and decoded side by side.
+    private nonisolated func loadImage(for key: AppIconKey) async throws -> CGImage? {
+        let urlString = Self.sizedArtworkURLString(key.iconURLString, pixelSize: key.pixelSize) ?? key.iconURLString
+        // Another icon has another URL, so the file never shows an old one.
+        let urlHash = SHA256.hash(data: Data(urlString.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let fileURL = directoryURL(for: key.appStoreID)
+            .appendingPathComponent("\(key.pixelSize)-\(urlHash).img", isDirectory: false)
+        if let data = (try? Data(contentsOf: fileURL)) ?? dataFromEarlierVersion(for: key.appStoreID, urlString: urlString),
+           let image = Self.downsampleImage(data: data, pixelSize: key.pixelSize) {
+            return image
+        }
+
+        guard allowsNetworkFetches, let url = URL(string: urlString) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let response = response as? HTTPURLResponse, 200 ..< 300 ~= response.statusCode,
+              let image = Self.downsampleImage(data: data, pixelSize: key.pixelSize)
+        else { return nil }
+        try? FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try? data.write(to: fileURL, options: .atomic)
+        return image
+    }
+
+    private nonisolated func directoryURL(for appStoreID: Int64) -> URL {
+        directoryURL.appendingPathComponent(String(appStoreID), isDirectory: true)
+    }
+
+    /// Versions up to 0.4.6 kept one size of each icon next to its URL.
+    private nonisolated func dataFromEarlierVersion(for appStoreID: Int64, urlString: String) -> Data? {
+        let fileURL = directoryURL.appendingPathComponent(String(appStoreID), isDirectory: false)
+        guard (try? String(contentsOf: fileURL.appendingPathExtension("txt"), encoding: .utf8)) == urlString else { return nil }
+        return try? Data(contentsOf: fileURL.appendingPathExtension("img"))
     }
 
     nonisolated static func sizedArtworkURLString(_ iconURLString: String?, pixelSize: Int) -> String? {
@@ -102,101 +121,6 @@ actor AppIconStore {
         return components.url?.absoluteString ?? iconURLString
     }
 
-    func imageData(for appStoreID: Int64, iconURLString: String?) async throws -> Data? {
-        let cacheKey = AppIconDataCacheKey(appStoreID: appStoreID, iconURLString: iconURLString)
-        if let cachedData = dataCache.object(forKey: cacheKey) {
-            return Data(referencing: cachedData)
-        }
-
-        if let iconURLString,
-           let diskData = try loadCachedDiskData(for: appStoreID, iconURLString: iconURLString) {
-            dataCache.setObject(diskData as NSData, forKey: cacheKey, cost: diskData.count)
-            return diskData
-        }
-
-        guard allowsNetworkFetches else {
-            return nil
-        }
-
-        guard let iconURLString, let iconURL = URL(string: iconURLString) else {
-            return nil
-        }
-
-        if let inFlightRequest = inFlightRequests[cacheKey] {
-            return try await inFlightRequest.value
-        }
-
-        let cacheDirectoryURL = self.cacheDirectoryURL
-        let requestTask = Task<Data?, Error> {
-            var request = URLRequest(url: iconURL)
-            request.timeoutInterval = 20
-
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  200 ..< 300 ~= httpResponse.statusCode else {
-                return nil
-            }
-
-            try Self.persist(
-                data: data,
-                at: cacheDirectoryURL,
-                for: appStoreID,
-                iconURLString: iconURLString
-            )
-            return data
-        }
-
-        inFlightRequests[cacheKey] = requestTask
-        defer { inFlightRequests[cacheKey] = nil }
-
-        let downloadedData = try await requestTask.value
-        if let downloadedData {
-            dataCache.setObject(downloadedData as NSData, forKey: cacheKey, cost: downloadedData.count)
-        }
-
-        return downloadedData
-    }
-
-    func invalidate(appStoreID: Int64) {
-        dataCache.removeAllObjects()
-        imageCache.removeAllObjects()
-        try? fileManager.removeItem(at: dataFileURL(for: appStoreID))
-        try? fileManager.removeItem(at: metadataFileURL(for: appStoreID))
-    }
-
-    private func loadCachedDiskData(for appStoreID: Int64, iconURLString: String) throws -> Data? {
-        let dataURL = dataFileURL(for: appStoreID)
-        let metadataURL = metadataFileURL(for: appStoreID)
-
-        guard fileManager.fileExists(atPath: dataURL.path) else {
-            return nil
-        }
-
-        guard fileManager.fileExists(atPath: metadataURL.path) else {
-            try? fileManager.removeItem(at: dataURL)
-            return nil
-        }
-
-        let cachedIconURLString = try String(contentsOf: metadataURL, encoding: .utf8)
-        guard cachedIconURLString == iconURLString else {
-            try? fileManager.removeItem(at: dataURL)
-            try? fileManager.removeItem(at: metadataURL)
-            return nil
-        }
-
-        return try Data(contentsOf: dataURL)
-    }
-
-    private static func persist(data: Data, at cacheDirectoryURL: URL, for appStoreID: Int64, iconURLString: String) throws {
-        try FileManager.default.createDirectory(at: cacheDirectoryURL, withIntermediateDirectories: true)
-        try data.write(to: dataFileURL(for: appStoreID, cacheDirectoryURL: cacheDirectoryURL), options: .atomic)
-        try iconURLString.write(
-            to: metadataFileURL(for: appStoreID, cacheDirectoryURL: cacheDirectoryURL),
-            atomically: true,
-            encoding: .utf8
-        )
-    }
-
     private static func downsampleImage(data: Data, pixelSize: Int) -> CGImage? {
         let options = [
             kCGImageSourceShouldCache: false
@@ -215,87 +139,30 @@ actor AppIconStore {
 
         return CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions)
     }
-
-    private func dataFileURL(for appStoreID: Int64) -> URL {
-        Self.dataFileURL(for: appStoreID, cacheDirectoryURL: cacheDirectoryURL)
-    }
-
-    private func metadataFileURL(for appStoreID: Int64) -> URL {
-        Self.metadataFileURL(for: appStoreID, cacheDirectoryURL: cacheDirectoryURL)
-    }
-
-    private static func dataFileURL(for appStoreID: Int64, cacheDirectoryURL: URL) -> URL {
-        cacheDirectoryURL.appendingPathComponent("\(appStoreID).img", isDirectory: false)
-    }
-
-    private static func metadataFileURL(for appStoreID: Int64, cacheDirectoryURL: URL) -> URL {
-        cacheDirectoryURL.appendingPathComponent("\(appStoreID).txt", isDirectory: false)
-    }
-
-    private static func makeCacheDirectoryURL(fileManager: FileManager, namespace: AppNamespace) -> URL {
-        let baseURL = (try? namespace.cachesDirectoryURL(fileManager: fileManager)) ?? fileManager.temporaryDirectory
-        return baseURL
-            .appendingPathComponent("AppIconCache", isDirectory: true)
-    }
 }
 
-private final class AppIconDataCacheKey: NSObject {
-    private let appStoreID: Int64
-    private let iconURLString: String?
+/// One icon in one size.
+private final class AppIconKey: NSObject, Sendable {
+    let appStoreID: Int64
+    let iconURLString: String
+    let pixelSize: Int
 
-    init(appStoreID: Int64, iconURLString: String?) {
+    init?(_ appStoreID: Int64, _ iconURLString: String?, pointSize: CGFloat, displayScale: CGFloat) {
+        guard let iconURLString, !iconURLString.isEmpty else { return nil }
         self.appStoreID = appStoreID
         self.iconURLString = iconURLString
+        pixelSize = max(1, Int((pointSize * displayScale).rounded(.up)))
     }
 
     override var hash: Int {
         var hasher = Hasher()
         hasher.combine(appStoreID)
-        hasher.combine(iconURLString)
-        return hasher.finalize()
-    }
-
-    override func isEqual(_ object: Any?) -> Bool {
-        guard let other = object as? AppIconDataCacheKey else {
-            return false
-        }
-
-        return appStoreID == other.appStoreID && iconURLString == other.iconURLString
-    }
-}
-
-private final class AppIconImageCacheKey: NSObject {
-    private let appStoreID: Int64
-    private let iconURLString: String?
-    private let pixelSize: Int
-
-    init(appStoreID: Int64, iconURLString: String?, pixelSize: Int) {
-        self.appStoreID = appStoreID
-        self.iconURLString = iconURLString
-        self.pixelSize = pixelSize
-    }
-
-    override var hash: Int {
-        var hasher = Hasher()
-        hasher.combine(appStoreID)
-        hasher.combine(iconURLString)
         hasher.combine(pixelSize)
         return hasher.finalize()
     }
 
     override func isEqual(_ object: Any?) -> Bool {
-        guard let other = object as? AppIconImageCacheKey else {
-            return false
-        }
-
-        return appStoreID == other.appStoreID
-            && iconURLString == other.iconURLString
-            && pixelSize == other.pixelSize
-    }
-}
-
-private extension CGImage {
-    var memoryCost: Int {
-        bytesPerRow * height
+        guard let other = object as? AppIconKey else { return false }
+        return appStoreID == other.appStoreID && pixelSize == other.pixelSize && iconURLString == other.iconURLString
     }
 }

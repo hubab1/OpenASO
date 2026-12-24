@@ -28,11 +28,9 @@ enum ReviewEmptyState {
 
 struct ReviewCard: View {
     let review: AppStoreReviewValue
-    let storefrontDefinition: StorefrontDefinition?
     let canReply: Bool
     let canTranslate: Bool
-    let isTranslating: Bool
-    let translationError: String?
+    let translation: ReviewTranslationState?
     let translateAction: () -> Void
     let replyAction: () -> Void
 
@@ -117,7 +115,7 @@ struct ReviewCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            if let translationError {
+            if case .failed(let translationError) = translation {
                 Label(translationError, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -130,12 +128,12 @@ struct ReviewCard: View {
                     IconButton(
                         accessibilityLabel: review.translatedContent == nil ? "Translate Review" : "Retranslate Review",
                         helpText: review.translatedContent == nil ? "Translate" : "Retranslate",
-                        isLoading: isTranslating,
+                        isLoading: translation == .running,
                         action: translateAction
                     ) {
                         Image(systemName: "translate")
                     }
-                    .disabled(isTranslating || review.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(translation == .running || review.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
                 if canReply {
@@ -155,7 +153,7 @@ struct ReviewCard: View {
     }
 
     private var storefrontFlag: String {
-        storefrontDefinition?.flagEmoji ?? StorefrontFilter.storefront(
+        StorefrontCatalog.definitionsByCode[review.storefront]?.flagEmoji ?? StorefrontFilter.storefront(
             code: review.storefront,
             title: review.storefront.uppercased()
         ).icon

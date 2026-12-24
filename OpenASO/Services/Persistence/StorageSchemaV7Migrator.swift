@@ -5,6 +5,7 @@ import SwiftData
 /// Copy and validate persisted archives before removing source rows. The
 /// cursor advances with removal, so interrupted batches can safely repeat.
 enum StorageSchemaV7Migrator {
+    static let stateKey = "storage-v7"
     static let batchSize = 5_000
 
     private struct PendingDeletion: Codable {

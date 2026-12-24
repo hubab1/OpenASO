@@ -80,11 +80,7 @@ enum PersistentStoreCompactor {
         let otherPIDs = String(decoding: data, as: UTF8.self).split(separator: "\n")
             .compactMap { $0.first == "p" ? Int32($0.dropFirst()) : nil }
             .filter { $0 != ownPID }
-        guard otherPIDs.isEmpty else {
-            throw NSError(domain: "OpenASO.StorageMigration", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Quit other OpenASO, refresh, or MCP processes before upgrading this database."
-            ])
-        }
+        guard otherPIDs.isEmpty else { throw StorageUpgradeError.storeInUse }
     }
 
     /// Use Core Data's supported SQLite maintenance option. Never edit its

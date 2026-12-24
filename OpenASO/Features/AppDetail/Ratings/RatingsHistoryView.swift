@@ -1,211 +1,154 @@
-import Charts
 import SwiftUI
 
-struct RatingsHistoryChart: View {
-    let historyPoints: [RatingHistoryPoint]
-    let metric: RatingsMetric
-    let timeFrame: RatingsTimeFrame
-    let dateDomain: ClosedRange<Date>
-
-    private var configuration: RatingsChartConfiguration {
-        RatingsChartConfiguration(
-            historyPoints: historyPoints,
-            metric: metric,
-            timeFrame: timeFrame,
-            dateDomain: dateDomain
-        )
+/// Everything the rating chart shows, worked out once. The chart draws itself,
+/// because Swift Charts needs much longer to replace a line.
+struct RatingsHistoryChart: Equatable {
+    struct ValueTick: Equatable {
+        let value: Double
+        let label: String
     }
 
-    var body: some View {
-        let configuration = configuration
+    let metric: RatingsMetric
+    let points: [RatingHistoryPoint]
+    let dates: ClosedRange<Date>
+    let values: ClosedRange<Double>
+    let dateTicks: [HistoryChartDateTick]
+    let valueTicks: [ValueTick]
 
-        Chart(historyPoints) { point in
-            LineMark(
-                x: .value("Date", point.date),
-                y: .value(metric.title, point.value)
-            )
-            .interpolationMethod(.linear)
-            .foregroundStyle(.blue)
+    /// Nil when the history, which begins with its oldest day, is empty.
+    init?(_ history: [RatingHistoryPoint], metric: RatingsMetric, timeFrame: RatingsTimeFrame) {
+        guard let first = history.first?.date, let last = history.last?.date else { return nil }
+        let dates = max(first, timeFrame.cutoffDate(relativeTo: last))...last
+        let points = history.filter { dates.contains($0.date) }
+        let values = Self.values(of: metric, for: points.map(\.value))
 
-            PointMark(
-                x: .value("Date", point.date),
-                y: .value(metric.title, point.value)
-            )
-            .symbolSize(24)
-            .foregroundStyle(.blue)
+        self.metric = metric
+        self.points = points
+        self.dates = dates
+        self.values = values
+        dateTicks = Self.dateTicks(in: dates, timeFrame: timeFrame)
+        valueTicks = (0...4).map { index in
+            let value = values.lowerBound + (values.upperBound - values.lowerBound) * Double(index) / 4
+            return ValueTick(value: value, label: Self.label(of: metric, for: value))
         }
-        .chartXScale(domain: dateDomain)
-        .chartYScale(domain: configuration.yDomain)
-        .chartXAxis {
-            AxisMarks(values: configuration.xAxisValues) { value in
-                AxisGridLine()
-                AxisTick()
+    }
 
-                if let date = value.as(Date.self) {
-                    AxisValueLabel {
-                        Text(configuration.xAxisLabel(for: date))
-                    }
-                }
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: configuration.yAxisValues) { value in
-                AxisGridLine()
-                AxisTick()
+    // MARK: Values
 
-                if let yValue = value.as(Double.self) {
-                    AxisValueLabel {
-                        Text(configuration.yAxisLabel(for: yValue))
-                    }
-                }
-            }
+    private static func values(of metric: RatingsMetric, for values: [Double]) -> ClosedRange<Double> {
+        let lowest = values.min() ?? 0
+        let highest = values.max() ?? 0
+        switch metric {
+        case .ratingCount:
+            return 0...(highest > 0 ? roundedUp(highest) : 100)
+        case .averageRating:
+            let lowerBound = min(max(lowest, 0), 5) - 1
+            let upperBound = min(max(highest, 0), 5) + 1
+            return max(lowerBound, 0)...min(upperBound, 5)
         }
-        .frame(minHeight: 300)
+    }
+
+    /// The next 1, 2, 5 or 10 of the same size.
+    private static func roundedUp(_ value: Double) -> Double {
+        let magnitude = pow(10, floor(log10(value)))
+        let digit = [1, 2, 5].first { value / magnitude <= $0 } ?? 10
+        return digit * magnitude
+    }
+
+    private static func label(of metric: RatingsMetric, for value: Double) -> String {
+        switch metric {
+        case .ratingCount:
+            value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)))
+        case .averageRating:
+            value.formatted(.number.precision(.fractionLength(0...1)))
+        }
+    }
+
+    // MARK: Dates
+
+    private static func dateTicks(in dates: ClosedRange<Date>, timeFrame: RatingsTimeFrame) -> [HistoryChartDateTick] {
+        let calendar = Calendar.current
+        let step: (unit: Calendar.Component, count: Int) = switch timeFrame {
+        case .lastYear: (.month, 2)
+        case .last6Months, .last3Months: (.month, 1)
+        case .lastMonth: (.day, 7)
+        case .last14Days: (.day, 2)
+        case .last7Days: (.day, 1)
+        }
+        let format: Date.FormatStyle = switch timeFrame {
+        case .lastYear, .last6Months: .dateTime.month(.abbreviated).year(.twoDigits)
+        case .last3Months, .lastMonth: .dateTime.month(.abbreviated).day()
+        case .last14Days, .last7Days: .dateTime.weekday(.abbreviated).day()
+        }
+
+        var ticks: [Date] = []
+        var next: Date? = calendar.startOfDay(for: dates.lowerBound)
+        while let date = next, date <= dates.upperBound {
+            ticks.append(date)
+            next = calendar.date(byAdding: step.unit, value: step.count, to: date)
+        }
+        if let last = ticks.last, !calendar.isDate(last, inSameDayAs: dates.upperBound) {
+            ticks.append(dates.upperBound)
+        }
+        return ticks.map { HistoryChartDateTick(date: $0, label: $0.formatted(format)) }
     }
 }
 
-private struct RatingsChartConfiguration {
-    let historyPoints: [RatingHistoryPoint]
-    let metric: RatingsMetric
-    let timeFrame: RatingsTimeFrame
-    let dateDomain: ClosedRange<Date>
+struct RatingsHistoryChartView: View, Equatable {
+    /// Room for the upper half of the highest value's label.
+    private static let verticalOverflow: CGFloat = 8
+    /// The first date line marks the beginning of a day, the first value its noon.
+    private static let leadingOverflow: CGFloat = 28
 
-    var yDomain: ClosedRange<Double> {
-        switch metric {
-        case .averageRating:
-            return averageRatingDomain
-        case .ratingCount:
-            return 0...ratingCountUpperBound
-        }
-    }
+    let chart: RatingsHistoryChart
 
-    var yAxisValues: [Double] {
-        switch metric {
-        case .averageRating:
-            return Self.axisValues(in: averageRatingDomain)
-        case .ratingCount:
-            let upperBound = ratingCountUpperBound
-            return stride(from: 0.0, through: upperBound, by: upperBound / 4).map { $0 }
-        }
-    }
-
-    var xAxisValues: [Date] {
-        var values: [Date] = []
-        var current = calendar.startOfDay(for: dateDomain.lowerBound)
-        let endDate = dateDomain.upperBound
-
-        while current <= endDate {
-            values.append(current)
-            guard let nextDate = calendar.date(byAdding: xAxisComponent, value: xAxisStep, to: current) else {
-                break
+    var body: some View {
+        Canvas { context, size in
+            context.translateBy(x: Self.leadingOverflow, y: Self.verticalOverflow)
+            let values = chart.valueTicks.map { (value: $0.value, label: HistoryChartAxes.label($0.label, in: context)) }
+            let axes = HistoryChartAxes(
+                size: CGSize(width: size.width - Self.leadingOverflow, height: size.height - 2 * Self.verticalOverflow),
+                valueLabels: values.map(\.label)
+            )
+            axes.drawDates(chart.dateTicks, in: context) { x($0, in: axes.plot) }
+            for (value, label) in values {
+                axes.drawValueLine(at: y(value, in: axes.plot), in: context)
+                axes.drawValue(label, at: y(value, in: axes.plot), in: context)
             }
-            current = nextDate
-        }
 
-        if values.last.map({ !calendar.isDate($0, inSameDayAs: endDate) }) ?? true {
-            values.append(endDate)
+            let points = chart.points.map { CGPoint(x: x($0.date, in: axes.plot), y: y($0.value, in: axes.plot)) }
+            context.stroke(Path { $0.addLines(points) }, with: .color(.blue), lineWidth: 2)
+            context.fill(.dots(at: points, area: 24), with: .color(.blue))
         }
-
-        return values
+        .padding(.vertical, -Self.verticalOverflow)
+        .padding(.leading, -Self.leadingOverflow)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(chart.metric.title) over time")
+        .accessibilityChartDescriptor(descriptor)
     }
 
-    func yAxisLabel(for value: Double) -> String {
-        switch metric {
-        case .averageRating:
-            return value.formatted(.number.precision(.fractionLength(0...1)))
-        case .ratingCount:
-            return value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)))
-        }
+    /// A single day is in the middle.
+    private func x(_ date: Date, in plot: CGRect) -> CGFloat {
+        let length = chart.dates.upperBound.timeIntervalSince(chart.dates.lowerBound)
+        guard length > 0 else { return plot.midX }
+        return plot.minX + plot.width * date.timeIntervalSince(chart.dates.lowerBound) / length
     }
 
-    func xAxisLabel(for date: Date) -> String {
-        switch timeFrame {
-        case .lastYear, .last6Months:
-            return date.formatted(.dateTime.month(.abbreviated).year(.twoDigits))
-        case .last3Months, .lastMonth:
-            return date.formatted(.dateTime.month(.abbreviated).day())
-        case .last14Days, .last7Days:
-            return date.formatted(.dateTime.weekday(.abbreviated).day())
-        }
+    private func y(_ value: Double, in plot: CGRect) -> CGFloat {
+        let share = (value - chart.values.lowerBound) / (chart.values.upperBound - chart.values.lowerBound)
+        return plot.maxY - plot.height * share
     }
 
-    private var ratingCountUpperBound: Double {
-        let maximumValue = historyPoints.map(\.value).max() ?? 0
-        guard maximumValue > 0 else { return 100 }
-        return Self.niceUpperBound(for: maximumValue)
-    }
-
-    private var averageRatingDomain: ClosedRange<Double> {
-        guard
-            let minimumValue = historyPoints.map(\.value).min(),
-            let maximumValue = historyPoints.map(\.value).max()
-        else {
-            return 0...5
-        }
-
-        let clampedMinimumValue = min(5, max(0, minimumValue))
-        let clampedMaximumValue = min(5, max(0, maximumValue))
-        let lowerBound = max(0, clampedMinimumValue - 1)
-        let upperBound = min(5, clampedMaximumValue + 1)
-
-        guard lowerBound < upperBound else { return 0...5 }
-        return lowerBound...upperBound
-    }
-
-    private var xAxisComponent: Calendar.Component {
-        switch timeFrame {
-        case .lastYear, .last6Months, .last3Months:
-            return .month
-        case .lastMonth, .last14Days, .last7Days:
-            return .day
-        }
-    }
-
-    private var xAxisStep: Int {
-        switch timeFrame {
-        case .lastYear:
-            return 2
-        case .last6Months, .last3Months:
-            return 1
-        case .lastMonth:
-            return 7
-        case .last14Days:
-            return 2
-        case .last7Days:
-            return 1
-        }
-    }
-
-    private var calendar: Calendar {
-        Calendar.current
-    }
-
-    private static func niceUpperBound(for value: Double) -> Double {
-        let exponent = floor(log10(value))
-        let magnitude = pow(10, exponent)
-        let normalizedValue = value / magnitude
-        let roundedValue: Double
-
-        switch normalizedValue {
-        case ...1:
-            roundedValue = 1
-        case ...2:
-            roundedValue = 2
-        case ...5:
-            roundedValue = 5
-        default:
-            roundedValue = 10
-        }
-
-        return roundedValue * magnitude
-    }
-
-    private static func axisValues(in domain: ClosedRange<Double>) -> [Double] {
-        let step = (domain.upperBound - domain.lowerBound) / 4
-        guard step > 0 else { return [domain.lowerBound] }
-
-        return (0...4).map { index in
-            domain.lowerBound + (Double(index) * step)
-        }
+    private var descriptor: HistoryChartDescriptor {
+        HistoryChartDescriptor(
+            title: "\(chart.metric.title) over time",
+            dates: chart.dates,
+            dateTicks: chart.dateTicks,
+            valueTitle: chart.metric.title,
+            values: chart.values,
+            valueTicks: chart.valueTicks.map(\.value),
+            describeValue: { $0.formatted(.number.precision(.fractionLength(0...2))) },
+            lines: [.init(name: chart.metric.title, points: chart.points.map { ($0.date, $0.value) })]
+        )
     }
 }

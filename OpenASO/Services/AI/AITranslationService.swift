@@ -96,40 +96,28 @@ final class ReviewTranslationService {
         }
     }
 
-    func translate(review: AppStoreReviewValue, to language: String, in modelContext: ModelContext) async throws -> ReviewTranslationResult {
-        let result = try await translationService.translateReview(
+    /// Stores the translation and returns the review with it.
+    func translate(
+        _ review: AppStoreReviewValue, to language: String, in modelStore: BackgroundModelStore
+    ) async throws -> AppStoreReviewValue {
+        let translation = try await translationService.translateReview(
             title: review.title,
             content: review.content,
             to: language
         )
-
-        try saveTranslation(result, reviewKey: review.reviewKey, language: language, in: modelContext)
-        return result
-    }
-
-    private func saveTranslation(
-        _ translation: ReviewTranslationResult,
-        reviewKey: String,
-        language: String,
-        in modelContext: ModelContext
-    ) throws {
-        let targetReviewKey = reviewKey
-        let descriptor = FetchDescriptor<AppStorefrontReview>(
-            predicate: #Predicate { review in
-                review.reviewKey == targetReviewKey
+        let (reviewKey, translatedAt, selection) = (review.reviewKey, now(), selection)
+        return try await modelStore.write { modelContext in
+            guard let review = try AppStorefrontReview.fetch(reviewKey: reviewKey, in: modelContext) else {
+                throw OpenASOError.providerUnavailable("The review is no longer available.")
             }
-        )
-        guard let review = try modelContext.fetch(descriptor).first else {
-            throw OpenASOError.providerUnavailable("The review is no longer available.")
+            review.translatedTitle = translation.title
+            review.translatedContent = translation.content
+            review.translationLanguage = language.trimmingCharacters(in: .whitespacesAndNewlines)
+            review.translatedAt = translatedAt
+            review.translationProviderRaw = selection.provider.rawValue
+            review.translationModelID = selection.model.rawValue
+            return AppStoreReviewValue(review)
         }
-
-        review.translatedTitle = translation.title
-        review.translatedContent = translation.content
-        review.translationLanguage = language.trimmingCharacters(in: .whitespacesAndNewlines)
-        review.translatedAt = now()
-        review.translationProviderRaw = selection.provider.rawValue
-        review.translationModelID = selection.model.rawValue
-        try modelContext.save()
     }
 }
 

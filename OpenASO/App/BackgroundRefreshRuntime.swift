@@ -59,7 +59,6 @@ enum BackgroundRefreshRuntime {
                 namespace: namespace
             )
             let services = AppServices.appLaunch(modelContainer: modelContainer)
-            await services.prepareBackgroundModelStore()
             guard services.headlessRefreshService != nil else {
                 throw OpenASOError.providerUnavailable(
                     "The automatic refresh service is unavailable."

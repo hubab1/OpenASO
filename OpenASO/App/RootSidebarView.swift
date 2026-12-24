@@ -18,11 +18,6 @@ struct RootSidebarView: View {
         SortDescriptor(\AppFolder.name, order: .forward)
     ])
     private var appFolders: [AppFolder]
-    @Query(sort: [
-        SortDescriptor(\TrackedAppKeyword.appStoreID, order: .forward),
-        SortDescriptor(\TrackedAppKeyword.term, order: .forward)
-    ])
-    private var trackedKeywords: [TrackedAppKeyword]
 
     @State private var isPresentingAddApp = false
     @State private var isPresentingNewFolder = false
@@ -33,26 +28,23 @@ struct RootSidebarView: View {
     @State private var folderPendingDeletion: AppFolder?
     @State private var appPendingDeletion: TrackedApp?
     @State private var currentAlert: SidebarAlertContext?
-    @State private var hoveredAppID: Int64?
     @State private var isPresentingMCPServer = false
-    @State private var isMCPHovered = false
-    @State private var isSettingsHovered = false
+    /// Apps that disappear at once, while their keywords are still being deleted.
+    @State private var deletedAppIDs: Set<Int64> = []
 
     private var unfiledApps: [TrackedApp] {
         sortedApps(in: nil)
-    }
-
-    private var keywordTrackCountsByAppStoreID: [Int64: Int] {
-        trackedKeywords.reduce(into: [:]) { counts, track in
-            counts[track.appStoreID, default: 0] += 1
-        }
     }
 
     var body: some View {
         VStack(spacing: 12) {
             header
             appList
-            footer
+            SidebarFooter(trackedApps: trackedApps) {
+                isPresentingAddApp = true
+            } openMCPServer: {
+                isPresentingMCPServer = true
+            }
         }
         .sheet(isPresented: $isPresentingAddApp) {
             AddAppSheet()
@@ -160,8 +152,7 @@ struct RootSidebarView: View {
     }
 
     private var appList: some View {
-        let keywordCounts = keywordTrackCountsByAppStoreID
-        return Group {
+        Group {
             if trackedApps.isEmpty && appFolders.isEmpty {
                 ContentUnavailableView(
                     "No Apps Yet",
@@ -181,7 +172,7 @@ struct RootSidebarView: View {
                             )
                         ) {
                             ForEach(sortedApps(in: folder)) { trackedApp in
-                                appRow(for: trackedApp, keywordTrackCount: keywordCounts[trackedApp.appStoreID, default: 0])
+                                appRow(for: trackedApp)
                             }
                         } label: {
                             folderLabel(for: folder)
@@ -203,116 +194,13 @@ struct RootSidebarView: View {
                     }
 
                     ForEach(unfiledApps) { trackedApp in
-                        appRow(for: trackedApp, keywordTrackCount: keywordCounts[trackedApp.appStoreID, default: 0])
+                        appRow(for: trackedApp)
                     }
                 }
                 .listStyle(.sidebar)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private var footer: some View {
-        VStack(spacing: 8) {
-            if let metadataBatch = services.appMetadataRefreshProgressStore.batch {
-                switch metadataBatch.presentationScope {
-                case .trackedApp:
-                    if let trackedApp = trackedApps.first(where: {
-                        $0.appStoreID == metadataBatch.request.appStoreID
-                    }) {
-                        SidebarMetadataRefreshProgressView(
-                            store: services.appMetadataRefreshProgressStore,
-                            appName: trackedApp.name,
-                            activity: .appStoreInformation
-                        )
-                    }
-                case .competitors(let ownerAppStoreID):
-                    if let trackedApp = trackedApps.first(where: {
-                        $0.appStoreID == ownerAppStoreID
-                    }) {
-                        SidebarMetadataRefreshProgressView(
-                            store: services.appMetadataRefreshProgressStore,
-                            appName: trackedApp.name,
-                            activity: .competitors
-                        )
-                    }
-                }
-            }
-
-            if let activeRefresh = services.refreshProgressStore.activeRefresh {
-                SidebarRefreshProgressView(
-                    refresh: activeRefresh,
-                    pendingAppRefreshCount: services.refreshProgressStore.pendingAppRefreshCount,
-                    pendingKeywordTrackCount: services.refreshProgressStore.pendingKeywordTrackCount
-                )
-            }
-
-            if let activeDownload = services.screenshotDownloadProgressStore.activeDownload {
-                SidebarScreenshotDownloadProgressView(download: activeDownload)
-            }
-
-            Button {
-                isPresentingAddApp = true
-            } label: {
-                HStack {
-                    Text("Add App")
-                    Spacer()
-                    Image(systemName: "plus")
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(NSColor.controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.15))
-            )
-
-            Button {
-                isPresentingMCPServer = true
-            } label: {
-                SidebarUtilityRow(
-                    title: "MCP Server",
-                    systemImage: "point.3.connected.trianglepath.dotted",
-                    state: services.mcpServerController.state,
-                    isHovered: isMCPHovered
-                )
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .onHover { isMCPHovered = $0 }
-            .animation(.easeInOut(duration: 0.12), value: isMCPHovered)
-            .help(mcpHelpText)
-
-            SettingsLink {
-                HStack {
-                    Label("Settings", systemImage: "gearshape")
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .background {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isSettingsHovered ? Color.primary.opacity(0.06) : Color.clear)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .onHover { isSettingsHovered = $0 }
-            .animation(.easeInOut(duration: 0.12), value: isSettingsHovered)
-            .help("Settings")
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
     }
 
     private func folderLabel(for folder: AppFolder) -> some View {
@@ -326,41 +214,11 @@ struct RootSidebarView: View {
         }
     }
 
-    private func appRow(for trackedApp: TrackedApp, keywordTrackCount: Int) -> some View {
-        let appStoreID = trackedApp.appStoreID
-        let draggableID = String(appStoreID)
+    private func appRow(for trackedApp: TrackedApp) -> some View {
+        let draggableID = String(trackedApp.appStoreID)
 
-        return HStack(spacing: 12) {
-            AppIconView(
-                appStoreID: trackedApp.appStoreID,
-                reloadToken: services.appMetadataRefreshProgressStore.revision(for: appStoreID),
-                size: 44,
-                cornerRadius: 10
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(trackedApp.name)
-                    .font(.headline)
-                    .lineLimit(1)
-
-                Text("\(keywordTrackCount) keywords")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            PinIconButton(
-                isPinned: trackedApp.isPinned,
-                isVisible: trackedApp.isPinned || hoveredAppID == appStoreID,
-                size: 26
-            ) {
-                togglePinned(trackedApp)
-            }
-        }
-        .padding(.vertical, 4)
-        .onHover { isHovering in
-            hoveredAppID = isHovering ? appStoreID : nil
+        return SidebarAppRow(trackedApp: trackedApp) {
+            togglePinned(trackedApp)
         }
         .draggable(draggableID)
         .dropDestination(for: String.self) { items, _ in
@@ -403,21 +261,6 @@ struct RootSidebarView: View {
         folderPendingDeletion == nil ? "Delete App?" : "Delete Folder?"
     }
 
-    private var mcpHelpText: String {
-        switch services.mcpServerController.state {
-        case .running(let endpointURL):
-            return "MCP server running at \(endpointURL.absoluteString)"
-        case .starting:
-            return "MCP server is starting"
-        case .stopping:
-            return "MCP server is stopping"
-        case .failed(let message):
-            return "MCP server failed: \(message)"
-        case .stopped:
-            return "Open MCP server controls"
-        }
-    }
-
     private var suggestedFolderName: String {
         var index = appFolders.count + 1
         var name = "New Folder"
@@ -441,13 +284,14 @@ struct RootSidebarView: View {
     private func sortedApps(in folder: AppFolder?) -> [TrackedApp] {
         trackedApps
             .filter { trackedApp in
-                switch (trackedApp.folder, folder) {
+                guard !deletedAppIDs.contains(trackedApp.appStoreID) else { return false }
+                return switch (trackedApp.folder, folder) {
                 case (nil, nil):
-                    return true
+                    true
                 case let (trackedFolder?, folder?):
-                    return trackedFolder.id == folder.id
+                    trackedFolder.id == folder.id
                 default:
-                    return false
+                    false
                 }
             }
             .sorted { first, second in
@@ -600,50 +444,234 @@ struct RootSidebarView: View {
         saveSidebarChanges()
     }
 
+    /// The keywords go first and in the background, because an app can have
+    /// tens of thousands of daily ranks.
     private func deleteApp(_ trackedApp: TrackedApp) {
-        let trackedKeywords: [TrackedAppKeyword]
-        do {
-            trackedKeywords = try fetchTrackedKeywords(for: trackedApp)
-        } catch {
-            currentAlert = SidebarAlertContext(
-                title: "Delete Failed",
-                message: OpenASOError.map(error).localizedDescription
-            )
-            return
-        }
-
-        let keywordCount = trackedKeywords.count
+        let appStoreID = trackedApp.appStoreID
         if selectedApp?.persistentModelID == trackedApp.persistentModelID {
-            selectedApp = trackedApps.first { $0.persistentModelID != trackedApp.persistentModelID }
-        }
-
-        do {
-            try TrackedKeywordRefreshStatusStore.deleteStatuses(
-                for: trackedKeywords.map(\.identityKey),
-                in: modelContext
-            )
-            for track in trackedKeywords {
-                modelContext.delete(track)
+            selectedApp = trackedApps.first {
+                $0.persistentModelID != trackedApp.persistentModelID && !deletedAppIDs.contains($0.appStoreID)
             }
-            modelContext.delete(trackedApp)
-            try modelContext.save()
-            services.analyticsService.capture(.trackedAppRemoved(keywordCount: keywordCount))
-        } catch {
-            currentAlert = SidebarAlertContext(
-                title: "Delete Failed",
-                message: OpenASOError.map(error).localizedDescription
+        }
+        deletedAppIDs.insert(appStoreID)
+
+        Task {
+            do {
+                let keywordCount = try await services.keywordWorkspaces.deleteAll(ofApp: appStoreID)
+                modelContext.delete(trackedApp)
+                try modelContext.save()
+                services.analyticsService.capture(.trackedAppRemoved(keywordCount: keywordCount))
+            } catch {
+                currentAlert = SidebarAlertContext(
+                    title: "Delete Failed",
+                    message: OpenASOError.map(error).localizedDescription
+                )
+            }
+            deletedAppIDs.remove(appStoreID)
+        }
+    }
+}
+
+/// One app. It updates alone when the pointer enters or its keywords change.
+private struct SidebarAppRow: View {
+    @Environment(AppServices.self) private var services
+
+    let trackedApp: TrackedApp
+    let togglePinned: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AppIconView(
+                appStoreID: trackedApp.appStoreID,
+                preferredIconURLString: trackedApp.storeApp.iconURLString,
+                reloadToken: services.appMetadataRefreshProgressStore.revision(for: trackedApp.appStoreID),
+                size: 44,
+                cornerRadius: 10
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(trackedApp.name)
+                    .font(.headline)
+                    .lineLimit(1)
+
+                Text(keywordCountText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            PinIconButton(
+                isPinned: trackedApp.isPinned,
+                isVisible: trackedApp.isPinned || isHovered,
+                size: 26,
+                action: togglePinned
+            )
+        }
+        .padding(.vertical, 4)
+        .onHover { isHovered = $0 }
+    }
+
+    private var keywordCountText: String {
+        // Keeps the space of the line until the keywords are counted.
+        services.keywordWorkspaces.keywordCounts[trackedApp.appStoreID].map { "\($0) keywords" } ?? " "
+    }
+}
+
+private struct SidebarFooter: View {
+    let trackedApps: [TrackedApp]
+    let addApp: () -> Void
+    let openMCPServer: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            SidebarMetadataRefreshActivityView(trackedApps: trackedApps)
+            SidebarRefreshActivityView()
+            SidebarScreenshotActivityView()
+
+            Button(action: addApp) {
+                HStack {
+                    Text("Add App")
+                    Spacer()
+                    Image(systemName: "plus")
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(NSColor.controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.secondary.opacity(0.15))
+            )
+
+            SidebarMCPServerButton(action: openMCPServer)
+            SidebarSettingsLink()
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+    }
+}
+
+// Progress changes many times a second. These views keep that away from the
+// rest of the sidebar.
+
+private struct SidebarMetadataRefreshActivityView: View {
+    @Environment(AppServices.self) private var services
+
+    let trackedApps: [TrackedApp]
+
+    var body: some View {
+        if let batch = services.appMetadataRefreshProgressStore.batch {
+            let (appStoreID, activity): (Int64, SidebarMetadataRefreshActivity) = switch batch.presentationScope {
+            case .trackedApp: (batch.request.appStoreID, .appStoreInformation)
+            case .competitors(let ownerAppStoreID): (ownerAppStoreID, .competitors)
+            }
+            if let trackedApp = trackedApps.first(where: { $0.appStoreID == appStoreID }) {
+                SidebarMetadataRefreshProgressView(
+                    store: services.appMetadataRefreshProgressStore,
+                    appName: trackedApp.name,
+                    activity: activity
+                )
+            }
+        }
+    }
+}
+
+private struct SidebarRefreshActivityView: View {
+    @Environment(AppServices.self) private var services
+
+    var body: some View {
+        if let activeRefresh = services.refreshProgressStore.activeRefresh {
+            SidebarRefreshProgressView(
+                refresh: activeRefresh,
+                pendingAppRefreshCount: services.refreshProgressStore.pendingAppRefreshCount,
+                pendingKeywordTrackCount: services.refreshProgressStore.pendingKeywordTrackCount
             )
         }
     }
+}
 
-    private func fetchTrackedKeywords(for trackedApp: TrackedApp) throws -> [TrackedAppKeyword] {
-        let appStoreID = trackedApp.appStoreID
-        let descriptor = FetchDescriptor<TrackedAppKeyword>(
-            predicate: #Predicate { track in
-                track.appStoreID == appStoreID
+private struct SidebarScreenshotActivityView: View {
+    @Environment(AppServices.self) private var services
+
+    var body: some View {
+        if let activeDownload = services.screenshotDownloadProgressStore.activeDownload {
+            SidebarScreenshotDownloadProgressView(download: activeDownload)
+        }
+    }
+}
+
+private struct SidebarMCPServerButton: View {
+    @Environment(AppServices.self) private var services
+
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            SidebarUtilityRow(
+                title: "MCP Server",
+                systemImage: "point.3.connected.trianglepath.dotted",
+                state: services.mcpServerController.state,
+                isHovered: isHovered
+            )
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.12), value: isHovered)
+        .help(helpText)
+    }
+
+    private var helpText: String {
+        switch services.mcpServerController.state {
+        case .running(let endpointURL):
+            return "MCP server running at \(endpointURL.absoluteString)"
+        case .starting:
+            return "MCP server is starting"
+        case .stopping:
+            return "MCP server is stopping"
+        case .failed(let message):
+            return "MCP server failed: \(message)"
+        case .stopped:
+            return "Open MCP server controls"
+        }
+    }
+}
+
+private struct SidebarSettingsLink: View {
+    @State private var isHovered = false
+
+    var body: some View {
+        SettingsLink {
+            HStack {
+                Label("Settings", systemImage: "gearshape")
+                Spacer()
             }
-        )
-        return try modelContext.fetch(descriptor)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.12), value: isHovered)
+        .help("Settings")
     }
 }
 

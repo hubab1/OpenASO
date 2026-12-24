@@ -1,216 +1,92 @@
-import AppKit
-import Observation
 import SwiftData
 import SwiftUI
 
-struct KeywordTableView: View, Equatable {
-    @CodableAppStorage(
-        "keywordRankingChartSelectionByApp",
-        defaultValue: [:],
-        store: .openASOShared
-    ) private var chartSelections: [String: [String]]
+/// The keyword table with everything a person can do in it.
+struct KeywordTableView: View {
     @Environment(AppServices.self) private var services
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.openSettings) private var openSettings
 
-    let rows: [KeywordWorkspaceRow]
-    let isLoadingRows: Bool
-    let contentRevision: Int
-    let sortRevision: Int
-    let trackedAppStoreID: Int64
-    let chartSelectionScope: String
-    let insightsSummary: KeywordInsightsSummary
-    let storefronts: [StorefrontDefinition]
-    let modelContext: ModelContext
-    let appCatalogService: AppCatalogService
-    let appIconStore: AppIconStore
+    @Bindable var workspace: KeywordWorkspaceModel
+    let page: KeywordWorkspacePage
+    let saveChartKeys: (Set<String>) -> Void
 
-    @State private var sortOrder = [
-        KeyPathComparator(\KeywordTablePresentationRow.positionSortValue)
-    ]
-    @State private var presentationModel = KeywordTablePresentationModel()
-    @State private var selection = Set<String>()
-    @State private var presentedRankingRow: KeywordWorkspaceRow?
-    @State private var presentedRankingHistoryRow: KeywordWorkspaceRow?
-    @State private var presentedNotesRow: KeywordWorkspaceRow?
+    @State private var sheet: KeywordTableSheet?
+    @State private var keywordsPendingDeletion: [KeywordWorkspaceRow] = []
     @State private var actionErrorMessage: String?
-    @State private var rowsPendingDeletion: [KeywordWorkspaceRow] = []
 
-    nonisolated static func == (lhs: KeywordTableView, rhs: KeywordTableView) -> Bool {
-        lhs.contentRevision == rhs.contentRevision
-            && lhs.sortRevision == rhs.sortRevision
-            && lhs.isLoadingRows == rhs.isLoadingRows
-            && lhs.trackedAppStoreID == rhs.trackedAppStoreID
-            && lhs.chartSelectionScope == rhs.chartSelectionScope
-    }
-
-    private struct PresentationRevision: Equatable {
-        let content: Int
-        let sort: Int
-    }
-
-    private var sortedRows: [KeywordWorkspaceRow] {
-        presentationModel.rows.map(\.row)
-    }
-
-    private var showsPlatformColumn: Bool {
-        Set(rows.map { $0.track.platform }).count > 1
-    }
-
-    private var selectedChartKeywordKeys: Set<String> {
-        guard let savedSelection = chartSelections[chartSelectionAppKey] else {
-            return Set(defaultChartKeywordKeys)
-        }
-
-        return Set(savedSelection)
-    }
-
-    private var defaultChartKeywordKeys: [String] {
-        rows
-            .filter(hasRankingHistory)
-            .sorted(by: chartDefaultSort)
-            .prefix(10)
-            .map(\.track.identityKey)
-    }
-
-    private var chartSelectionAppKey: String {
-        "\(trackedAppStoreID)::\(chartSelectionScope)"
+    private struct CellState: Equatable {
+        let showsPlatforms: Bool
+        let requiresAppleAdsReconnect: Bool
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            KeywordTableSummaryHeader(
-                rankingSeries: presentationModel.rankingChartSeries,
-                isLoading: isLoadingRows,
-                insightsSummary: insightsSummary,
-                screenshotDownloadProgressStore: services.screenshotDownloadProgressStore
-            )
+        let cellState = CellState(
+            showsPlatforms: page.showsPlatforms,
+            requiresAppleAdsReconnect: !services.hasAppleAdsPopularityConnection
+        )
 
-            if presentationModel.rows.isEmpty {
+        RowTable(
+            page.rows,
+            columns: Self.columns(showsPlatforms: page.showsPlatforms),
+            selection: $workspace.selection,
+            sortOrder: $workspace.sortOrder,
+            rowHeight: 38,
+            listID: workspace.appStoreID,
+            cellState: cellState,
+            menu: menu,
+            perform: perform
+        ) { row, perform in
+            cells(of: row, state: cellState, perform: perform)
+        }
+        .overlay {
+            if page.rows.isEmpty {
                 ContentUnavailableView(
                     "No Matching Keywords",
                     systemImage: "line.3.horizontal.decrease.circle",
                     description: Text("Adjust the search or filters to reveal tracked keywords.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                KeywordRowsTable(
-                    rows: presentationModel.rows,
-                    selection: $selection,
-                    sortOrder: $sortOrder,
-                    showsPlatformColumn: showsPlatformColumn,
-                    trackedAppStoreID: trackedAppStoreID,
-                    modelContext: modelContext,
-                    appCatalogService: appCatalogService,
-                    appIconStore: appIconStore,
-                    requiresAppleAdsReconnect: !services.hasAppleAdsPopularityConnection,
-                    presentRanking: presentRanking,
-                    presentRankingHistory: { presentedRankingHistoryRow = $0 },
-                    presentNotes: { presentedNotesRow = $0 },
-                    setChartSelection: setChartSelection,
-                    openAppleAdsSettings: openAppleAdsSettings
-                )
-                .contextMenu(forSelectionType: String.self) { selectedIDs in
-                    let contextRows = selectedRows(for: selectedIDs)
-                    if contextRows.isEmpty {
-                        Button("No Keywords Selected") {}
-                            .disabled(true)
-                    } else {
-                        Menu("Copy to Country") {
-                            ForEach(storefronts) { storefront in
-                                Button(storefront.title) {
-                                    copyRows(contextRows, to: storefront)
-                                }
-                                .disabled(!canCopyRows(contextRows, to: storefront))
-                            }
-                        }
-                        Divider()
-                        Button(deleteTitle(for: contextRows), role: .destructive) {
-                            rowsPendingDeletion = contextRows
-                        }
-                    }
-                }
+                .background(.background)
             }
         }
-        .onAppear {
-            updatePresentationRows(forceSort: true)
+        .onChange(of: page.rows.map(\.id)) { _, visibleIDs in
+            workspace.selection.formIntersection(visibleIDs)
         }
-        // A new workspace advances both counters in one publication.
-        // Build the chart series and sort the rows only once.
-        .onChange(of: PresentationRevision(content: contentRevision, sort: sortRevision)) { old, new in
-            updatePresentationRows(forceSort: old.sort != new.sort)
-        }
-        .onChange(of: sortOrder) {
-            updatePresentationRows(forceSort: true)
-        }
-        .onChange(of: chartSelections) {
-            updatePresentationRows(forceSort: true)
-        }
-        .onChange(of: presentationModel.rowIDs) { _, rowIDs in
-            selection.formIntersection(Set(rowIDs))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.background)
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-        .overlay {
-            RoundedRectangle(cornerRadius: 4)
-                .stroke(.quaternary)
-        }
-        .sheet(item: $presentedRankingRow) { row in
-            KeywordRankingListSheet(
-                row: row,
-                trackedAppStoreID: trackedAppStoreID,
-                modelContext: modelContext,
-                appCatalogService: appCatalogService,
-                appIconStore: appIconStore
-            )
-        }
-        .sheet(item: $presentedRankingHistoryRow) { row in
-            KeywordRankingHistorySheet(
-                row: row,
-                modelContext: modelContext
-            )
-        }
-        .sheet(item: $presentedNotesRow) { row in
-            if let track = try? trackedKeyword(identityKey: row.track.identityKey) {
-                KeywordNotesSheet(track: track)
-            } else {
-                ContentUnavailableView(
-                    "Keyword Unavailable",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text("The keyword was removed before its notes could be opened.")
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .rankedApps(let row):
+                KeywordRankingListSheet(
+                    row: row,
+                    trackedAppStoreID: workspace.appStoreID,
+                    modelContext: modelContext,
+                    appCatalogService: services.appCatalogService,
+                    appIconStore: services.appIconStore
                 )
-                .frame(width: 420, height: 220)
+            case .history(let row):
+                KeywordRankingHistorySheet(row: row)
+            case .notes(let row):
+                KeywordNotesSheet(row: row) { saveNotes($0, of: row) }
             }
         }
         .confirmationDialog(
-            deleteConfirmationTitle,
+            keywordsPendingDeletion.count == 1 ? "Delete Keyword?" : "Delete Keywords?",
             isPresented: Binding(
-                get: { !rowsPendingDeletion.isEmpty },
-                set: { isPresented in
-                    if !isPresented {
-                        rowsPendingDeletion = []
-                    }
-                }
+                get: { !keywordsPendingDeletion.isEmpty },
+                set: { if !$0 { keywordsPendingDeletion = [] } }
             ),
-            titleVisibility: .visible
-        ) {
-            Button(deleteTitle(for: rowsPendingDeletion), role: .destructive) {
-                let rows = rowsPendingDeletion
-                rowsPendingDeletion = []
-                deleteRows(rows)
-            }
-        } message: {
-            Text(deleteConfirmationMessage)
+            titleVisibility: .visible,
+            presenting: keywordsPendingDeletion
+        ) { keywords in
+            Button(Self.deleteTitle(for: keywords), role: .destructive) { delete(keywords) }
+        } message: { keywords in
+            Text(Self.deleteMessage(for: keywords))
         }
         .alert(
             "Keyword Action Failed",
             isPresented: Binding(
                 get: { actionErrorMessage != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        actionErrorMessage = nil
-                    }
-                }
+                set: { if !$0 { actionErrorMessage = nil } }
             )
         ) {
             Button("OK", role: .cancel) {}
@@ -219,448 +95,194 @@ struct KeywordTableView: View, Equatable {
         }
     }
 
-    private func presentRanking(_ row: KeywordWorkspaceRow) {
-        presentedRankingRow = row
+    // MARK: - Columns
+
+    private typealias Column = RowTableColumn<KeywordTablePresentationRow>
+
+    private static func columns(showsPlatforms: Bool) -> [Column] {
+        var columns = [
+            Column("Keyword", sortedBy: .init(\.keywordSortValue, comparator: .localizedStandard), min: 160, ideal: 230),
+            Column("Last updated", sortedBy: .init(\.lastUpdatedSortValue), min: 92, ideal: 112, max: 132),
+            Column("Country", sortedBy: .init(\.storefrontSortValue, comparator: .localizedStandard), min: 100, ideal: 148),
+            Column("Popularity", sortedBy: .init(\.popularitySortValue), min: 112, ideal: 124, max: 136),
+            Column("Position", sortedBy: .init(\.positionSortValue), min: 76, ideal: 88, max: 100),
+            Column("Trend", sortedBy: .init(\.trendSortValue), min: 120, ideal: 132, max: 152),
+            Column("Apps in Ranking", min: 132, ideal: 220),
+            Column("Notes", min: 120, ideal: 180),
+            Column("Chart", sortedBy: .init(\.chartSelectionSortValue), min: 56, ideal: 60, max: 68)
+        ]
+        if showsPlatforms {
+            columns.insert(
+                Column("Platform", sortedBy: .init(\.platformSortValue), min: 92, ideal: 104, max: 116), at: 3
+            )
+        }
+        return columns
     }
 
-    private func updatePresentationRows(forceSort: Bool) {
-        presentationModel.update(
-            sourceRows: rows,
-            selectedChartKeywordKeys: selectedChartKeywordKeys,
-            sortOrder: sortOrder,
-            forceSort: forceSort
+    /// One view for each column.
+    @ViewBuilder
+    private func cells(
+        of tableRow: KeywordTablePresentationRow,
+        state: CellState,
+        perform: @escaping (KeywordTableAction) -> Void
+    ) -> some View {
+        let row = tableRow.row
+        KeywordCell(row: row)
+        KeywordLastUpdatedCell(row: row)
+        KeywordStoreCell(row: row)
+        if state.showsPlatforms {
+            KeywordPlatformCell(platform: row.track.platform)
+        }
+        KeywordPopularityCell(row: row, requiresAppleAdsReconnect: state.requiresAppleAdsReconnect) {
+            perform(.openAppleAdsSettings)
+        }
+        KeywordPositionCell(row: row)
+        KeywordTrendButton(row: row) { perform(.showHistory(row)) }
+        AppsInRankingButton(
+            row: row,
+            trackedAppStoreID: row.track.appStoreID,
+            modelContext: modelContext,
+            appCatalogService: services.appCatalogService,
+            appIconStore: services.appIconStore
+        ) {
+            perform(.showRankedApps($0))
+        }
+        KeywordNotesCell(row: row) { perform(.editNotes(row)) }
+        ChartSelectionButton(isSelected: tableRow.isSelectedForChart) { isSelected in
+            perform(.setChart(row, isSelected: isSelected))
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    // MARK: - Actions
+
+    private func perform(_ action: KeywordTableAction) {
+        switch action {
+        case .showRankedApps(let row):
+            sheet = .rankedApps(row)
+        case .showHistory(let row):
+            // The table only holds the searches of the chosen date range.
+            sheet = .history(workspace.rows?.first { $0.id == row.id } ?? row)
+        case .editNotes(let row):
+            sheet = .notes(row)
+        case .setChart(let row, let isSelected):
+            saveChartKeys(isSelected ? page.chartKeys.union([row.id]) : page.chartKeys.subtracting([row.id]))
+        case .openAppleAdsSettings:
+            services.settingsStore.requestSettingsFocus(.webSession)
+            openSettings()
+        }
+    }
+
+    private func menu(for tableRows: [KeywordTablePresentationRow]) -> [RowTableMenuItem] {
+        let keywords = tableRows.map(\.row)
+        guard !keywords.isEmpty else {
+            return [.action("No Keywords Selected", isEnabled: false) {}]
+        }
+        return [
+            .submenu("Copy to Country") { countryItems(for: keywords) },
+            .separator,
+            .action(Self.deleteTitle(for: keywords)) { keywordsPendingDeletion = keywords }
+        ]
+    }
+
+    private func countryItems(for keywords: [KeywordWorkspaceRow]) -> [RowTableMenuItem] {
+        let trackedIDs = Set(workspace.rows?.map(\.id) ?? [])
+        return StorefrontCatalog.definitions.map { storefront in
+            let canCopy = keywords.contains { keyword in
+                let copy = Self.copy(of: keyword, storefront: storefront.code)
+                return !trackedIDs.contains(copy.trackIdentityKey(appStoreID: workspace.appStoreID))
+            }
+            return .action(storefront.title, isEnabled: canCopy) { copy(keywords, to: storefront.code) }
+        }
+    }
+
+    private static func copy(
+        of keyword: KeywordWorkspaceRow, storefront: String
+    ) -> AddKeywordsQueryResolver.Candidate {
+        .init(
+            term: keyword.track.term,
+            storefront: storefront,
+            platform: keyword.track.platform,
+            notes: keyword.track.notes
         )
     }
 
-    private func openAppleAdsSettings() {
-        services.settingsStore.requestSettingsFocus(.webSession)
-        openSettings()
-    }
-
-    private func selectedRows(for selectedIDs: Set<String>) -> [KeywordWorkspaceRow] {
-        let ids = selectedIDs.isEmpty ? selection : selectedIDs
-        guard !ids.isEmpty else { return [] }
-
-        return sortedRows.filter { ids.contains($0.id) }
-    }
-
-    private func deleteTitle(for rows: [KeywordWorkspaceRow]) -> String {
-        rows.count == 1 ? "Delete Keyword" : "Delete \(rows.count) Keywords"
-    }
-
-    private var deleteConfirmationTitle: String {
-        rowsPendingDeletion.count == 1 ? "Delete Keyword?" : "Delete Keywords?"
-    }
-
-    private var deleteConfirmationMessage: String {
-        guard rowsPendingDeletion.count == 1 else {
-            return "Delete \(rowsPendingDeletion.count) selected keyword tracks from OpenASO."
-        }
-
-        guard let row = rowsPendingDeletion.first else {
-            return ""
-        }
-
-        return "Delete \"\(row.track.term)\" for \(row.storefront?.name ?? row.track.storefront.uppercased()) from OpenASO."
-    }
-
-    private func deleteRows(_ rows: [KeywordWorkspaceRow]) {
-        guard !rows.isEmpty else { return }
-
-        var chartKeys = selectedChartKeywordKeys
-
-        do {
-            let trackedKeywords = try trackedKeywords(
-                identityKeys: rows.map(\.track.identityKey)
-            )
-            try TrackedKeywordRefreshStatusStore.deleteStatuses(
-                for: rows.map(\.track.identityKey),
-                in: modelContext
-            )
-            rows.forEach { row in
-                chartKeys.remove(row.track.identityKey)
-            }
-            trackedKeywords.forEach(modelContext.delete)
-            try modelContext.save()
-            saveChartSelection(chartKeys)
-            selection.subtract(rows.map(\.id))
-            services.analyticsService.capture(.keywordDeleted(deleteCount: rows.count))
-        } catch {
-            actionErrorMessage = OpenASOError.map(error).localizedDescription
+    private func copy(_ keywords: [KeywordWorkspaceRow], to storefront: String) {
+        run {
+            let copies = keywords.map { Self.copy(of: $0, storefront: storefront) }
+            let added = try await services.keywordWorkspaces.add(copies, toApp: workspace.appStoreID)
+            if !added.isEmpty { workspace.selection = Set(added.map(\.id)) }
         }
     }
 
-    private func canCopyRows(_ rows: [KeywordWorkspaceRow], to storefront: StorefrontDefinition) -> Bool {
-        guard let existingKeys = try? existingKeywordKeys() else {
-            return false
-        }
-
-        return rows.contains { row in
-            row.track.storefront != storefront.code && !existingKeys.contains(
-                TrackedAppKeyword.makeIdentityKey(
-                    appStoreID: trackedAppStoreID,
-                    term: row.track.term,
-                    storefront: storefront.code,
-                    platform: row.track.platform
-                )
-            )
+    private func saveNotes(_ notes: String, of keyword: KeywordWorkspaceRow) {
+        run {
+            try await services.keywordWorkspaces.setNotes(notes, keywordID: keyword.id, ofApp: workspace.appStoreID)
         }
     }
 
-    private func copyRows(_ rows: [KeywordWorkspaceRow], to storefront: StorefrontDefinition) {
-        guard !rows.isEmpty else { return }
+    private static func deleteTitle(for keywords: [KeywordWorkspaceRow]) -> String {
+        keywords.count == 1 ? "Delete Keyword" : "Delete \(keywords.count) Keywords"
+    }
 
-        let existingKeys: Set<String>
-        do {
-            existingKeys = try existingKeywordKeys()
-        } catch {
-            actionErrorMessage = OpenASOError.map(error).localizedDescription
-            return
+    private static func deleteMessage(for keywords: [KeywordWorkspaceRow]) -> String {
+        guard let keyword = keywords.first, keywords.count == 1 else {
+            return "Delete \(keywords.count) selected keyword tracks from OpenASO."
         }
+        let country = keyword.storefront?.name ?? keyword.track.storefront.uppercased()
+        return "Delete \"\(keyword.track.term)\" for \(country) from OpenASO."
+    }
 
-        var mutableExistingKeys = existingKeys
-        var insertedTracks: [TrackedAppKeyword] = []
-        let trackedApp: TrackedApp
-        do {
-            trackedApp = try fetchTrackedApp()
-        } catch {
-            actionErrorMessage = OpenASOError.map(error).localizedDescription
-            return
-        }
-
-        for row in rows {
-            guard row.track.storefront != storefront.code else {
-                continue
-            }
-
-            let identityKey = TrackedAppKeyword.makeIdentityKey(
-                appStoreID: trackedApp.appStoreID,
-                term: row.track.term,
-                storefront: storefront.code,
-                platform: row.track.platform
-            )
-            guard !mutableExistingKeys.contains(identityKey) else {
-                continue
-            }
-
-            let query: KeywordQuery
+    private func delete(_ keywords: [KeywordWorkspaceRow]) {
+        let keywordIDs = Set(keywords.map(\.id))
+        let chartKeys = page.chartKeys
+        saveChartKeys(chartKeys.subtracting(keywordIDs))
+        workspace.selection.subtract(keywordIDs)
+        run {
             do {
-                query = try KeywordQuery.fetchOrInsert(
-                    term: row.track.term,
-                    storefront: storefront.code,
-                    platform: row.track.platform,
-                    in: modelContext
-                )
+                try await services.keywordWorkspaces.delete(keywordIDs, ofApp: workspace.appStoreID)
+            } catch {
+                saveChartKeys(chartKeys)
+                throw error
+            }
+            services.analyticsService.capture(.keywordDeleted(deleteCount: keywords.count))
+        }
+    }
+
+    private func run(_ action: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await action()
             } catch {
                 actionErrorMessage = OpenASOError.map(error).localizedDescription
-                return
             }
-            let copiedTrack = TrackedAppKeyword(
-                term: row.track.term,
-                storefront: storefront.code,
-                platform: row.track.platform,
-                trackedApp: trackedApp,
-                query: query
-            )
-            copiedTrack.notes = row.track.notes
-            trackedApp.keywordTracks.append(copiedTrack)
-            modelContext.insert(copiedTrack)
-            mutableExistingKeys.insert(identityKey)
-            insertedTracks.append(copiedTrack)
-        }
-
-        guard !insertedTracks.isEmpty else { return }
-
-        do {
-            try modelContext.save()
-            selection = Set(insertedTracks.map(\.identityKey))
-        } catch {
-            actionErrorMessage = OpenASOError.map(error).localizedDescription
-        }
-    }
-
-    private func existingKeywordKeys() throws -> Set<String> {
-        let appStoreID = trackedAppStoreID
-        let descriptor = FetchDescriptor<TrackedAppKeyword>(
-            predicate: #Predicate { track in
-                track.appStoreID == appStoreID
-            }
-        )
-        return Set(try modelContext.fetch(descriptor).map(\.identityKey))
-    }
-
-    private func trackedKeyword(identityKey: String) throws -> TrackedAppKeyword? {
-        let targetIdentityKey = identityKey
-        var descriptor = FetchDescriptor<TrackedAppKeyword>(
-            predicate: #Predicate { track in
-                track.identityKey == targetIdentityKey
-            }
-        )
-        descriptor.fetchLimit = 1
-        return try modelContext.fetch(descriptor).first
-    }
-
-    private func trackedKeywords(identityKeys: [String]) throws -> [TrackedAppKeyword] {
-        let targetIdentityKeys = Array(Set(identityKeys))
-        guard !targetIdentityKeys.isEmpty else { return [] }
-        let descriptor = FetchDescriptor<TrackedAppKeyword>(
-            predicate: #Predicate { track in
-                targetIdentityKeys.contains(track.identityKey)
-            }
-        )
-        return try modelContext.fetch(descriptor)
-    }
-
-    private func fetchTrackedApp() throws -> TrackedApp {
-        let appStoreID = trackedAppStoreID
-        var descriptor = FetchDescriptor<TrackedApp>(
-            predicate: #Predicate { app in
-                app.appStoreID == appStoreID
-            }
-        )
-        descriptor.fetchLimit = 1
-        guard let trackedApp = try modelContext.fetch(descriptor).first else {
-            throw OpenASOError.appNotFound
-        }
-        return trackedApp
-    }
-
-    private func setChartSelection(_ isSelected: Bool, for row: KeywordWorkspaceRow) {
-        var selectedKeys = selectedChartKeywordKeys
-        if isSelected {
-            selectedKeys.insert(row.track.identityKey)
-        } else {
-            selectedKeys.remove(row.track.identityKey)
-        }
-
-        saveChartSelection(selectedKeys)
-    }
-
-    private func saveChartSelection(_ selectedKeys: Set<String>) {
-        var selections = chartSelections
-        selections[chartSelectionAppKey] = Array(selectedKeys).sorted()
-        chartSelections = selections
-    }
-
-    private func hasRankingHistory(_ row: KeywordWorkspaceRow) -> Bool {
-        !row.trendPoints.isEmpty
-    }
-
-    private func chartDefaultSort(_ lhs: KeywordWorkspaceRow, _ rhs: KeywordWorkspaceRow) -> Bool {
-        switch (lhs.currentRank, rhs.currentRank) {
-        case let (lhsRank?, rhsRank?):
-            if lhsRank == rhsRank {
-                if lhs.popularitySortValue != rhs.popularitySortValue {
-                    return lhs.popularitySortValue > rhs.popularitySortValue
-                }
-
-                return lhs.track.term.localizedCaseInsensitiveCompare(rhs.track.term) == .orderedAscending
-            }
-
-            return lhsRank < rhsRank
-        case (_?, nil):
-            return true
-        case (nil, _?):
-            return false
-        case (nil, nil):
-            if lhs.popularitySortValue != rhs.popularitySortValue {
-                return lhs.popularitySortValue > rhs.popularitySortValue
-            }
-
-            return lhs.track.term.localizedCaseInsensitiveCompare(rhs.track.term) == .orderedAscending
         }
     }
 }
 
-private struct KeywordRowsTable: View {
-    let rows: [KeywordTablePresentationRow]
-    @Binding var selection: Set<String>
-    @Binding var sortOrder: [KeyPathComparator<KeywordTablePresentationRow>]
-    let showsPlatformColumn: Bool
-    let trackedAppStoreID: Int64
-    let modelContext: ModelContext
-    let appCatalogService: AppCatalogService
-    let appIconStore: AppIconStore
-    let requiresAppleAdsReconnect: Bool
-    let presentRanking: (KeywordWorkspaceRow) -> Void
-    let presentRankingHistory: (KeywordWorkspaceRow) -> Void
-    let presentNotes: (KeywordWorkspaceRow) -> Void
-    let setChartSelection: (Bool, KeywordWorkspaceRow) -> Void
-    let openAppleAdsSettings: () -> Void
+private enum KeywordTableAction {
+    case showRankedApps(KeywordWorkspaceRow)
+    case showHistory(KeywordWorkspaceRow)
+    case editNotes(KeywordWorkspaceRow)
+    case setChart(KeywordWorkspaceRow, isSelected: Bool)
+    case openAppleAdsSettings
+}
 
-    var body: some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder) {
-            TableColumn("Keyword", value: \.keywordSortValue) { tableRow in
-                KeywordCell(row: tableRow.row)
-            }
-            .width(min: 160, ideal: 230)
+private enum KeywordTableSheet: Identifiable {
+    case rankedApps(KeywordWorkspaceRow)
+    case history(KeywordWorkspaceRow)
+    case notes(KeywordWorkspaceRow)
 
-            TableColumn("Last updated", value: \.lastUpdatedSortValue) { tableRow in
-                KeywordLastUpdatedCell(row: tableRow.row)
-            }
-            .width(min: 92, ideal: 112, max: 132)
-
-            TableColumn("Country", value: \.storefrontSortValue) { tableRow in
-                KeywordStoreCell(row: tableRow.row)
-            }
-            .width(min: 100, ideal: 148)
-
-            if showsPlatformColumn {
-                TableColumn("Platform", value: \.platformSortValue) { tableRow in
-                    KeywordPlatformCell(platform: tableRow.row.track.platform)
-                }
-                .width(min: 92, ideal: 104, max: 116)
-            }
-
-            TableColumn("Popularity", value: \.popularitySortValue) { tableRow in
-                KeywordPopularityCell(
-                    row: tableRow.row,
-                    requiresAppleAdsReconnect: requiresAppleAdsReconnect,
-                    openAppleAdsSettings: openAppleAdsSettings
-                )
-            }
-            .width(min: 112, ideal: 124, max: 136)
-
-            TableColumn("Position", value: \.positionSortValue) { tableRow in
-                KeywordPositionCell(row: tableRow.row)
-            }
-            .width(min: 76, ideal: 88, max: 100)
-
-            TableColumn("Trend", value: \.trendSortValue) { tableRow in
-                KeywordTrendButton(row: tableRow.row) {
-                    presentRankingHistory(tableRow.row)
-                }
-            }
-            .width(min: 120, ideal: 132, max: 152)
-
-            TableColumn("Apps in Ranking") { tableRow in
-                AppsInRankingButton(
-                    row: tableRow.row,
-                    trackedAppStoreID: trackedAppStoreID,
-                    modelContext: modelContext,
-                    appCatalogService: appCatalogService,
-                    appIconStore: appIconStore,
-                    presentRanking: presentRanking
-                )
-            }
-            .width(min: 132, ideal: 220)
-
-            TableColumn("Notes") { tableRow in
-                KeywordNotesCell(row: tableRow.row) {
-                    presentNotes(tableRow.row)
-                }
-            }
-            .width(min: 120, ideal: 180)
-
-            TableColumn("Chart", value: \.chartSelectionSortValue) { tableRow in
-                ChartSelectionButton(
-                    isSelected: tableRow.isSelectedForChart,
-                    setSelection: { isSelected in
-                        setChartSelection(isSelected, tableRow.row)
-                    }
-                )
-                .frame(maxWidth: .infinity, alignment: .center)
-            }
-            .width(min: 56, ideal: 60, max: 68)
+    var id: String {
+        switch self {
+        case .rankedApps(let row): "apps::\(row.id)"
+        case .history(let row): "history::\(row.id)"
+        case .notes(let row): "notes::\(row.id)"
         }
-        .tint(.accentColor)
     }
 }
 
-struct KeywordTablePresentationRow: Identifiable, Equatable {
-    let row: KeywordWorkspaceRow
-    let isSelectedForChart: Bool
-
-    var id: String { row.id }
-    var keywordSortValue: String { row.keywordSortValue }
-    var lastUpdatedSortValue: Date { row.lastUpdatedSortValue }
-    var storefrontSortValue: String { row.storefrontSortValue }
-    var platformSortValue: Int { row.track.platform.tableSortValue }
-    var popularitySortValue: Int { row.popularitySortValue }
-    var positionSortValue: Int { row.positionSortValue }
-    var trendSortValue: Int { row.trendSortValue }
-    var chartSelectionSortValue: Int { isSelectedForChart ? 0 : 1 }
-}
-
-@Observable
-@MainActor
-final class KeywordTablePresentationModel {
-    private(set) var rows: [KeywordTablePresentationRow] = []
-    private(set) var rowIDs: [String] = []
-    private(set) var rankingChartSeries: [KeywordRankingChartSeries] = []
-    @ObservationIgnored private(set) var sortCount = 0
-
-    func update(
-        sourceRows: [KeywordWorkspaceRow],
-        selectedChartKeywordKeys: Set<String>,
-        sortOrder: [KeyPathComparator<KeywordTablePresentationRow>],
-        forceSort: Bool
-    ) {
-        let incomingRows = sourceRows.map { row in
-            KeywordTablePresentationRow(
-                row: row,
-                isSelectedForChart: selectedChartKeywordKeys.contains(row.track.identityKey)
-            )
-        }
-        let incomingRowsByID = Dictionary(
-            uniqueKeysWithValues: incomingRows.map { ($0.id, $0) }
-        )
-        rankingChartSeries = Self.makeRankingChartSeries(
-            sourceRows,
-            selectedChartKeywordKeys: selectedChartKeywordKeys
-        )
-        let membershipChanged = Set(rowIDs) != Set(incomingRowsByID.keys)
-
-        if forceSort || membershipChanged || rows.isEmpty {
-            rows = incomingRows.sorted(using: sortOrder)
-            sortCount &+= 1
-        } else {
-            // Keep the active table sort correct as refresh deltas change values,
-            // but retain the table's identity so SwiftUI only moves affected rows.
-            rows = rowIDs
-                .compactMap { incomingRowsByID[$0] }
-                .sorted(using: sortOrder)
-            sortCount &+= 1
-        }
-        rowIDs = rows.map(\.id)
-    }
-
-    private static func makeRankingChartSeries(
-        _ sourceRows: [KeywordWorkspaceRow],
-        selectedChartKeywordKeys: Set<String>
-    ) -> [KeywordRankingChartSeries] {
-        var series: [KeywordRankingChartSeries] = []
-        series.reserveCapacity(min(selectedChartKeywordKeys.count, sourceRows.count))
-
-        for row in sourceRows where selectedChartKeywordKeys.contains(row.track.identityKey) {
-            var points: [KeywordRankingChartSeries.Point] = []
-            points.reserveCapacity(row.trendSnapshots.count)
-            var lastRank: Int?
-
-            for snapshot in row.trendSnapshots {
-                if let rank = snapshot.rank {
-                    lastRank = rank
-                }
-                if let lastRank {
-                    points.append(.init(date: snapshot.searchedAt, rank: lastRank))
-                }
-            }
-
-            if !points.isEmpty {
-                series.append(
-                    KeywordRankingChartSeries(
-                        id: row.track.identityKey,
-                        keyword: row.track.term,
-                        contextLabel: row.storefront?.flagEmoji ?? row.track.storefront.uppercased(),
-                        platform: row.track.platform,
-                        points: points
-                    )
-                )
-            }
-        }
-        return series
-    }
-}
+// MARK: - Cells
 
 private struct KeywordPlatformCell: View {
     let platform: AppPlatform
@@ -672,8 +294,8 @@ private struct KeywordPlatformCell: View {
 
             Text(platform.displayName)
         }
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
     }
 }
 
@@ -695,326 +317,6 @@ private struct KeywordTrendButton: View {
     }
 }
 
-private extension AppPlatform {
-    var keywordTableSystemImage: String {
-        switch self {
-        case .iphone:
-            return "iphone"
-        case .ipad:
-            return "ipad"
-        case .mac:
-            return "macbook"
-        }
-    }
-
-    var tableSortValue: Int {
-        switch self {
-        case .iphone:
-            return 0
-        case .ipad:
-            return 1
-        case .mac:
-            return 2
-        }
-    }
-}
-
-private struct KeywordTableSummaryHeader: View {
-    let rankingSeries: [KeywordRankingChartSeries]
-    let isLoading: Bool
-    let insightsSummary: KeywordInsightsSummary
-    let screenshotDownloadProgressStore: ScreenshotDownloadProgressStore
-
-    private var showsChartLoadingState: Bool {
-        isLoading && rankingSeries.isEmpty
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 20) {
-                    KeywordRankingChartView(series: rankingSeries, chartHeight: 220, legendWidth: 156, isLoading: showsChartLoadingState)
-                        .frame(minWidth: 560, maxWidth: .infinity, alignment: .leading)
-
-                    KeywordTableInsightsSidebar(
-                        rankingSeries: rankingSeries,
-                        summary: insightsSummary,
-                        screenshotDownloadProgressStore: screenshotDownloadProgressStore
-                    )
-                    .frame(minWidth: 320, idealWidth: 410, maxWidth: 410)
-                }
-
-                VStack(alignment: .leading, spacing: 16) {
-                    KeywordRankingChartView(series: rankingSeries, chartHeight: 220, legendWidth: 156, isLoading: showsChartLoadingState)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    KeywordTableInsightsSidebar(
-                        rankingSeries: rankingSeries,
-                        summary: insightsSummary,
-                        screenshotDownloadProgressStore: screenshotDownloadProgressStore
-                    )
-                }
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.top, 14)
-        .padding(.bottom, 18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background)
-    }
-}
-
-private struct KeywordTableInsightsSidebar: View {
-    let rankingSeries: [KeywordRankingChartSeries]
-    let summary: KeywordInsightsSummary
-    let screenshotDownloadProgressStore: ScreenshotDownloadProgressStore
-
-    var body: some View {
-        VStack(spacing: 10) {
-            if screenshotDownloadProgressStore.activeDownload != nil {
-                ScreenshotDownloadStatusView(progressStore: screenshotDownloadProgressStore, placement: .sidebar)
-            }
-
-            HStack(spacing: 10) {
-                compactMetric(
-                    title: "Best Rank",
-                    value: formattedBestRank,
-                    detail: bestRankKeyword
-                )
-
-                compactMetric(
-                    title: "Median Rank",
-                    value: formattedMedianRank,
-                    detail: "selected"
-                )
-
-                compactMetric(
-                    title: "Changed",
-                    value: "\(changedCount) / \(currentRanks.count)",
-                    detail: "moved"
-                )
-            }
-
-            KeywordDistributionStrip(summary: summary)
-
-            KeywordMovementStrip(summary: summary)
-        }
-    }
-
-    private var currentRanks: [(keyword: String, rank: Int)] {
-        rankingSeries.compactMap { series in
-            guard let point = series.points.max(by: { $0.date < $1.date }) else {
-                return nil
-            }
-
-            return (series.keyword, point.rank)
-        }
-    }
-
-    private var formattedBestRank: String {
-        guard let bestRank = currentRanks.map(\.rank).min() else {
-            return "-"
-        }
-
-        return "#\(bestRank)"
-    }
-
-    private var bestRankKeyword: String {
-        currentRanks
-            .min { lhs, rhs in
-                if lhs.rank == rhs.rank {
-                    return lhs.keyword.localizedCaseInsensitiveCompare(rhs.keyword) == .orderedAscending
-                }
-
-                return lhs.rank < rhs.rank
-            }?
-            .keyword ?? "No data"
-    }
-
-    private var formattedMedianRank: String {
-        let ranks = currentRanks.map(\.rank).sorted()
-        guard !ranks.isEmpty else {
-            return "-"
-        }
-
-        let middleIndex = ranks.count / 2
-        if ranks.count.isMultiple(of: 2) {
-            let median = Double(ranks[middleIndex - 1] + ranks[middleIndex]) / 2
-            return "#\(median.formatted(.number.precision(.fractionLength(0...1))))"
-        }
-
-        return "#\(ranks[middleIndex])"
-    }
-
-    private var changedCount: Int {
-        rankingSeries.reduce(0) { count, series in
-            guard let previous = series.points.dropLast().last,
-                  let latest = series.points.last
-            else {
-                return count
-            }
-
-            return previous.rank == latest.rank ? count : count + 1
-        }
-    }
-
-    private func compactMetric(title: String, value: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-
-            Text(value)
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-
-            Text(detail)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
-        .background(.background, in: RoundedRectangle(cornerRadius: 7))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7)
-                .stroke(.quaternary)
-        }
-    }
-}
-
-private struct KeywordDistributionStrip: View {
-    let summary: KeywordInsightsSummary
-
-    private var maxCount: Int {
-        [summary.top5Count, summary.top25Count, summary.top100Count, summary.outsideTop100Count, 1].max() ?? 1
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("Distribution")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 12) {
-                compactBar(label: "Top 5", value: summary.top5Count, color: .indigo)
-                compactBar(label: "Top 25", value: summary.top25Count, color: .indigo)
-                compactBar(label: "Top 100", value: summary.top100Count, color: .indigo)
-                compactBar(label: "> 100", value: summary.outsideTop100Count, color: .secondary)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
-        .background(.background, in: RoundedRectangle(cornerRadius: 7))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7)
-                .stroke(.quaternary)
-        }
-    }
-
-    private func compactBar(label: String, value: Int, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Text(value.formatted())
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-
-                Text(label)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            GeometryReader { proxy in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(color.opacity(value == 0 ? 0.16 : 0.68))
-                    .frame(width: proxy.size.width * CGFloat(value) / CGFloat(maxCount))
-            }
-            .frame(height: 5)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct KeywordMovementStrip: View {
-    let summary: KeywordInsightsSummary
-
-    private var total: Int {
-        max(summary.improvedCount + summary.declinedCount + summary.unchangedCount, 1)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text("Movement")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                MovementCount(value: summary.improvedCount, label: "went up", systemImage: "arrow.up", color: .green)
-
-                MovementCount(value: summary.declinedCount, label: "went down", systemImage: "arrow.down", color: .red)
-
-                Text("\(summary.unchangedCount) unchanged")
-                    .foregroundStyle(.secondary)
-            }
-            .font(.caption2.weight(.semibold))
-            .monospacedDigit()
-
-            GeometryReader { proxy in
-                HStack(spacing: 0) {
-                    Rectangle()
-                        .fill(.green)
-                        .frame(width: proxy.size.width * CGFloat(summary.improvedCount) / CGFloat(total))
-
-                    Rectangle()
-                        .fill(.red)
-                        .frame(width: proxy.size.width * CGFloat(summary.declinedCount) / CGFloat(total))
-
-                    Rectangle()
-                        .fill(.secondary.opacity(0.28))
-                        .frame(width: proxy.size.width * CGFloat(summary.unchangedCount) / CGFloat(total))
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-            }
-            .frame(height: 8)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(.background, in: RoundedRectangle(cornerRadius: 7))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7)
-                .stroke(.quaternary)
-        }
-    }
-}
-
-private struct MovementCount: View {
-    let value: Int
-    let label: String
-    let systemImage: String
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 2) {
-            HStack(spacing: 1) {
-                Image(systemName: systemImage)
-                    .font(.caption2.weight(.bold))
-
-                Text(value.formatted())
-            }
-            .foregroundStyle(color)
-
-            Text(label)
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
 private struct ChartSelectionButton: View {
     let isSelected: Bool
     let setSelection: (Bool) -> Void
@@ -1033,6 +335,19 @@ private struct ChartSelectionButton: View {
         .buttonStyle(.plain)
         .help(isSelected ? "Hide from chart" : "Show in chart")
         .accessibilityLabel(isSelected ? "Hide from chart" : "Show in chart")
+    }
+}
+
+private extension AppPlatform {
+    var keywordTableSystemImage: String {
+        switch self {
+        case .iphone:
+            return "iphone"
+        case .ipad:
+            return "ipad"
+        case .mac:
+            return "macbook"
+        }
     }
 }
 

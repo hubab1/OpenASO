@@ -209,14 +209,7 @@ struct AddAppSheet: View {
                 existing.subtitle = resolvedApp.subtitle
                 existing.sellerName = resolvedApp.sellerName
                 didCreateTrackedApp = false
-                trackedAppSnapshot = AppDetailRefreshAppSnapshot(
-                    appStoreID: existing.appStoreID,
-                    bundleID: existing.bundleID,
-                    name: existing.name,
-                    subtitle: existing.subtitle,
-                    sellerName: existing.sellerName,
-                    defaultPlatform: existing.defaultPlatform
-                )
+                trackedAppSnapshot = AppDetailRefreshAppSnapshot(existing)
             } else {
                 let sidebarSortOrder = try modelContext.fetch(FetchDescriptor<TrackedApp>())
                     .filter { $0.folder == nil }
@@ -230,14 +223,7 @@ struct AddAppSheet: View {
                 )
                 modelContext.insert(trackedApp)
                 didCreateTrackedApp = true
-                trackedAppSnapshot = AppDetailRefreshAppSnapshot(
-                    appStoreID: trackedApp.appStoreID,
-                    bundleID: trackedApp.bundleID,
-                    name: trackedApp.name,
-                    subtitle: trackedApp.subtitle,
-                    sellerName: trackedApp.sellerName,
-                    defaultPlatform: trackedApp.defaultPlatform
-                )
+                trackedAppSnapshot = AppDetailRefreshAppSnapshot(trackedApp)
             }
 
             try modelContext.save()

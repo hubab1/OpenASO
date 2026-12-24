@@ -11,25 +11,6 @@ enum ReviewTimeFrame: CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
 
-    var resetKey: String {
-        switch self {
-        case .all:
-            return "all"
-        case .lastYear:
-            return "lastYear"
-        case .last6Months:
-            return "last6Months"
-        case .last3Months:
-            return "last3Months"
-        case .lastMonth:
-            return "lastMonth"
-        case .last14Days:
-            return "last14Days"
-        case .last7Days:
-            return "last7Days"
-        }
-    }
-
     var title: String {
         switch self {
         case .all:
@@ -80,23 +61,6 @@ enum ReviewRatingFilter: CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
 
-    var resetKey: String {
-        switch self {
-        case .all:
-            return "all"
-        case .five:
-            return "five"
-        case .four:
-            return "four"
-        case .three:
-            return "three"
-        case .two:
-            return "two"
-        case .one:
-            return "one"
-        }
-    }
-
     var title: String {
         switch self {
         case .all:
@@ -128,17 +92,6 @@ enum ReviewRatingFilter: CaseIterable, Identifiable, Sendable {
             return 2
         case .one:
             return 1
-        }
-    }
-}
-
-extension StorefrontFilter {
-    var storefrontCode: String? {
-        switch self {
-        case .all:
-            return nil
-        case .storefront(let code, _):
-            return code
         }
     }
 }

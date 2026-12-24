@@ -123,14 +123,7 @@ final class DailyRefreshPlanLoader: Sendable {
                     includesTrackedStorefronts: false
                 )
                 let detailRequest = AppDetailRefreshRequest(
-                    app: AppDetailRefreshAppSnapshot(
-                        appStoreID: app.appStoreID,
-                        bundleID: app.bundleID,
-                        name: app.name,
-                        subtitle: app.subtitle,
-                        sellerName: app.sellerName,
-                        defaultPlatform: app.defaultPlatform
-                    ),
+                    app: AppDetailRefreshAppSnapshot(app),
                     workspace: .keywords,
                     storefrontSelection: .all(codes: storefrontCodes),
                     trackIdentityKeys: trackIdentityKeys,

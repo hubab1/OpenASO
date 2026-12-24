@@ -363,14 +363,13 @@ struct AppStoreConnectReviewServiceTests {
             return (Data(Self.replyResponseJSON().utf8), makeHTTPURLResponse(url: url, statusCode: 201))
         }
 
-        let response = try await service.reply(to: AppStoreReviewValue(review), body: "  Thanks!  ", in: modelContext)
+        let answeredReview = try await service.reply(
+            to: AppStoreReviewValue(review), body: "  Thanks!  ", in: BackgroundModelStore(modelContainer: container)
+        )
 
         #expect(didPostReply)
-        #expect(response.id == "response-2")
-        #expect(response.body == "Thanks!")
-        #expect(response.state == "PUBLISHED")
-
-        let storedReview = try #require(try modelContext.fetch(FetchDescriptor<AppStorefrontReview>()).first)
+        let storedReview = try #require(try ModelContext(container).fetch(FetchDescriptor<AppStorefrontReview>()).first)
+        #expect(answeredReview == AppStoreReviewValue(storedReview))
         #expect(storedReview.developerResponseID == "response-2")
         #expect(storedReview.developerResponseBody == "Thanks!")
         #expect(storedReview.developerResponseState == "PUBLISHED")

@@ -1,6 +1,12 @@
 import Foundation
 import SwiftData
 
+struct RankingMetadataEnrichmentRequest: Hashable, Sendable {
+    let appStoreID: Int64
+    let storefront: String
+    let platform: AppPlatform
+}
+
 final class AppCatalogService: Sendable {
     private let appResolver: any AppResolver
 
@@ -8,18 +14,22 @@ final class AppCatalogService: Sendable {
         self.appResolver = appResolver
     }
 
+    /// One refresh meets the same app in the results of many keywords. While
+    /// its page is unchanged, only move a stored date that is at least this
+    /// old. A page that changed always gets its exact date.
+    static let unchangedEvidenceDateInterval: TimeInterval = 60 * 60 * 12
+
     struct SearchRankingPageCache {
         fileprivate var storeAppsByID: [Int64: StoreApp]
         fileprivate var storefrontMetadataByIdentityKey: [String: AppStorefrontMetadata]
+        fileprivate var listingsByIdentityKey: [String: StoredListing]
     }
 
-    fileprivate struct ScreenshotReplacementItem: Equatable {
-        let platformRaw: String
-        let displayTypeRaw: String
-        let sortOrder: Int
-        let urlString: String
-        let width: Int?
-        let height: Int?
+    fileprivate struct StoredListing {
+        var listing = StorefrontListing()
+        var archive: StorefrontListingArchive?
+        /// The date of the page when this was read or stored.
+        var pageDate: Date?
     }
 
     @discardableResult
@@ -139,13 +149,12 @@ final class AppCatalogService: Sendable {
         let metadataIdentityKeys = appStoreIDs.map {
             AppStorefrontMetadata.makeIdentityKey(appStoreID: $0, storefront: normalizedStorefront)
         }
+        let pages = try fetchStorefrontMetadata(identityKeys: metadataIdentityKeys, in: modelContext)
 
         return SearchRankingPageCache(
             storeAppsByID: try fetchStoreApps(appStoreIDs: appStoreIDs, in: modelContext),
-            storefrontMetadataByIdentityKey: try fetchStorefrontMetadata(
-                identityKeys: metadataIdentityKeys,
-                in: modelContext
-            )
+            storefrontMetadataByIdentityKey: pages,
+            listingsByIdentityKey: try fetchListings(of: Array(pages.values), in: modelContext)
         )
     }
 
@@ -218,7 +227,8 @@ final class AppCatalogService: Sendable {
             defaultPlatform: isExisting ? nil : requestedPlatform,
             fetchedAt: fetchedAt,
             storefrontMetadataFetchedAt: storefrontMetadataFetchedAt,
-            allowsNoncanonicalGlobalEvidence: true
+            allowsNoncanonicalGlobalEvidence: true,
+            dateInterval: Self.unchangedEvidenceDateInterval
         )
         try upsertStorefrontMetadata(
             from: item,
@@ -380,44 +390,73 @@ final class AppCatalogService: Sendable {
         freshnessInterval: TimeInterval,
         in modelContext: ModelContext
     ) throws -> Bool {
-        let normalizedStorefront = normalizedStorefrontCode(storefrontCode)
-        let freshnessCutoff = Date.now.addingTimeInterval(-freshnessInterval)
-        guard let storeApp = try fetchStoreApp(appStoreID: appStoreID, in: modelContext) else {
-            return true
-        }
-
-        let languageDataIsStale = storeApp.supportedLanguageCodes.isEmpty
-            || (storeApp.supportedLanguageCodesFetchedAt ?? .distantPast) < freshnessCutoff
-
-        let identityKey = AppStorefrontMetadata.makeIdentityKey(
-            appStoreID: appStoreID,
-            storefront: normalizedStorefront
+        let request = RankingMetadataEnrichmentRequest(
+            appStoreID: appStoreID, storefront: storefrontCode, platform: platform
         )
-        guard let metadata = try fetchStorefrontMetadata(identityKey: identityKey, in: modelContext) else {
-            return true
-        }
+        return try !requestsNeedingEnrichment(
+            [request], freshnessInterval: freshnessInterval, in: modelContext
+        ).isEmpty
+    }
 
-        let metadataIsStale = metadata.lastFetchedAt < freshnessCutoff
-        let isSearchOnlyMetadata = metadata.source == .appStoreWebSearch
-        let hasFreshWebEnrichment = metadata.source == .appStoreWeb
-            && metadata.lastFetchedAt >= freshnessCutoff
+    /// The requests whose stored page is missing, old or incomplete. Looks up
+    /// all of them together, so a whole results list costs three queries.
+    func requestsNeedingEnrichment(
+        _ requests: [RankingMetadataEnrichmentRequest],
+        freshnessInterval: TimeInterval,
+        in modelContext: ModelContext
+    ) throws -> [RankingMetadataEnrichmentRequest] {
+        func identityKey(_ request: RankingMetadataEnrichmentRequest) -> String {
+            AppStorefrontMetadata.makeIdentityKey(
+                appStoreID: request.appStoreID,
+                storefront: normalizedStorefrontCode(request.storefront)
+            )
+        }
+        let freshnessCutoff = Date.now.addingTimeInterval(-freshnessInterval)
+        let storeApps = try fetchStoreApps(appStoreIDs: requests.map(\.appStoreID), in: modelContext)
+        let pages = try fetchStorefrontMetadata(identityKeys: requests.map(identityKey), in: modelContext)
+
+        var needed = Set<RankingMetadataEnrichmentRequest>()
+        var needingScreenshots: [(request: RankingMetadataEnrichmentRequest, metadata: AppStorefrontMetadata)] = []
+        for request in requests {
+            if let storeApp = storeApps[request.appStoreID], let metadata = pages[identityKey(request)],
+               !needsEnrichment(metadata, of: storeApp, freshnessCutoff: freshnessCutoff) {
+                if !hasFreshWebEnrichment(metadata, freshnessCutoff: freshnessCutoff) {
+                    needingScreenshots.append((request, metadata))
+                }
+            } else {
+                needed.insert(request)
+            }
+        }
+        let listings = try StorefrontListingStore.listings(of: needingScreenshots.map(\.metadata), in: modelContext)
+        for (request, metadata) in needingScreenshots {
+            let screenshots = listings[metadata.identityKey]?.screenshots ?? []
+            if !screenshots.contains(where: { $0.platformRaw == request.platform.rawValue }) {
+                needed.insert(request)
+            }
+        }
+        return requests.filter(needed.contains)
+    }
+
+    /// Whether the texts and dates alone show that a page must be loaded.
+    private func needsEnrichment(
+        _ metadata: AppStorefrontMetadata, of storeApp: StoreApp, freshnessCutoff: Date
+    ) -> Bool {
         // A successful App Store page fetch is also the bounded attempt marker
         // for fields that the page does not expose, such as language codes. Keep
         // those fields visibly absent, but do not refetch both providers on every
         // ranking refresh until the detail-page freshness window expires.
-        let languageDataNeedsEnrichment = languageDataIsStale && !hasFreshWebEnrichment
-        let desiredPlatform = platform.rawValue
-        let hasDesiredPlatformScreenshots = metadata.screenshots.contains {
-            $0.platformRaw == desiredPlatform
-        }
-        let hasAnyScreenshots = !metadata.screenshots.isEmpty
-        let isMissingMetadata = nonEmpty(metadata.name) == nil || nonEmpty(metadata.subtitle) == nil
+        if hasFreshWebEnrichment(metadata, freshnessCutoff: freshnessCutoff) { return false }
 
-        let metadataHasGaps = isMissingMetadata || !hasAnyScreenshots || !hasDesiredPlatformScreenshots
-        return languageDataNeedsEnrichment
-            || metadataIsStale
-            || isSearchOnlyMetadata
-            || (metadataHasGaps && !hasFreshWebEnrichment)
+        return storeApp.supportedLanguageCodes.isEmpty
+            || (storeApp.supportedLanguageCodesFetchedAt ?? .distantPast) < freshnessCutoff
+            || metadata.lastFetchedAt < freshnessCutoff
+            || metadata.source == .appStoreWebSearch
+            || nonEmpty(metadata.name) == nil
+            || nonEmpty(metadata.subtitle) == nil
+    }
+
+    private func hasFreshWebEnrichment(_ metadata: AppStorefrontMetadata, freshnessCutoff: Date) -> Bool {
+        metadata.source == .appStoreWeb && metadata.lastFetchedAt >= freshnessCutoff
     }
 
     private func fetchStoreApp(appStoreID: Int64, in modelContext: ModelContext) throws -> StoreApp? {
@@ -473,7 +512,8 @@ final class AppCatalogService: Sendable {
         allowsNoncanonicalFallback: Bool = true,
         fetchedAt: Date = .now,
         storefrontMetadataFetchedAt: Date? = nil,
-        allowsNoncanonicalGlobalEvidence: Bool = false
+        allowsNoncanonicalGlobalEvidence: Bool = false,
+        dateInterval: TimeInterval = 0
     ) {
         var changed = false
         let acceptsGlobalEvidence = fetchedAt >= storeApp.lastMetadataRefreshAt
@@ -520,25 +560,12 @@ final class AppCatalogService: Sendable {
         }
 
         let normalizedLanguages = normalizedLanguageCodes(supportedLanguageCodes)
-        if acceptsGlobalFields, !normalizedLanguages.isEmpty {
-            let codesChanged = assignIfChanged(
-                storeApp,
-                \.supportedLanguageCodes,
-                normalizedLanguages
-            )
-            let sourceChanged = assignIfChanged(
-                storeApp,
-                \.supportedLanguageCodesSourceRaw,
-                supportedLanguageCodesSource?.rawValue
-            )
-            let languageEvidenceDate = supportedLanguageCodesFetchedAt ?? fetchedAt
-            if codesChanged
-                || sourceChanged
-                || storeApp.supportedLanguageCodesFetchedAt != languageEvidenceDate
-            {
-                storeApp.supportedLanguageCodesFetchedAt = languageEvidenceDate
-                changed = true
-            }
+        let acceptsLanguages = acceptsGlobalFields && !normalizedLanguages.isEmpty
+        if acceptsLanguages {
+            changed = assignIfChanged(storeApp, \.supportedLanguageCodes, normalizedLanguages) || changed
+            changed = assignIfChanged(
+                storeApp, \.supportedLanguageCodesSourceRaw, supportedLanguageCodesSource?.rawValue
+            ) || changed
         }
 
         if acceptsGlobalFields, let releaseDate {
@@ -564,9 +591,23 @@ final class AppCatalogService: Sendable {
         if acceptsGlobalFields, let defaultPlatform {
             changed = assignIfChanged(storeApp, \.defaultPlatformRaw, defaultPlatform.rawValue) || changed
         }
-        if acceptsGlobalFields && (changed || storeApp.lastMetadataRefreshAt != fetchedAt) {
+
+        // Both dates are part of the same row, so they move together.
+        let languageEvidenceDate = supportedLanguageCodesFetchedAt ?? fetchedAt
+        if acceptsGlobalFields,
+           changed
+            || isDue(storeApp.lastMetadataRefreshAt, at: fetchedAt, after: dateInterval)
+            || acceptsLanguages
+            && isDue(storeApp.supportedLanguageCodesFetchedAt, at: languageEvidenceDate, after: dateInterval)
+        {
             storeApp.lastMetadataRefreshAt = fetchedAt
+            if acceptsLanguages { storeApp.supportedLanguageCodesFetchedAt = languageEvidenceDate }
         }
+    }
+
+    private func isDue(_ stored: Date?, at date: Date, after interval: TimeInterval) -> Bool {
+        guard let stored, stored != date else { return stored == nil }
+        return abs(date.timeIntervalSince(stored)) >= interval
     }
 
     private func upsertStorefrontMetadata(
@@ -598,8 +639,6 @@ final class AppCatalogService: Sendable {
                 name: item.name,
                 subtitle: item.subtitle,
                 sellerName: item.sellerName,
-                descriptionText: item.descriptionText,
-                releaseNotes: item.releaseNotes,
                 iconURLString: item.iconURLString,
                 version: item.version,
                 releaseDate: item.releaseDate,
@@ -636,12 +675,6 @@ final class AppCatalogService: Sendable {
             if let sellerName = nonEmpty(item.sellerName) {
                 changed = assignIfChanged(metadata, \.sellerName, sellerName) || changed
             }
-            if let descriptionText = nonEmpty(item.descriptionText) {
-                changed = assignIfChanged(metadata, \.descriptionText, descriptionText) || changed
-            }
-            if let releaseNotes = nonEmpty(item.releaseNotes) {
-                changed = assignIfChanged(metadata, \.releaseNotes, releaseNotes) || changed
-            }
             if let iconURLString = nonEmpty(item.iconURLString) {
                 changed = assignIfChanged(metadata, \.iconURLString, iconURLString) || changed
             }
@@ -671,19 +704,41 @@ final class AppCatalogService: Sendable {
             changed = true
         }
 
+        var stored = cache.listingsByIdentityKey[identityKey] ?? StoredListing()
+        var listing = stored.listing
+        if !preservesExistingDetailMetadata {
+            if let descriptionText = nonEmpty(item.descriptionText), listing.descriptionText != descriptionText {
+                listing.descriptionText = descriptionText
+                changed = true
+            }
+            if let releaseNotes = nonEmpty(item.releaseNotes), listing.releaseNotes != releaseNotes {
+                listing.releaseNotes = releaseNotes
+                changed = true
+            }
+        }
+        // Screenshots move to the new date together with their page. A listing
+        // without other changes then does not have to be stored again.
+        let movesDate = updatesAggregateFreshness
+            && (changed || isDue(metadata.lastFetchedAt, at: fetchedAt, after: Self.unchangedEvidenceDateInterval))
         let screenshotsChanged = replaceScreenshots(
-            for: metadata,
-            item: item,
-            storefront: storefront,
-            source: source,
-            fetchedAt: fetchedAt,
-            in: modelContext
+            in: &listing,
+            with: screenshots(
+                [
+                    ("iphone", item.screenshotURLs),
+                    ("ipad", item.ipadScreenshotURLs),
+                    ("tv", item.appletvScreenshotURLs)
+                ],
+                source: source,
+                fetchedAt: fetchedAt
+            ),
+            isRankingEvidence: true,
+            dateInterval: movesDate ? 0 : Self.unchangedEvidenceDateInterval
         )
-        if updatesAggregateFreshness
-            && (changed || screenshotsChanged || metadata.lastFetchedAt != fetchedAt)
-        {
+        if movesDate || (updatesAggregateFreshness && screenshotsChanged) {
             metadata.lastFetchedAt = fetchedAt
         }
+        try store(listing, in: &stored, of: metadata, in: modelContext)
+        cache.listingsByIdentityKey[identityKey] = stored
     }
 
     private func upsertStorefrontMetadata(
@@ -735,13 +790,21 @@ final class AppCatalogService: Sendable {
         metadata.primaryGenreName = nonEmpty(resolvedApp.primaryGenreName) ?? metadata.primaryGenreName
         metadata.isAvailable = true
         metadata.source = .iTunesLookup
-        metadata.lastFetchedAt = .now
         metadata.storeApp = storeApp
 
-        _ = replaceScreenshots(
-            for: metadata,
-            resolvedApp: resolvedApp,
-            storefront: storefront,
+        let fetchedAt = Date.now
+        try movePage(
+            metadata,
+            to: fetchedAt,
+            replacingScreenshotsWith: screenshots(
+                [
+                    ("iphone", resolvedApp.screenshotURLs),
+                    ("ipad", resolvedApp.ipadScreenshotURLs),
+                    ("tv", resolvedApp.appletvScreenshotURLs)
+                ],
+                source: metadata.source,
+                fetchedAt: fetchedAt
+            ),
             in: modelContext
         )
     }
@@ -783,211 +846,138 @@ final class AppCatalogService: Sendable {
         metadata.sellerName = nonEmpty(webMetadata.sellerName) ?? metadata.sellerName
         metadata.isAvailable = true
         metadata.source = .appStoreWeb
-        metadata.lastFetchedAt = .now
         metadata.storeApp = storeApp
 
-        _ = replaceScreenshots(
-            for: metadata,
-            webMetadata: webMetadata,
-            storefront: storefront,
+        let fetchedAt = Date.now
+        try movePage(
+            metadata,
+            to: fetchedAt,
+            replacingScreenshotsWith: webMetadata.screenshotGroups.flatMap { group in
+                group.screenshots.enumerated().compactMap { index, screenshot in
+                    guard let urlString = nonEmpty(screenshot.urlString) else { return nil }
+                    return ListingScreenshot(
+                        platformRaw: normalizedScreenshotPlatform(group.platformRaw),
+                        displayTypeRaw: normalizedScreenshotDisplayType(group.displayTypeRaw),
+                        sortOrder: index,
+                        urlString: urlString,
+                        width: screenshot.width,
+                        height: screenshot.height,
+                        sourceRaw: metadata.sourceRaw,
+                        lastFetchedAt: fetchedAt
+                    )
+                }
+            },
             in: modelContext
         )
     }
 
-    @discardableResult
-    private func replaceScreenshots(
-        for metadata: AppStorefrontMetadata,
-        item: SearchRankingItem,
-        storefront: String,
+    private func screenshots(
+        _ groups: [(platform: String, urls: [String])],
         source: AppStorefrontMetadataSource,
-        fetchedAt: Date,
-        in modelContext: ModelContext
-    ) -> Bool {
-        replaceScreenshots(
-            for: metadata,
-            appStoreID: item.appStoreID,
-            storefront: storefront,
-            groups: [
-                ("iphone", item.screenshotURLs),
-                ("ipad", item.ipadScreenshotURLs),
-                ("tv", item.appletvScreenshotURLs)
-            ],
-            source: source,
-            fetchedAt: fetchedAt,
-            preservesUnspecifiedPlatforms: true,
-            in: modelContext
-        )
-    }
-
-    @discardableResult
-    private func replaceScreenshots(
-        for metadata: AppStorefrontMetadata,
-        resolvedApp: ResolvedApp,
-        storefront: String,
-        in modelContext: ModelContext
-    ) -> Bool {
-        replaceScreenshots(
-            for: metadata,
-            appStoreID: resolvedApp.appStoreID,
-            storefront: storefront,
-            groups: [
-                ("iphone", resolvedApp.screenshotURLs),
-                ("ipad", resolvedApp.ipadScreenshotURLs),
-                ("tv", resolvedApp.appletvScreenshotURLs)
-            ],
-            in: modelContext
-        )
-    }
-
-    @discardableResult
-    private func replaceScreenshots(
-        for metadata: AppStorefrontMetadata,
-        webMetadata: AppStoreWebMetadata,
-        storefront: String,
-        in modelContext: ModelContext
-    ) -> Bool {
-        let replacements = webMetadata.screenshotGroups.flatMap { group in
-            group.screenshots.enumerated().compactMap { index, webScreenshot -> ScreenshotReplacementItem? in
-                guard let urlString = nonEmpty(webScreenshot.urlString) else { return nil }
-                return ScreenshotReplacementItem(
-                    platformRaw: normalizedScreenshotPlatform(group.platformRaw),
-                    displayTypeRaw: normalizedScreenshotDisplayType(group.displayTypeRaw),
-                    sortOrder: index,
-                    urlString: urlString,
-                    width: webScreenshot.width,
-                    height: webScreenshot.height
-                )
-            }
-        }
-        return replaceScreenshots(
-            for: metadata,
-            appStoreID: webMetadata.appStoreID,
-            storefront: storefront,
-            replacements: replacements,
-            in: modelContext
-        )
-    }
-
-    @discardableResult
-    private func replaceScreenshots(
-        for metadata: AppStorefrontMetadata,
-        appStoreID: Int64,
-        storefront: String,
-        groups: [(platform: String, urls: [String])],
-        source: AppStorefrontMetadataSource? = nil,
-        fetchedAt: Date = .now,
-        preservesUnspecifiedPlatforms: Bool = false,
-        in modelContext: ModelContext
-    ) -> Bool {
-        let replacements = groups.flatMap { group in
-            group.urls.enumerated().compactMap { index, urlString -> ScreenshotReplacementItem? in
+        fetchedAt: Date
+    ) -> [ListingScreenshot] {
+        groups.flatMap { group in
+            group.urls.enumerated().compactMap { index, urlString in
                 guard let urlString = nonEmpty(urlString) else { return nil }
-                return ScreenshotReplacementItem(
-                    platformRaw: normalizedScreenshotPlatform(group.platform),
+                return ListingScreenshot(
+                    platformRaw: group.platform,
                     displayTypeRaw: "default",
                     sortOrder: index,
                     urlString: urlString,
                     width: nil,
-                    height: nil
+                    height: nil,
+                    sourceRaw: source.rawValue,
+                    lastFetchedAt: fetchedAt
                 )
             }
         }
-        return replaceScreenshots(
-            for: metadata,
-            appStoreID: appStoreID,
-            storefront: storefront,
-            replacements: replacements,
-            source: source,
-            fetchedAt: fetchedAt,
-            preservesUnspecifiedPlatforms: preservesUnspecifiedPlatforms,
-            in: modelContext
+    }
+
+    /// Stores a page's listing if it or the date of its page changed.
+    private func store(
+        _ listing: StorefrontListing,
+        in stored: inout StoredListing,
+        of metadata: AppStorefrontMetadata,
+        in modelContext: ModelContext
+    ) throws {
+        let pageDate = metadata.lastFetchedAt
+        guard listing != stored.listing || (stored.archive != nil && stored.pageDate != pageDate) else { return }
+        stored = StoredListing(
+            listing: listing,
+            archive: try StorefrontListingStore.save(listing, for: metadata, to: stored.archive, in: modelContext),
+            pageDate: pageDate
         )
     }
 
-    @discardableResult
-    private func replaceScreenshots(
-        for metadata: AppStorefrontMetadata,
-        appStoreID: Int64,
-        storefront: String,
-        replacements: [ScreenshotReplacementItem],
-        source: AppStorefrontMetadataSource? = nil,
-        fetchedAt: Date = .now,
-        preservesUnspecifiedPlatforms: Bool = false,
+    /// Dates a detail page and replaces its screenshots, if it lists any.
+    private func movePage(
+        _ metadata: AppStorefrontMetadata,
+        to fetchedAt: Date,
+        replacingScreenshotsWith screenshots: [ListingScreenshot],
         in modelContext: ModelContext
+    ) throws {
+        // The stored screenshots still belong to the page's old date.
+        var stored = try fetchListings(of: [metadata], in: modelContext)[metadata.identityKey] ?? StoredListing()
+        metadata.lastFetchedAt = fetchedAt
+        var listing = stored.listing
+        // A page can list one screenshot in two groups of the same name.
+        var seen = Set<String>()
+        let screenshots = screenshots.filter {
+            seen.insert($0.identityKey(appStoreID: metadata.appStoreID, storefront: metadata.storefront)).inserted
+        }
+        _ = replaceScreenshots(in: &listing, with: screenshots, isRankingEvidence: false, dateInterval: 0)
+        try store(listing, in: &stored, of: metadata, in: modelContext)
+    }
+
+    /// A detail page replaces every screenshot. A search result only knows some
+    /// platforms and fewer details, so it leaves other platforms alone and does
+    /// not replace newer or richer screenshots. All replacements share one
+    /// source and date. Unchanged screenshots only move to the new date if the
+    /// old one is at least `dateInterval` away. Returns whether anything but the
+    /// date changed.
+    private func replaceScreenshots(
+        in listing: inout StorefrontListing,
+        with replacements: [ListingScreenshot],
+        isRankingEvidence: Bool,
+        dateInterval: TimeInterval
     ) -> Bool {
-        var replacements = replacements.sortedForComparison
-        guard !replacements.isEmpty else { return false }
+        let existing = listing.screenshots
+        var replacements = replacements
+        if isRankingEvidence {
+            let rejectedPlatforms = Dictionary(grouping: replacements, by: \.platformRaw).filter { platform, incoming in
+                let stored = existing.filter { $0.platformRaw == platform }
+                if let newest = stored.map(\.lastFetchedAt).max(), incoming[0].lastFetchedAt < newest { return true }
+                return incoming[0].source == .appStoreWebSearch
+                    && !incoming.contains(where: \.isDetailed) && stored.contains(where: \.isDetailed)
+            }.keys
+            replacements.removeAll { rejectedPlatforms.contains($0.platformRaw) }
+        }
+        guard let evidence = replacements.first else { return false }
 
-        let screenshotSource = source ?? metadata.source
-        let existing = metadata.screenshots
-        if preservesUnspecifiedPlatforms {
-            let incomingByPlatform = Dictionary(grouping: replacements, by: \.platformRaw)
-            let acceptedPlatforms = Set(incomingByPlatform.compactMap { platform, incoming -> String? in
-                let existingForPlatform = existing.filter { $0.platformRaw == platform }
-                if let newestExistingDate = existingForPlatform.map(\.lastFetchedAt).max(),
-                   fetchedAt < newestExistingDate {
-                    return nil
-                }
+        let platforms = Set(replacements.map(\.platformRaw))
+        let isReplaced = { (screenshot: ListingScreenshot) in
+            !isRankingEvidence || platforms.contains(screenshot.platformRaw)
+        }
+        let replaced = existing.filter(isReplaced)
+        let sorted = StorefrontListing(screenshots: replacements).screenshots
+        guard replaced.map(\.content) == sorted.map(\.content) else {
+            listing.setScreenshots(existing.filter { !isReplaced($0) } + replacements)
+            return true
+        }
 
-                let incomingIsSparse = incoming.allSatisfy {
-                    $0.displayTypeRaw == "default" && $0.width == nil && $0.height == nil
-                }
-                let existingIsRicher = existingForPlatform.contains {
-                    $0.displayTypeRaw != "default" || $0.width != nil || $0.height != nil
-                }
-                if screenshotSource == .appStoreWebSearch && incomingIsSparse && existingIsRicher {
-                    return nil
-                }
-                return platform
+        let sourceChanged = replaced.contains { $0.sourceRaw != evidence.sourceRaw }
+        if sourceChanged
+            || replaced.contains(where: { isDue($0.lastFetchedAt, at: evidence.lastFetchedAt, after: dateInterval) })
+        {
+            listing.setScreenshots(existing.map { screenshot in
+                guard isReplaced(screenshot) else { return screenshot }
+                var screenshot = screenshot
+                screenshot.sourceRaw = evidence.sourceRaw
+                screenshot.lastFetchedAt = evidence.lastFetchedAt
+                return screenshot
             })
-            replacements.removeAll { !acceptedPlatforms.contains($0.platformRaw) }
-            guard !replacements.isEmpty else { return false }
         }
-
-        let replacementPlatforms = Set(replacements.map(\.platformRaw))
-        let existingToReplace = preservesUnspecifiedPlatforms
-            ? existing.filter { replacementPlatforms.contains($0.platformRaw) }
-            : existing
-        if existingToReplace.screenshotReplacementItems == replacements {
-            var changed = false
-            for screenshot in existingToReplace {
-                if screenshot.source != screenshotSource {
-                    screenshot.source = screenshotSource
-                    changed = true
-                }
-                if screenshot.lastFetchedAt != fetchedAt {
-                    screenshot.lastFetchedAt = fetchedAt
-                    changed = true
-                }
-            }
-            return changed
-        }
-
-        for screenshot in existingToReplace {
-            modelContext.delete(screenshot)
-        }
-        metadata.screenshots.removeAll { screenshot in
-            existingToReplace.contains { $0 === screenshot }
-        }
-
-        for replacement in replacements {
-            let screenshot = AppStoreScreenshot(
-                appStoreID: appStoreID,
-                storefront: storefront,
-                platformRaw: replacement.platformRaw,
-                displayTypeRaw: replacement.displayTypeRaw,
-                sortOrder: replacement.sortOrder,
-                urlString: replacement.urlString,
-                width: replacement.width,
-                height: replacement.height,
-                source: screenshotSource,
-                lastFetchedAt: fetchedAt,
-                metadata: metadata
-            )
-            metadata.screenshots.append(screenshot)
-            modelContext.insert(screenshot)
-        }
-        return true
+        return sourceChanged
     }
 
     private func normalizedScreenshotPlatform(_ value: String) -> String {
@@ -1036,6 +1026,21 @@ final class AppCatalogService: Sendable {
         return Dictionary(uniqueKeysWithValues: try modelContext.fetch(descriptor).map { ($0.identityKey, $0) })
     }
 
+    private func fetchListings(
+        of pages: [AppStorefrontMetadata],
+        in modelContext: ModelContext
+    ) throws -> [String: StoredListing] {
+        let archives = try StorefrontListingStore.archives(of: pages, in: modelContext)
+        let listings = try StorefrontListingStore.listings(in: archives.values, of: pages)
+        return Dictionary(uniqueKeysWithValues: pages.compactMap { page in
+            listings[page.identityKey].map {
+                (page.identityKey, StoredListing(
+                    listing: $0, archive: archives[page.identityKey], pageDate: page.lastFetchedAt
+                ))
+            }
+        })
+    }
+
     private func isCanonicalStorefront(storeApp: StoreApp, storefront: String?) -> Bool {
         guard let storefront else { return true }
         let normalizedStorefront = storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1075,34 +1080,25 @@ final class AppCatalogService: Sendable {
     }
 }
 
-private extension Array where Element == AppStoreScreenshot {
-    var screenshotReplacementItems: [AppCatalogService.ScreenshotReplacementItem] {
-        sortedForComparison
-        .map {
-            AppCatalogService.ScreenshotReplacementItem(
-                platformRaw: $0.platformRaw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                displayTypeRaw: $0.displayTypeRaw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                sortOrder: $0.sortOrder,
-                urlString: $0.urlString,
-                width: $0.width,
-                height: $0.height
-            )
-        }
+private extension ListingScreenshot {
+    /// What the page shows, without when and where it was fetched.
+    struct Content: Equatable {
+        let platformRaw: String
+        let displayTypeRaw: String
+        let sortOrder: Int
+        let urlString: String
+        let width: Int?
+        let height: Int?
     }
 
-    private var sortedForComparison: [AppStoreScreenshot] {
-        sorted {
-            ($0.platformRaw, $0.displayTypeRaw, $0.sortOrder, $0.urlString)
-                < ($1.platformRaw, $1.displayTypeRaw, $1.sortOrder, $1.urlString)
-        }
+    var content: Content {
+        Content(
+            platformRaw: platformRaw, displayTypeRaw: displayTypeRaw, sortOrder: sortOrder,
+            urlString: urlString, width: width, height: height
+        )
     }
-}
 
-private extension Array where Element == AppCatalogService.ScreenshotReplacementItem {
-    var sortedForComparison: [AppCatalogService.ScreenshotReplacementItem] {
-        sorted {
-            ($0.platformRaw, $0.displayTypeRaw, $0.sortOrder, $0.urlString)
-                < ($1.platformRaw, $1.displayTypeRaw, $1.sortOrder, $1.urlString)
-        }
+    var isDetailed: Bool {
+        displayTypeRaw != "default" || width != nil || height != nil
     }
 }

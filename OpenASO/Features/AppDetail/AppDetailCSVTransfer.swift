@@ -68,56 +68,16 @@ struct AppDetailRatingSnapshotValue: Sendable {
     }
 }
 
-@MainActor
-struct AppDetailRatingsCSVExporter {
-    static func makeDocument(
+enum AppDetailRatingsCSVExporter {
+    /// The countries that match the toolbar, most ratings first.
+    static func csv(
         appStoreID: Int64,
         appName: String,
         selectedStorefrontFilter: StorefrontFilter,
         searchText: String,
-        backgroundModelStore: BackgroundModelStore?,
-        storefrontCatalog: StorefrontCatalog
-    ) async throws -> CSVDocument {
-        let rows = try await ratingsExportRows(
-            appStoreID: appStoreID,
-            appName: appName,
-            selectedStorefrontFilter: selectedStorefrontFilter,
-            searchText: searchText,
-            backgroundModelStore: backgroundModelStore,
-            storefrontCatalog: storefrontCatalog
-        )
-        return CSVDocument(text: RatingsCSVFormat.encode(rows: rows))
-    }
-
-    private static func ratingsExportRows(
-        appStoreID: Int64,
-        appName: String,
-        selectedStorefrontFilter: StorefrontFilter,
-        searchText: String,
-        backgroundModelStore: BackgroundModelStore?,
-        storefrontCatalog: StorefrontCatalog
-    ) async throws -> [RatingsCSVRow] {
-        guard let backgroundModelStore else {
-            throw OpenASOError.providerUnavailable("Ratings export is unavailable until the model store is ready.")
-        }
-
-        let ratingsData = try await backgroundModelStore.read { modelContext in
-            try fetchRatingsExportData(appStoreID: appStoreID, in: modelContext)
-        }
-        let storefrontDefinitions = try storefrontCatalog.bundledStorefronts().map {
-            StorefrontDefinition(
-                code: $0.code.lowercased(),
-                name: $0.name,
-                flagEmoji: $0.flagEmoji,
-                title: "\($0.flagEmoji) \($0.name)"
-            )
-        }
-        let storefrontLookup = Dictionary(uniqueKeysWithValues: storefrontDefinitions.map { ($0.code, $0) })
-        let selectedDefinitions = selectedRatingStorefrontDefinitions(
-            selectedStorefrontFilter: selectedStorefrontFilter,
-            from: storefrontDefinitions,
-            storefrontLookup: storefrontLookup
-        )
+        in modelContext: ModelContext
+    ) throws -> String {
+        let ratingsData = try fetchRatingsExportData(appStoreID: appStoreID, in: modelContext)
         let latestByStorefront = ratingsData.latestRatings.reduce(into: [String: AppDetailRatingLatestValue]()) { partial, latest in
             guard latest.appStoreID == appStoreID else { return }
             partial[latest.storefront] = latest
@@ -129,7 +89,7 @@ struct AppDetailRatingsCSVExporter {
         )
         let normalizedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return selectedDefinitions
+        let rows = selectedStorefrontFilter.definitions
             .compactMap { definition -> RatingsCSVRow? in
                 guard
                     let latest = latestByStorefront[definition.code],
@@ -178,9 +138,10 @@ struct AppDetailRatingsCSVExporter {
                 }
                 return leftCount > rightCount
             }
+        return RatingsCSVFormat.encode(rows: rows)
     }
 
-    nonisolated private static func fetchRatingsExportData(
+    private static func fetchRatingsExportData(
         appStoreID: Int64,
         in modelContext: ModelContext
     ) throws -> AppDetailRatingsExportData {
@@ -197,27 +158,6 @@ struct AppDetailRatingsCSVExporter {
             latestRatings: try modelContext.fetch(latestDescriptor).map(AppDetailRatingLatestValue.init),
             ratingSnapshots: snapshots.map(AppDetailRatingSnapshotValue.init)
         )
-    }
-
-    private static func selectedRatingStorefrontDefinitions(
-        selectedStorefrontFilter: StorefrontFilter,
-        from storefrontDefinitions: [StorefrontDefinition],
-        storefrontLookup: [String: StorefrontDefinition]
-    ) -> [StorefrontDefinition] {
-        switch selectedStorefrontFilter {
-        case .all:
-            return storefrontDefinitions
-        case .storefront(let code, let title):
-            let normalizedCode = code.lowercased()
-            return [
-                storefrontLookup[normalizedCode] ?? StorefrontDefinition(
-                    code: normalizedCode,
-                    name: StorefrontFilter.storefront(code: code, title: title).shortTitle,
-                    flagEmoji: StorefrontFilter.storefront(code: code, title: title).icon,
-                    title: title
-                )
-            ]
-        }
     }
 
     private static func previousRatingSnapshotsByStorefront(

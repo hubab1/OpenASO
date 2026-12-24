@@ -1,41 +1,47 @@
-import SwiftData
 import SwiftUI
 
 struct AppDetailRefreshToolbarButton: View {
-    let isRefreshing: Bool
-    let isDisabled: Bool
-    var isStopping = false
-    var stopAction: (() -> Void)? = nil
-    let action: () -> Void
-    let refreshAllStorefrontsAction: () -> Void
-    let refreshAllAppsAction: () -> Void
-    let help: String
+    let refresh: AppDetailRefreshModel
+    let options: AppDetailOptions
+    let start: (AppDetailManualRefreshScope) -> Void
+
+    private var help: String {
+        switch options.storefront {
+        case .all:
+            return "Refresh Tracked and Default Countries"
+        case .storefront(_, let title):
+            return "Refresh \(title)"
+        }
+    }
 
     var body: some View {
         HStack(spacing: 6) {
             Menu {
-                Button(action: refreshAllStorefrontsAction) {
+                Button {
+                    start(.allStorefronts)
+                } label: {
                     Label("Refresh All Storefronts", systemImage: "globe")
                 }
-                .disabled(isDisabled)
 
-                Button(action: refreshAllAppsAction) {
+                Button {
+                    start(.allApps)
+                } label: {
                     Label("Refresh All Apps (Focused Countries)", systemImage: "arrow.triangle.2.circlepath")
                 }
-                .disabled(isDisabled)
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             } primaryAction: {
-                action()
+                start(.focused)
             }
-            .disabled(isDisabled)
+            .disabled(refresh.isRefreshing)
             .help(help)
-            if isRefreshing, let stopAction {
-                if isStopping {
+
+            if refresh.isRefreshing {
+                if refresh.isStopping {
                     ProgressView().controlSize(.small)
                         .accessibilityLabel("Stopping refresh")
                 } else {
-                    Button("Stop", systemImage: "stop.fill", action: stopAction)
+                    Button("Stop", systemImage: "stop.fill", action: refresh.stop)
                         .help("Stop this manual refresh")
                 }
             }
@@ -44,11 +50,11 @@ struct AppDetailRefreshToolbarButton: View {
 }
 
 struct AppDetailWorkspaceViewPicker: View {
-    @Binding var selectedWorkspaceView: AppDetailWorkspaceView
+    @Bindable var options: AppDetailOptions
 
     var body: some View {
         HStack(spacing: 0) {
-            Picker("View", selection: $selectedWorkspaceView) {
+            Picker("View", selection: $options.workspaceView) {
                 ForEach(AppDetailWorkspaceView.allCases) { view in
                     Text(view.title)
                         .tag(view)
@@ -64,58 +70,45 @@ struct AppDetailWorkspaceViewPicker: View {
 }
 
 struct AppDetailStorefrontPickerButton: View {
-    let trackedAppStoreID: Int64
+    let workspace: KeywordWorkspaceModel
+    let options: AppDetailOptions
 
-    @Binding var selectedStorefrontFilter: StorefrontFilter
     @State private var isShowingStorefrontPicker = false
     @State private var storefrontSearchText = ""
 
     var body: some View {
-        Button(action: showPicker) {
+        Button {
+            isShowingStorefrontPicker.toggle()
+        } label: {
             HStack(spacing: 8) {
-                Text(selectedStorefrontFilter.icon)
-                Text(selectedStorefrontFilter.shortTitle)
+                Text(options.storefront.icon)
+                Text(options.storefront.shortTitle)
                     .fontWeight(.semibold)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(minWidth: 150)
-            .activeToolbarBorder(selectedStorefrontFilter != .all)
+            .activeToolbarBorder(options.storefront != .all)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $isShowingStorefrontPicker, arrowEdge: .bottom) {
             AppDetailStorefrontPickerPopover(
-                selectedStorefrontFilter: $selectedStorefrontFilter,
-                isShowingStorefrontPicker: $isShowingStorefrontPicker,
-                storefrontSearchText: $storefrontSearchText,
-                trackedAppStoreID: trackedAppStoreID
+                workspace: workspace,
+                options: options,
+                searchText: $storefrontSearchText,
+                isPresented: $isShowingStorefrontPicker
             )
         }
         .help("Choose Country")
     }
-
-    private func showPicker() {
-        isShowingStorefrontPicker.toggle()
-    }
 }
 
 struct AppDetailFilterToolbarItems: View {
-    @Binding var keywordWorkspaceState: KeywordWorkspaceState
+    @Bindable var options: AppDetailOptions
 
     var body: some View {
-        AppDetailDateRangeToolbarMenu(selectedDateRange: $keywordWorkspaceState.selectedDateRange)
-
-        AppDetailFilterButton(
-            selectedPlatformFilter: $keywordWorkspaceState.selectedPlatformFilter,
-            popularityFilterRange: $keywordWorkspaceState.popularityFilterRange,
-            difficultyFilterRange: $keywordWorkspaceState.difficultyFilterRange,
-            positionFilterRange: $keywordWorkspaceState.positionFilterRange,
-            changeFilterRange: $keywordWorkspaceState.changeFilterRange,
-            showsOnlyChangedKeywords: $keywordWorkspaceState.showsOnlyChangedKeywords,
-            resetFilters: {
-                keywordWorkspaceState.resetFilters()
-            }
-        )
+        AppDetailDateRangeToolbarMenu(selectedDateRange: $options.keywordState.selectedDateRange)
+        AppDetailFilterButton(state: $options.keywordState)
     }
 }
 
@@ -134,20 +127,21 @@ struct AppDetailDateRangeToolbarMenu: View {
 }
 
 struct AppDetailToolbarSearchField: View {
-    let selectedWorkspaceView: AppDetailWorkspaceView
-    @Binding var searchText: String
+    @Bindable var options: AppDetailOptions
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
 
-            TextField(selectedWorkspaceView.searchPlaceholder, text: $searchText)
+            TextField(options.workspaceView.searchPlaceholder, text: $options.searchText)
                 .textFieldStyle(.plain)
                 .background(.clear)
 
-            if !searchText.isEmpty {
-                Button(action: clearSearch) {
+            if !options.searchText.isEmpty {
+                Button {
+                    options.searchText = ""
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
@@ -158,10 +152,6 @@ struct AppDetailToolbarSearchField: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .frame(width: 240)
-    }
-
-    private func clearSearch() {
-        searchText = ""
     }
 }
 
@@ -224,69 +214,37 @@ struct AppDetailAddKeywordsToolbarButton: View {
 }
 
 private struct AppDetailFilterButton: View {
-    @Binding var selectedPlatformFilter: PlatformFilter
-    @Binding var popularityFilterRange: ClosedRange<Double>
-    @Binding var difficultyFilterRange: ClosedRange<Double>
-    @Binding var positionFilterRange: ClosedRange<Double>
-    @Binding var changeFilterRange: ClosedRange<Double>
-    @Binding var showsOnlyChangedKeywords: Bool
+    @Binding var state: KeywordWorkspaceState
 
-    let resetFilters: () -> Void
     @State private var isShowingFilters = false
 
     var body: some View {
-        Button(action: toggleFilters) {
+        Button {
+            isShowingFilters.toggle()
+        } label: {
             Label("Filters", systemImage: "slider.horizontal.3")
                 .labelStyle(.iconOnly)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .activeToolbarBorder(hasActiveFilters)
+                .activeToolbarBorder(state.hasActiveFilters)
         }
         .buttonStyle(.plain)
         .help("Filters")
         .popover(isPresented: $isShowingFilters, arrowEdge: .bottom) {
-            AppDetailFilterPopover(
-                selectedPlatformFilter: $selectedPlatformFilter,
-                popularityFilterRange: $popularityFilterRange,
-                difficultyFilterRange: $difficultyFilterRange,
-                positionFilterRange: $positionFilterRange,
-                changeFilterRange: $changeFilterRange,
-                showsOnlyChangedKeywords: $showsOnlyChangedKeywords,
-                resetFilters: resetFilters
-            )
+            AppDetailFilterPopover(state: $state)
         }
-    }
-
-    private func toggleFilters() {
-        isShowingFilters.toggle()
-    }
-
-    private var hasActiveFilters: Bool {
-        selectedPlatformFilter != .all
-            || !MetricFilterRange.popularity.isDefault(popularityFilterRange)
-            || !MetricFilterRange.difficulty.isDefault(difficultyFilterRange)
-            || !MetricFilterRange.position.isDefault(positionFilterRange)
-            || !MetricFilterRange.change.isDefault(changeFilterRange)
-            || showsOnlyChangedKeywords
     }
 }
 
 private struct AppDetailFilterPopover: View {
-    @Binding var selectedPlatformFilter: PlatformFilter
-    @Binding var popularityFilterRange: ClosedRange<Double>
-    @Binding var difficultyFilterRange: ClosedRange<Double>
-    @Binding var positionFilterRange: ClosedRange<Double>
-    @Binding var changeFilterRange: ClosedRange<Double>
-    @Binding var showsOnlyChangedKeywords: Bool
-
-    let resetFilters: () -> Void
+    @Binding var state: KeywordWorkspaceState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Filters")
                 .font(.headline)
 
-            Picker("Device", selection: $selectedPlatformFilter) {
+            Picker("Device", selection: $state.selectedPlatformFilter) {
                 ForEach(PlatformFilter.allCases) { filter in
                     Label(filter.title, systemImage: filter.systemImage)
                         .tag(filter)
@@ -295,21 +253,21 @@ private struct AppDetailFilterPopover: View {
             .pickerStyle(.menu)
 
             Divider()
-            FilterRangeSlider(range: $popularityFilterRange, configuration: .popularity)
+            FilterRangeSlider(range: $state.popularityFilterRange, configuration: .popularity)
             Divider()
-            FilterRangeSlider(range: $difficultyFilterRange, configuration: .difficulty)
+            FilterRangeSlider(range: $state.difficultyFilterRange, configuration: .difficulty)
             Divider()
-            FilterRangeSlider(range: $positionFilterRange, configuration: .position)
+            FilterRangeSlider(range: $state.positionFilterRange, configuration: .position)
             Divider()
-            Toggle("Changed only", isOn: $showsOnlyChangedKeywords)
+            Toggle("Changed only", isOn: $state.showsOnlyChangedKeywords)
                 .toggleStyle(.checkbox)
             Divider()
-            FilterRangeSlider(range: $changeFilterRange, configuration: .change)
+            FilterRangeSlider(range: $state.changeFilterRange, configuration: .change)
             Divider()
 
             HStack {
                 Spacer()
-                Button("Reset", action: resetFilters)
+                Button("Reset") { state.resetFilters() }
                     .controlSize(.small)
                 Spacer()
             }
@@ -320,28 +278,28 @@ private struct AppDetailFilterPopover: View {
 }
 
 private struct AppDetailStorefrontPickerPopover: View {
-    @Environment(\.modelContext) private var modelContext
+    let workspace: KeywordWorkspaceModel
+    let options: AppDetailOptions
+    @Binding var searchText: String
+    @Binding var isPresented: Bool
 
-    @Binding var selectedStorefrontFilter: StorefrontFilter
-    @Binding var isShowingStorefrontPicker: Bool
-    @Binding var storefrontSearchText: String
-
-    let trackedAppStoreID: Int64
-
-    private var filteredStorefrontOptions: [StorefrontPickerOption] {
-        let normalizedSearch = storefrontSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return storefrontPickerOptions.filter { option in
-            guard !normalizedSearch.isEmpty else { return true }
-            return option.title.localizedCaseInsensitiveContains(normalizedSearch)
-                || option.code.localizedCaseInsensitiveContains(normalizedSearch)
-        }
+    var body: some View {
+        AppDetailStorefrontPickerList(
+            storefronts: StorefrontPickerOption.all(countingKeywordsIn: workspace.rows ?? []),
+            options: options,
+            searchText: $searchText,
+            isPresented: $isPresented
+        )
+        .padding(10)
+        .frame(width: 420, height: 520)
     }
+}
 
-    private var storefrontPickerOptions: [StorefrontPickerOption] {
-        let tracks = trackedKeywords()
-        let keywordCounts = Dictionary(grouping: tracks, by: \.storefront)
-            .mapValues(\.count)
-        let options = storefrontDefinitions.map { storefront in
+private extension StorefrontPickerOption {
+    /// The countries with the most keywords come first.
+    static func all(countingKeywordsIn rows: [KeywordWorkspaceRow]) -> [StorefrontPickerOption] {
+        let keywordCounts = rows.reduce(into: [:]) { $0[$1.track.storefront, default: 0] += 1 }
+        let options = StorefrontCatalog.definitions.map { storefront in
             StorefrontPickerOption(
                 filter: .storefront(code: storefront.code, title: storefront.title),
                 code: storefront.code,
@@ -350,63 +308,48 @@ private struct AppDetailStorefrontPickerPopover: View {
                 keywordCount: keywordCounts[storefront.code, default: 0]
             )
         }
-
-        return [
-            StorefrontPickerOption(
-                filter: .all,
-                code: "all",
-                icon: "🌎",
-                title: "All",
-                keywordCount: tracks.count
-            )
-        ] + options.sorted {
-            let leftCount = $0.keywordCount
-            let rightCount = $1.keywordCount
-            if leftCount == rightCount {
+        let all = StorefrontPickerOption(filter: .all, code: "all", icon: "🌎", title: "All", keywordCount: rows.count)
+        return [all] + options.sorted {
+            if $0.keywordCount == $1.keywordCount {
                 return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
             }
-            return leftCount > rightCount
+            return $0.keywordCount > $1.keywordCount
         }
     }
+}
 
-    private func trackedKeywords() -> [TrackedAppKeyword] {
-        let appStoreID = trackedAppStoreID
-        let descriptor = FetchDescriptor<TrackedAppKeyword>(
-            predicate: #Predicate { track in
-                track.appStoreID == appStoreID
-            },
-            sortBy: [
-                SortDescriptor(\TrackedAppKeyword.term, order: .forward),
-                SortDescriptor(\TrackedAppKeyword.storefront, order: .forward),
-                SortDescriptor(\TrackedAppKeyword.platformRaw, order: .forward)
-            ]
-        )
-        return (try? modelContext.fetch(descriptor)) ?? []
-    }
+/// Searches the countries without counting and sorting them again.
+private struct AppDetailStorefrontPickerList: View {
+    let storefronts: [StorefrontPickerOption]
+    let options: AppDetailOptions
+    @Binding var searchText: String
+    @Binding var isPresented: Bool
 
-    private var storefrontDefinitions: [StorefrontDefinition] {
-        ((try? StorefrontCatalog().bundledStorefronts()) ?? []).map {
-            StorefrontDefinition(
-                code: $0.code.lowercased(),
-                name: $0.name,
-                flagEmoji: $0.flagEmoji,
-                title: "\($0.flagEmoji) \($0.name)"
-            )
+    private var filteredStorefronts: [StorefrontPickerOption] {
+        let search = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !search.isEmpty else { return storefronts }
+        return storefronts.filter {
+            $0.title.localizedCaseInsensitiveContains(search) || $0.code.localizedCaseInsensitiveContains(search)
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            AppDetailStorefrontSearchField(storefrontSearchText: $storefrontSearchText)
-            AppDetailStorefrontOptionList(
-                selectedStorefrontFilter: $selectedStorefrontFilter,
-                isShowingStorefrontPicker: $isShowingStorefrontPicker,
-                storefrontSearchText: $storefrontSearchText,
-                options: filteredStorefrontOptions
-            )
+            AppDetailStorefrontSearchField(storefrontSearchText: $searchText)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(filteredStorefronts) { storefront in
+                        AppDetailStorefrontOptionRow(
+                            option: storefront, isSelected: storefront.filter == options.storefront
+                        ) {
+                            options.storefront = storefront.filter
+                            isPresented = false
+                            searchText = ""
+                        }
+                    }
+                }
+            }
         }
-        .padding(10)
-        .frame(width: 420, height: 520)
     }
 }
 
@@ -438,72 +381,43 @@ private struct AppDetailStorefrontSearchField: View {
     }
 }
 
-private struct AppDetailStorefrontOptionList: View {
-    @Binding var selectedStorefrontFilter: StorefrontFilter
-    @Binding var isShowingStorefrontPicker: Bool
-    @Binding var storefrontSearchText: String
-
-    let options: [StorefrontPickerOption]
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(options) { option in
-                    AppDetailStorefrontOptionButton(
-                        option: option,
-                        isSelected: option.filter == selectedStorefrontFilter,
-                        selectOption: selectOption
-                    )
-                    Divider()
-                        .padding(.leading, 54)
-                }
-            }
-        }
-    }
-
-    private func selectOption(_ option: StorefrontPickerOption) {
-        selectedStorefrontFilter = option.filter
-        isShowingStorefrontPicker = false
-        storefrontSearchText = ""
-    }
-}
-
-private struct AppDetailStorefrontOptionButton: View {
+private struct AppDetailStorefrontOptionRow: View {
     let option: StorefrontPickerOption
     let isSelected: Bool
-    let selectOption: (StorefrontPickerOption) -> Void
+    let select: () -> Void
 
     var body: some View {
-        Button(action: selectCurrentOption) {
-            HStack(spacing: 12) {
-                Text(option.icon)
-                    .font(.title2)
-                    .frame(width: 28)
+        VStack(spacing: 0) {
+            Button(action: select) {
+                HStack(spacing: 12) {
+                    Text(option.icon)
+                        .font(.title2)
+                        .frame(width: 28)
 
-                Text(option.title)
-                    .font(.title3.weight(.medium))
+                    Text(option.title)
+                        .font(.title3.weight(.medium))
 
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.accentColor)
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+
+                    Spacer()
+
+                    Text(option.keywordCount.formatted())
+                        .font(.title3.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-
-                Spacer()
-
-                Text(option.keywordCount.formatted())
-                    .font(.title3.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
             }
-            .contentShape(Rectangle())
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
-        }
-        .buttonStyle(.plain)
-    }
+            .buttonStyle(.plain)
 
-    private func selectCurrentOption() {
-        selectOption(option)
+            Divider()
+                .padding(.leading, 54)
+        }
     }
 }
 

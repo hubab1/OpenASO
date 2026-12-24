@@ -10,6 +10,8 @@ final class KeywordMetricsService: Sendable {
     @MainActor private let webSessionStore: AppleAdsWebSessionStore
     private let freshnessFetchObserver: @Sendable (_ queryKeyCount: Int) -> Void
     private let bulkFreshnessFetchHook: @Sendable () throws -> Void
+    private static let persistenceBatchSize = 50
+
     private let metricsTTL: TimeInterval = 60 * 60 * 24 * 7
 
     @MainActor
@@ -562,8 +564,7 @@ final class KeywordMetricsService: Sendable {
     func refreshMetricsBatch(
         for trackIdentityKeys: [String],
         using modelStore: BackgroundModelStore,
-        progress: (@Sendable (_ completed: Int, _ total: Int, _ failureCount: Int) async -> Void)? = nil,
-        didPersist: (@Sendable (KeywordMetricsPersistenceUpdate) async -> Void)? = nil
+        progress: (@Sendable (_ completed: Int, _ total: Int, _ failureCount: Int) async -> Void)? = nil
     ) async throws -> KeywordMetricsRefreshBatchResult {
         try Task.checkCancellation()
         guard !trackIdentityKeys.isEmpty else { return .empty }
@@ -644,7 +645,6 @@ final class KeywordMetricsService: Sendable {
                     )
                 )
                 completedCount += 1
-                await didPersist?(candidate.persistenceUpdate)
                 await progress?(completedCount, totalCount, failureCount)
                 try Task.checkCancellation()
                 continue
@@ -666,53 +666,51 @@ final class KeywordMetricsService: Sendable {
             try Task.checkCancellation()
             let storefrontTracks = group.tracks
             let storefrontCode = storefrontTracks.first?.storefront ?? "US"
-            let resolution: AppleAdsPopularityResolution
+            let payloads: [KeywordMetricsPayload]
             do {
-                resolution = try await fetchPopularityScores(
+                let resolution = try await fetchPopularityScores(
                     for: storefrontTracks.map(\.term),
                     countryOrRegion: storefrontCode,
                     credentials: credentials,
                     asOf: Date()
                 )
+                payloads = storefrontTracks.map { candidate in
+                    Self.makeAppleAdsMetrics(popularityResult: Self.popularityResult(
+                        forNormalizedTerm: AppleAdsSearchTermPopularity.normalized(candidate.term),
+                        resolution: resolution
+                    ))
+                }
             } catch {
                 try Task.checkCancellation()
                 if Self.isCancellation(error) {
                     throw error
                 }
-                for candidate in storefrontTracks {
-                    try Task.checkCancellation()
-                    let outcome = try await persistMetricsPayload(
-                        Self.makeAppleAdsMetrics(popularityResult: .failure(OpenASOError.map(error).localizedDescription)),
-                        for: candidate,
-                        using: modelStore
-                    )
+                let failure = Self.makeAppleAdsMetrics(
+                    popularityResult: .failure(OpenASOError.map(error).localizedDescription)
+                )
+                payloads = storefrontTracks.map { _ in failure }
+            }
+
+            for batch in Array(zip(storefrontTracks, payloads)).batches(of: Self.persistenceBatchSize) {
+                try Task.checkCancellation()
+                let storedOutcomes = try await modelStore.write { modelContext in
+                    try batch.map { candidate, payload in
+                        try Self.applyMetricsPayload(
+                            payload,
+                            forTrackIdentityKeys: candidate.trackIdentityKeys,
+                            preferredTrackIdentityKey: candidate.trackIdentityKey,
+                            fallbackTrackID: candidate.trackID,
+                            in: modelContext
+                        )
+                    }
+                }
+                for outcome in storedOutcomes {
                     outcomes.append(outcome)
                     if outcome.disposition == .failed { failureCount += 1 }
                     completedCount += 1
-                    await didPersist?(candidate.persistenceUpdate)
                     await progress?(completedCount, totalCount, failureCount)
                     try Task.checkCancellation()
                 }
-                continue
-            }
-
-            for candidate in storefrontTracks {
-                try Task.checkCancellation()
-                let result = Self.popularityResult(
-                    forNormalizedTerm: AppleAdsSearchTermPopularity.normalized(candidate.term),
-                    resolution: resolution
-                )
-                let outcome = try await persistMetricsPayload(
-                    Self.makeAppleAdsMetrics(popularityResult: result),
-                    for: candidate,
-                    using: modelStore
-                )
-                outcomes.append(outcome)
-                if outcome.disposition == .failed { failureCount += 1 }
-                completedCount += 1
-                await didPersist?(candidate.persistenceUpdate)
-                await progress?(completedCount, totalCount, failureCount)
-                try Task.checkCancellation()
             }
         }
 
@@ -725,16 +723,14 @@ final class KeywordMetricsService: Sendable {
         popularityContextAppStoreID: Int64?,
         webSession: AppleAdsWebSession?,
         using modelStore: BackgroundModelStore,
-        progress: (@Sendable (_ completed: Int, _ total: Int, _ failureCount: Int) async -> Void)? = nil,
-        didPersist: (@Sendable (KeywordMetricsPersistenceUpdate) async -> Void)? = nil
+        progress: (@Sendable (_ completed: Int, _ total: Int, _ failureCount: Int) async -> Void)? = nil
     ) async throws -> KeywordMetricsRefreshBatchResult {
         _ = popularityContextAppStoreID
         _ = webSession
         return try await refreshMetricsBatch(
             for: trackIdentityKeys,
             using: modelStore,
-            progress: progress,
-            didPersist: didPersist
+            progress: progress
         )
     }
 
@@ -834,22 +830,6 @@ final class KeywordMetricsService: Sendable {
                 trackIdentityKeys: refreshIdentityKeys.sorted(),
                 refreshQueryCount: refreshQueryCount,
                 clearedStatusCount: clearedStatusCount
-            )
-        }
-    }
-
-    private func persistMetricsPayload(
-        _ payload: KeywordMetricsPayload,
-        for candidate: KeywordMetricsRefreshCandidate,
-        using modelStore: BackgroundModelStore
-    ) async throws -> KeywordMetricsRefreshOutcome {
-        try await modelStore.write { modelContext in
-            try Self.applyMetricsPayload(
-                payload,
-                forTrackIdentityKeys: candidate.trackIdentityKeys,
-                preferredTrackIdentityKey: candidate.trackIdentityKey,
-                fallbackTrackID: candidate.trackID,
-                in: modelContext
             )
         }
     }
@@ -1326,10 +1306,6 @@ struct KeywordMetricsRefreshOutcome: Sendable {
     }
 }
 
-struct KeywordMetricsPersistenceUpdate: Equatable, Sendable {
-    let trackIdentityKeys: [String]
-}
-
 enum KeywordMetricsBatchErrorCode: String, Equatable, Sendable {
     case appleAdsSessionExpired = "apple_ads_session_expired"
 }
@@ -1377,10 +1353,6 @@ private struct KeywordMetricsRefreshCandidate: Sendable {
     let term: String
     let storefront: String
     let shouldRefresh: Bool
-
-    var persistenceUpdate: KeywordMetricsPersistenceUpdate {
-        KeywordMetricsPersistenceUpdate(trackIdentityKeys: trackIdentityKeys)
-    }
 }
 
 private struct KeywordMetricsTrackGroup {

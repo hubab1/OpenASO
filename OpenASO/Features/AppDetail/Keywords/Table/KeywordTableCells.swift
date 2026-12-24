@@ -140,6 +140,8 @@ struct KeywordPopularityCell: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The table reuses its cells for other keywords.
+        .onChange(of: row.id) { isShowingIndicatorPopover = false }
     }
 
     private var indicatorState: KeywordPopularityIndicatorState {
@@ -289,6 +291,8 @@ struct AppsInRankingCell: View {
 /// One drawing surface per row keeps scrolling independent of the number of
 /// image views, animations and clipping layers in the ranking.
 private struct RankingIconStrip: View {
+    private static let iconSize: CGFloat = 24
+
     let apps: [KeywordRankingAppSummary]
     let trackedAppStoreID: Int64
     let storefront: String
@@ -297,23 +301,27 @@ private struct RankingIconStrip: View {
     let appIconStore: AppIconStore
 
     @Environment(\.displayScale) private var displayScale
-    @State private var images: [Int64: CGImage] = [:]
+    /// Icons that were not in memory yet when the row appeared.
+    @State private var loadedIcons: [Int64: CGImage] = [:]
 
-    private struct Request: Equatable {
-        let apps: [KeywordRankingAppSummary]
+    private struct LoadID: Equatable {
+        let appStoreIDs: [Int64]
         let storefront: String
         let scale: CGFloat
+        let isMissingIcons: Bool
     }
 
     var body: some View {
+        let icons = apps.map { cachedIcon(of: $0) ?? loadedIcons[$0.appStoreID] }
+
         Canvas { context, _ in
             for (index, app) in apps.enumerated() {
-                let rect = CGRect(x: 2 + CGFloat(index) * 29, y: 2, width: 24, height: 24)
+                let rect = CGRect(x: 2 + CGFloat(index) * 29, y: 2, width: Self.iconSize, height: Self.iconSize)
                 let shape = Path(roundedRect: rect, cornerRadius: 6, style: .continuous)
-                if let image = images[app.appStoreID] {
+                if let icon = icons[index] {
                     var clipped = context
                     clipped.clip(to: shape)
-                    clipped.draw(Image(decorative: image, scale: displayScale), in: rect)
+                    clipped.draw(Image(decorative: icon, scale: displayScale), in: rect)
                 } else {
                     context.fill(shape, with: .color(.secondary.opacity(0.12)))
                 }
@@ -324,13 +332,31 @@ private struct RankingIconStrip: View {
         }
         .frame(width: CGFloat(apps.count) * 29 - 1, height: 28)
         .accessibilityLabel(apps.map(\.name).joined(separator: ", "))
-        .task(id: Request(apps: apps, storefront: storefront, scale: displayScale)) {
-            images = [:]
-            await loadIcons()
+        .task(id: LoadID(
+            appStoreIDs: apps.map(\.appStoreID),
+            storefront: storefront,
+            scale: displayScale,
+            isMissingIcons: icons.contains(nil)
+        )) {
+            await loadMissingIcons()
         }
     }
 
-    private func loadIcons() async {
+    private func cachedIcon(of app: KeywordRankingAppSummary) -> CGImage? {
+        appIconStore.cachedImage(
+            for: app.appStoreID, iconURLString: app.iconURLString, pointSize: Self.iconSize, displayScale: displayScale
+        )
+    }
+
+    private func loadMissingIcons() async {
+        let missingApps = apps.filter { cachedIcon(of: $0) == nil && loadedIcons[$0.appStoreID] == nil }
+        guard !missingApps.isEmpty else { return }
+        // The row showed other apps before.
+        let appStoreIDs = Set(apps.map(\.appStoreID))
+        if !loadedIcons.keys.allSatisfy(appStoreIDs.contains) {
+            loadedIcons = loadedIcons.filter { appStoreIDs.contains($0.key) }
+        }
+
         let scale = displayScale
         let resolveURL: @MainActor @Sendable (Int64) async -> String? = { id in
             try? await appCatalogService.storeApp(
@@ -338,7 +364,7 @@ private struct RankingIconStrip: View {
             )?.iconURLString
         }
         await withTaskGroup(of: (Int64, CGImage?).self) { group in
-            for app in apps {
+            for app in missingApps {
                 group.addTask { [appIconStore] in
                     let id = app.appStoreID
                     guard !Task.isCancelled else { return (id, nil) }
@@ -349,16 +375,16 @@ private struct RankingIconStrip: View {
                         url = await resolveURL(id)
                     }
                     guard let url, !Task.isCancelled else { return (id, nil) }
-                    let image = try? await appIconStore.image(
-                        for: id, iconURLString: url, pointSize: 24, displayScale: scale
+                    let icon = try? await appIconStore.image(
+                        for: id, iconURLString: url, pointSize: Self.iconSize, displayScale: scale
                     )
-                    return (id, image)
+                    return (id, icon)
                 }
             }
             // A network miss must not hold back icons that were already cached.
-            for await (id, image) in group {
+            for await (id, icon) in group {
                 guard !Task.isCancelled else { return }
-                if let image { images[id] = image }
+                if let icon { loadedIcons[id] = icon }
             }
         }
     }

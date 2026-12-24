@@ -540,6 +540,18 @@ struct OpenASOMCPServerTests {
     }
 
     @Test
+    func repliesHoldTheSameValuesAsTheirJSON() throws {
+        let json = Data(#"""
+        {"null": null, "yes": true, "no": false, "zero": 0, "one": 1, "negative": -7, "whole": 3.0, "part": 0.5, "small": 1.5e-7,
+         "large": 9007199254740993, "larger": 18446744073709551615, "text": "Wörter \"mit\" 🙂", "digits": "12",
+         "empty": {}, "list": [1, [true, null, 1.0], {"a": "b"}, []]}
+        """#.utf8)
+
+        #expect(try MCP.Value(json: json) == JSONDecoder().decode(MCP.Value.self, from: json))
+        #expect(try MCP.Value(json: Data("true".utf8)) == .bool(true))
+    }
+
+    @Test
     func controllerReportsInvalidConfiguredPort() async throws {
         let context = try ServerTestContext()
         let controller = OpenASOMCPServerController(portProvider: { 0 }) {
@@ -991,19 +1003,18 @@ private struct ServerTestContext {
         snapshotCrawl.observationKey = RankingCrawlRecord.makeTrackedRecoveryObservationKey(
             snapshotKey: newerSnapshot.snapshotKey
         )
-        let newerResult = makeRankingFact(
+        try addRankedApp(
             position: 1,
             appStoreID: 321,
             bundleID: "com.example.321",
             name: "Ranked App",
             sellerName: "Example Seller",
-            observation: snapshotCrawl,
+            to: snapshotCrawl,
             in: modelContext
         )
         track.snapshots.append(newerSnapshot)
         modelContext.insert(newerSnapshot)
         modelContext.insert(snapshotCrawl)
-        modelContext.insert(newerResult)
         modelContext.insert(TrackedRankingCrawlLink(
             snapshotKey: newerSnapshot.snapshotKey,
             crawl: snapshotCrawl
@@ -1028,29 +1039,27 @@ private struct ServerTestContext {
             resultCount: 1,
             query: query
         )
-        let crawlItem = makeRankingFact(
+        try addRankedApp(
             position: 1,
             appStoreID: 456,
             bundleID: "com.example.456",
             name: "Crawl App",
             sellerName: "Example Seller",
-            observation: crawl,
+            to: crawl,
             in: modelContext
         )
         modelContext.insert(crawl)
-        modelContext.insert(crawlItem)
 
-        let rating = AppDailyRating(
+        let rating = RatingHistoryRecord(AppDailyRating(
             appStoreID: appStoreID,
             storefront: "us",
             ratingCount: 42,
             averageRating: 4.5,
             ratingDate: "2026-05-06",
             observedAt: ISO8601DateFormatter().date(from: "2026-05-06T12:00:00Z")!,
-            source: .appStorePage,
-            storeApp: trackedApp.storeApp
-        )
-        modelContext.insert(rating)
+            source: .appStorePage
+        ))
+        try insertRatings([rating], in: modelContext)
         try modelContext.save()
 
         return ServerHistoryFixtures(

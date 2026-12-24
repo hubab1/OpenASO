@@ -173,10 +173,19 @@ final class AppStorefrontRatingService: Sendable {
         for storeApp: StoreApp,
         in modelContext: ModelContext
     ) throws {
-        if let result = outcome.result {
-            try RatingHistoryStore.ingest([.init(result)],
-                storeApps: [storeApp.appStoreID: storeApp], in: modelContext)
-        }
+        try persist([outcome], for: storeApp, in: modelContext)
+    }
+
+    /// Stores the ratings of all countries with one set of lookups.
+    func persist(
+        _ outcomes: [AppStorefrontRatingRefreshOutcome],
+        for storeApp: StoreApp,
+        in modelContext: ModelContext
+    ) throws {
+        try RatingHistoryStore.ingest(
+            outcomes.compactMap { $0.result.map { .init($0) } },
+            storeApps: [storeApp.appStoreID: storeApp], in: modelContext
+        )
     }
 
     func fetchRatings(appStoreID: Int64, storefront: String) async throws -> AppStorefrontRatingResult {

@@ -1,0 +1,243 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import OpenASO
+
+struct KeywordCSVExportTests {
+    private let modelContext: ModelContext
+    private let app = makeTrackedApp(1, name: "Budget, Pro")
+    private let now = Date.now
+
+    init() throws {
+        modelContext = ModelContext(try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true))
+        modelContext.insert(app)
+    }
+
+    @Test
+    func keywordsHaveTheirLatestRankAndMetrics() throws {
+        let budget = try insertKeyword("budget", of: app, in: modelContext)
+        budget.notes = "main"
+        try insertRanks([12, 9, 4], of: budget)
+        try insertMetrics(of: budget, popularity: 60, difficulty: nil)
+        try insertRanks([5, nil], of: insertKeyword("savings", storefront: "de", of: app, in: modelContext))
+        try insertKeyword("budget", platform: .ipad, of: app, in: modelContext)
+
+        var state = KeywordWorkspaceState()
+        let rows = try TrackedKeywordCSVFormat.decode(try export(state: state).keywords(in: modelContext))
+        #expect(rows.map(\.keyword) == ["budget", "budget", "savings"])
+        #expect(rows.map(\.platform) == ["ipad", "iphone", "iphone"])
+        #expect(rows.map(\.ranking) == ["1000", "4", "1000"])
+        #expect(rows.map(\.change) == ["0", "5", "0"])
+        #expect(rows.map(\.popularity) == ["", "60", ""])
+        #expect(rows.map(\.difficulty) == ["", "", ""])
+        #expect(rows.map(\.appsInRanking) == ["0", "200", "200"])
+        #expect(rows.map(\.note) == ["", "main", ""])
+        #expect(rows.map(\.appName) == Array(repeating: "Budget, Pro", count: 3))
+        #expect(rows[2].storeDomain == "de")
+        #expect(rows[2].store.contains("Germany"))
+        #expect(rows[0].lastUpdate.isEmpty)
+        #expect(!rows[1].lastUpdate.isEmpty)
+
+        state.selectedPlatformFilter = .platform(.ipad)
+        #expect(try TrackedKeywordCSVFormat.decode(try export(state: state).keywords(in: modelContext)).count == 1)
+    }
+
+    @Test
+    func historyHasEveryDayOfThePeriodOldestFirst() throws {
+        try insertRanks([30, 20, nil, 25], of: insertKeyword("budget", of: app, in: modelContext))
+        // Without a second search there is no history.
+        try insertRanks([3], of: insertKeyword("new", of: app, in: modelContext))
+
+        let rows = try historyRows(export().rankingHistory(in: modelContext))
+        #expect(rows.map(\.["Ranking"]) == ["30", "20", "1000", "25"])
+        #expect(rows.map(\.["Change"]) == ["0", "+10", "0", "0"])
+        #expect(rows.map(\.["Period Change"]) == ["0", "+10", "0", "+5"])
+    }
+
+    @Test
+    func historyFollowsTheFiltersOfThePage() throws {
+        let budget = try insertKeyword("budget", of: app, in: modelContext)
+        try insertRanks([30, 20], of: budget)
+        try insertMetrics(of: budget, popularity: 60, difficulty: 30)
+        try insertRanks([8, 8], of: insertKeyword("savings", of: app, in: modelContext))
+        try insertRanks([40, 50], of: insertKeyword("budget", storefront: "de", of: app, in: modelContext))
+        let old = try insertKeyword("old", of: app, in: modelContext)
+        try insertRanks([4, 2], of: old, latest: now.addingTimeInterval(-60 * 86_400))
+
+        func keywords(
+            _ storefront: StorefrontFilter = .all, search: String = "", _ change: (inout KeywordWorkspaceState) -> Void = { _ in }
+        ) throws -> [String] {
+            var state = KeywordWorkspaceState()
+            state.selectedDateRange = .last30Days
+            change(&state)
+            let csv = try export(storefront: storefront, search: search, state: state).rankingHistory(in: modelContext)
+            var names = historyRows(csv).map { "\($0["Keyword"] ?? "") \($0["Store Domain"] ?? "")" }
+            names = names.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
+            return names
+        }
+        #expect(try keywords() == ["budget de", "budget us", "savings us"])
+        #expect(try keywords(.storefront(code: "de", title: "Germany")) == ["budget de"])
+        #expect(try keywords(search: " SAV ") == ["savings us"])
+        #expect(try keywords { $0.selectedDateRange = .allTime } == ["budget de", "budget us", "old us", "savings us"])
+        #expect(try keywords { $0.showsOnlyChangedKeywords = true } == ["budget de", "budget us"])
+        #expect(try keywords { $0.popularityFilterRange = 50...100 } == ["budget us"])
+        #expect(try keywords { $0.positionFilterRange = 1...10 } == ["savings us"])
+        #expect(try keywords { $0.selectedPlatformFilter = .platform(.mac) }.isEmpty)
+    }
+
+    // MARK: - Helpers
+
+    private func export(
+        storefront: StorefrontFilter = .all, search: String = "", state: KeywordWorkspaceState = .init()
+    ) -> KeywordCSVExport {
+        KeywordCSVExport(
+            appStoreID: 1, appName: "Budget, Pro", storefront: storefront, searchText: search, state: state
+        )
+    }
+
+    /// One search a day, the last one at `latest`.
+    private func insertRanks(_ ranks: [Int?], of track: TrackedAppKeyword, latest: Date? = nil) throws {
+        for (index, rank) in ranks.enumerated() {
+            modelContext.insert(TrackedKeywordDailyRanking(
+                rank: rank,
+                searchedAt: (latest ?? now).addingTimeInterval(TimeInterval(index + 1 - ranks.count) * 86_400),
+                source: .appStoreWeb,
+                resultCount: 200,
+                keywordTrack: track
+            ))
+        }
+    }
+
+    private func insertMetrics(of track: TrackedAppKeyword, popularity: Int?, difficulty: Int?) throws {
+        modelContext.insert(KeywordDailyMetric(
+            queryKey: track.queryKey, keyword: track.term, storefront: track.storefront, platform: track.platform,
+            popularityScore: popularity, difficultyScore: difficulty, source: .appleAdsPopularity
+        ))
+    }
+
+    private func historyRows(_ csv: String) -> [[String: String]] {
+        let table = CSVTable.parse(csv)
+        guard let headers = table.first else { return [] }
+        return table.dropFirst().map { Dictionary(zip(headers, $0)) { first, _ in first } }
+    }
+}
+
+struct KeywordCSVImportTests {
+    private let modelContext: ModelContext
+    private let app = makeTrackedApp(1, name: "Old Name")
+
+    init() throws {
+        modelContext = ModelContext(try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true))
+        modelContext.insert(app)
+        try insertKeyword("budget", of: app, in: modelContext)
+        try modelContext.save()
+    }
+
+    @Test
+    func importCountsWhatItAddsAndSkips() throws {
+        let result = try importCSV("""
+        App Name,App Id,Platform,Keyword,Store Domain,Note,Last Update,Ranking,Popularity,Difficulty,Apps in Ranking
+        ,,iphone,budget,us,,,,,,
+        ,,,Savings,US,first,2026-05-04 10:00:00 +0000,7,55,20,180
+        ,,iphone,savings,us,second,,,,,
+        ,,ipad,savings,us,,2026-05-04 10:00:00 +0000,1000,,,
+        ,abc,iphone,broken,us,,,,,,
+        New App,42,mac,photo,de,,,,,,
+        New App,42,mac,photos,de,,,,,,
+        """)
+
+        #expect(result.summary.insertedCount == 4)
+        #expect(result.summary.skippedExistingCount == 1)
+        #expect(result.summary.skippedDuplicateCount == 1)
+        #expect(result.summary.skippedInvalidCount == 1)
+        #expect(result.summary.createdAppCount == 1)
+        #expect(result.summary.importedAppIDs == [1, 42])
+        #expect(result.createdAppPlatforms == [.mac])
+        #expect(result.addedKeywords.map(\.app.appStoreID) == [1, 42])
+        #expect(result.addedKeywords.map(\.app.name) == ["Old Name", "New App"])
+        #expect(result.addedKeywords.map(\.identityKeys.count) == [2, 2])
+
+        let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>())
+        let savings = try #require(tracks.first { $0.term.lowercased() == "savings" && $0.platform == .iphone })
+        #expect(savings.notes == "first")
+        #expect(savings.rankingAppCount == 180)
+        #expect(savings.lastRefreshAt != nil)
+
+        let ranks = try modelContext.fetch(FetchDescriptor<TrackedKeywordDailyRanking>())
+        #expect(ranks.first { $0.trackIdentityKey == savings.identityKey }?.rank == 7)
+        // 1000 stands for "not among the results".
+        #expect(ranks.count == 2)
+        #expect(ranks.count { $0.rank == nil } == 1)
+
+        let metrics = try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>())
+        #expect(metrics.map(\.popularityScore) == [55])
+        #expect(metrics.map(\.difficultyScore) == [20])
+        #expect(metrics.first?.updatedAt == .distantPast)
+    }
+
+    @Test
+    func newAppsGoToTheEndOfTheSidebarAndTheLastNameWins() throws {
+        app.sidebarSortOrder = 4
+        let result = try importCSV("""
+        App Name,App Id,Keyword,Store Domain
+        First,42,photo,us
+        Second,42,photos,us
+        New Name,1,savings,us
+        ,43,video,us
+        """)
+
+        let apps = try modelContext.fetch(FetchDescriptor<TrackedApp>(sortBy: [SortDescriptor(\.sidebarSortOrder)]))
+        #expect(apps.map(\.appStoreID) == [1, 42, 43])
+        #expect(apps.map(\.sidebarSortOrder) == [4, 5, 6])
+        #expect(apps.map(\.name) == ["New Name", "Second", "App ID 43"])
+        #expect(result.createdAppPlatforms == [.iphone, .iphone])
+    }
+
+    @Test
+    func anImportOfKnownKeywordsChangesNothing() throws {
+        let result = try importCSV("App Name,Keyword,Store Domain\nOther Name,budget,us\n")
+        #expect(result.summary.insertedCount == 0)
+        #expect(result.summary.skippedExistingCount == 1)
+        #expect(result.addedKeywords.isEmpty)
+        #expect(app.name == "Old Name")
+        #expect(!modelContext.hasChanges)
+    }
+
+    @Test
+    func anExportCanBeImportedAgain() throws {
+        let track = try #require(try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>()).first)
+        track.notes = "a note, with a comma"
+        modelContext.insert(TrackedKeywordDailyRanking(
+            rank: 5, searchedAt: .now, source: .appStoreWeb, resultCount: 150, keywordTrack: track
+        ))
+        let csv = try KeywordCSVExport(
+            appStoreID: 1, appName: app.name, storefront: .all, searchText: "", state: .init()
+        ).keywords(in: modelContext)
+
+        let copy = ModelContext(try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true))
+        let result = try importCSV(csv, into: copy)
+        #expect(result.summary.insertedCount == 1)
+        #expect(result.summary.createdAppCount == 1)
+        let imported = try #require(try copy.fetch(FetchDescriptor<TrackedAppKeyword>()).first)
+        #expect(imported.identityKey == track.identityKey)
+        #expect(imported.notes == track.notes)
+        #expect(try copy.fetch(FetchDescriptor<TrackedKeywordDailyRanking>()).map(\.rank) == [5])
+    }
+
+    private func importCSV(_ csv: String, into modelContext: ModelContext? = nil) throws -> KeywordCSVImport.Result {
+        let modelContext = modelContext ?? self.modelContext
+        let result = try KeywordCSVImport(
+            appStoreID: 1, platform: .iphone, appCatalogService: AppCatalogService(appResolver: NoResolver())
+        ).add(TrackedKeywordCSVFormat.decode(csv), in: modelContext)
+        if modelContext.hasChanges { try modelContext.save() }
+        return result
+    }
+}
+
+private struct NoResolver: AppResolver {
+    func resolve(appStoreID: Int64, storefrontCode: String) async throws -> ResolvedApp {
+        throw OpenASOError.appNotFound
+    }
+
+    func searchApps(named query: String, storefrontCode: String, limit: Int) async throws -> [ResolvedApp] { [] }
+}

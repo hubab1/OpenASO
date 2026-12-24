@@ -234,13 +234,13 @@ struct KeywordResearchPersistenceTests {
             resultCount: 1,
             query: query
         )
-        let crawlItem = makeRankingFact(
+        try addRankedApp(
             position: 1,
             appStoreID: 320_000_001,
             bundleID: "com.example.shared",
             name: "Shared Result",
             sellerName: "Example",
-            observation: crawl,
+            to: crawl,
             in: context
         )
         let calculationID = UUID(uuidString: "32000000-0000-4000-8000-000000000210")!
@@ -283,9 +283,9 @@ struct KeywordResearchPersistenceTests {
             queryKey: query.queryKey,
             calculationID: calculationID,
             position: 1,
-            appStoreID: crawlItem.appStoreID,
-            title: crawlItem.name,
-            subtitle: crawlItem.subtitle,
+            appStoreID: 320_000_001,
+            title: "Shared Result",
+            subtitle: nil,
             ratingCount: 1_000,
             ratingAuthorityScore: 70,
             titleTokenCoveragePercentage: 100,
@@ -305,7 +305,6 @@ struct KeywordResearchPersistenceTests {
         context.insert(query)
         context.insert(metrics)
         context.insert(crawl)
-        context.insert(crawlItem)
         context.insert(difficulty)
         context.insert(evidence)
         context.insert(project)
@@ -320,7 +319,7 @@ struct KeywordResearchPersistenceTests {
         #expect(try context.fetch(FetchDescriptor<KeywordQuery>()).map(\.queryKey) == [query.queryKey])
         #expect(try context.fetch(FetchDescriptor<KeywordDailyMetric>()).map(\.queryKey) == [query.queryKey])
         #expect(try context.fetch(FetchDescriptor<RankingCrawlRecord>()).map(\.queryKey) == [query.queryKey])
-        #expect(try context.fetch(FetchDescriptor<RankingFact>()).map(\.queryKey) == [query.queryKey])
+        #expect(try storedRankedApps(in: context).map(\.appStoreID) == [320_000_001])
         #expect(try context.fetch(FetchDescriptor<EstimatedKeywordDifficultyMetric>()).map(\.queryKey) == [query.queryKey])
         #expect(try context.fetch(
             FetchDescriptor<EstimatedKeywordDifficultyResultEvidenceRecord>()

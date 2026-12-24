@@ -1,316 +1,163 @@
-import Charts
 import SwiftUI
 
-struct KeywordRankingChartView: View {
-    let series: [KeywordRankingChartSeries]
-    let chartHeight: CGFloat
-    let legendWidth: CGFloat
-    let isLoading: Bool
-    private let horizontalPlotPadding: CGFloat = 3
-    private let chartData: KeywordRankingChartData
+/// One keyword's ranks, oldest first.
+struct KeywordRankingChartSeries: Identifiable, Equatable {
+    struct Point: Equatable {
+        let date: Date
+        let rank: Int
+    }
 
-    @State private var focusedSeriesID: String?
+    let id: String
+    let keyword: String
+    let contextLabel: String?
+    let platform: AppPlatform
+    let points: [Point]
 
     init(
-        series: [KeywordRankingChartSeries],
-        chartHeight: CGFloat = 220,
-        legendWidth: CGFloat = 156,
-        isLoading: Bool = false
+        id: String? = nil,
+        keyword: String,
+        contextLabel: String? = nil,
+        platform: AppPlatform = .iphone,
+        points: [Point]
     ) {
-        self.series = series
-        self.chartHeight = chartHeight
-        self.legendWidth = legendWidth
-        self.isLoading = isLoading
-        self.chartData = Self.makeChartData(for: series)
+        self.id = id ?? keyword
+        self.keyword = keyword
+        self.contextLabel = contextLabel
+        self.platform = platform
+        self.points = points
+    }
+}
+
+/// Everything the ranking chart shows, worked out once for a set of keywords.
+/// The chart draws itself, because Swift Charts needs 30 to 120 ms to replace
+/// ten lines and the chart changes with every search, filter and app.
+struct KeywordRankingChart: Equatable {
+    struct Line: Identifiable, Equatable {
+        let id: String
+        let keyword: String
+        let contextLabel: String?
+        /// Nil when all lines belong to the same platform.
+        let platform: AppPlatform?
+        /// One rank for each day with data, and one for today.
+        let points: [KeywordRankingChartSeries.Point]
     }
 
-    var body: some View {
-        Group {
-            if isLoading {
-                KeywordRankingChartLoadingState(height: chartHeight)
-            } else if chartData.rankedSeries.isEmpty {
-                KeywordRankingChartEmptyState(height: chartHeight)
-            } else {
-                HStack(alignment: .top, spacing: 14) {
-                    KeywordRankingChartLegend(
-                        items: chartData.legendItems,
-                        colors: chartData.keywordColors,
-                        latestRankBySeriesID: chartData.latestRankBySeriesID,
-                        focusedSeriesID: focusedSeriesID,
-                        setFocusedSeriesID: setFocusedSeriesID
-                    )
-                    .frame(width: legendWidth, height: chartHeight, alignment: .topLeading)
+    static let empty = KeywordRankingChart(series: [])
 
-                    // Draw each series in bulk. Only endpoints need individual
-                    // marks for their conditional annotations.
-                    Chart(chartData.rankedSeries) { line in
-                        LinePlot(
-                            line.points,
-                            x: .value("Date", \.date),
-                            y: .value("Rank", \.rank)
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .lineStyle(
-                            StrokeStyle(
-                                lineWidth: lineWidth(for: line.id),
-                                lineCap: .round,
-                                lineJoin: .round
-                            )
-                        )
-                        .opacity(opacity(for: line.id))
-                        .foregroundStyle(by: .value("Keyword", line.id))
+    let lines: [Line]
+    let dates: ClosedRange<Date>
+    let ranks: ClosedRange<Int>
+    let dateTicks: [HistoryChartDateTick]
+    let rankTicks: [Int]
 
-                        PointPlot(
-                            line.points,
-                            x: .value("Date", \.date),
-                            y: .value("Rank", \.rank)
-                        )
-                        .symbolSize(pointSize(for: line.id))
-                        .opacity(opacity(for: line.id))
-                        .foregroundStyle(by: .value("Keyword", line.id))
+    init(series: [KeywordRankingChartSeries], now: Date = .now, calendar: Calendar = .current) {
+        let series = series.filter { $0.points.contains { $0.rank > 0 } }
+        let dates = series.flatMap { [$0.points.first, $0.points.last].compactMap { $0?.date } }
+        let today = calendar.startOfDay(for: max(dates.max() ?? now, now))
+        let days = Self.days(from: dates.min() ?? now, through: today, calendar: calendar)
+        let showsPlatform = Set(series.map(\.platform)).count > 1
 
-                        if shouldShowEndpointLabel(for: line.id), let point = line.points.last {
-                            PointMark(
-                                x: .value("Latest date", point.date),
-                                y: .value("Latest rank", point.rank)
-                            )
-                            .symbolSize(pointSize(for: line.id) + 18)
-                            .foregroundStyle(by: .value("Keyword", line.id))
-                            .annotation(position: .leading, alignment: .center, spacing: 4) {
-                                Text("#\(point.rank)")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(chartData.colorBySeriesID[line.id] ?? .secondary)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(.background.opacity(0.86), in: Capsule())
-                            }
-                        }
-                    }
-                    .chartForegroundStyleScale(domain: chartData.seriesIDs, range: chartData.keywordColors)
-                    .chartXScale(domain: chartData.xScaleDomain, range: .plotDimension(padding: horizontalPlotPadding))
-                    .chartYScale(domain: chartData.yScaleDomain)
-                    .chartXAxis(.automatic)
-                    .chartYAxis {
-                        AxisMarks(position: .trailing, values: chartData.yAxisValues) { value in
-                            AxisGridLine()
-                            AxisTick()
-                            if let rank = value.as(Int.self), rank > 0 {
-                                AxisValueLabel("#\(rank)")
-                            }
-                        }
-                    }
-                    .chartLegend(.hidden)
-                    .chartPlotStyle { plotArea in
-                        plotArea
-                            .background(.secondary.opacity(0.045))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                    .frame(height: chartHeight)
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Keyword ranking chart")
-    }
-
-    private static func color(for index: Int) -> Color {
-        Self.palette[index % Self.palette.count]
-    }
-
-    private static func makeChartData(for series: [KeywordRankingChartSeries]) -> KeywordRankingChartData {
-        let validSeries = mergeDuplicateSeries(series.map { keywordSeries in
-            let sortedPoints = keywordSeries.points
-                .filter { $0.rank > 0 }
-                .sorted { $0.date < $1.date }
-
-            return KeywordRankingChartSeries(
-                id: keywordSeries.id,
-                keyword: keywordSeries.keyword,
-                contextLabel: keywordSeries.contextLabel,
-                platform: keywordSeries.platform,
-                points: sortedPoints
-            )
-        })
-
-        let latestDataDate = validSeries.flatMap(\.points).map(\.date).max() ?? .now
-        let endDate = normalizedChartDate(for: max(latestDataDate, .now))
-
-        let rankedSeries = validSeries
-            .map { keywordSeries in
-                KeywordRankingChartSeries(
-                    id: keywordSeries.id,
-                    keyword: keywordSeries.keyword,
-                    contextLabel: keywordSeries.contextLabel,
-                    platform: keywordSeries.platform,
-                    points: pointsExtending(normalizedDailyPoints(keywordSeries.points), to: endDate)
-                )
-            }
-            .filter { !$0.points.isEmpty }
-
-        let chartPoints = rankedSeries.flatMap(\.points)
-        let seriesIDs = rankedSeries.map(\.id)
-        let keywordColors = seriesIDs.indices.map { color(for: $0) }
-        let showsPlatformIndicators = Set(rankedSeries.map(\.platform)).count > 1
-
-        return KeywordRankingChartData(
-            rankedSeries: rankedSeries,
-            legendItems: rankedSeries.map { keywordSeries in
-                KeywordRankingChartLegendItem(
-                    id: keywordSeries.id,
-                    keyword: keywordSeries.keyword,
-                    contextLabel: keywordSeries.contextLabel,
-                    platform: showsPlatformIndicators ? keywordSeries.platform : nil
-                )
-            },
-            latestRankBySeriesID: Dictionary(uniqueKeysWithValues: rankedSeries.compactMap { line in
-                line.points.last.map { (line.id, $0.rank) }
-            }),
-            seriesIDs: seriesIDs,
-            keywordColors: keywordColors,
-            colorBySeriesID: Dictionary(zip(seriesIDs, keywordColors), uniquingKeysWith: { first, _ in first }),
-            yScaleDomain: yScaleDomain(for: chartPoints),
-            xScaleDomain: xScaleDomain(for: chartPoints),
-            yAxisValues: yAxisValues(for: chartPoints)
-        )
-    }
-
-    private static func mergeDuplicateSeries(_ series: [KeywordRankingChartSeries]) -> [KeywordRankingChartSeries] {
-        var mergedSeries: [KeywordRankingChartSeries] = []
-        var indexBySeriesID: [String: Int] = [:]
-
-        for keywordSeries in series {
-            guard let existingIndex = indexBySeriesID[keywordSeries.id] else {
-                indexBySeriesID[keywordSeries.id] = mergedSeries.count
-                mergedSeries.append(keywordSeries)
-                continue
-            }
-
-            let existingSeries = mergedSeries[existingIndex]
-            mergedSeries[existingIndex] = KeywordRankingChartSeries(
-                id: existingSeries.id,
-                keyword: existingSeries.keyword,
-                contextLabel: existingSeries.contextLabel,
-                platform: existingSeries.platform,
-                points: existingSeries.points + keywordSeries.points
+        let lines = series.map { keyword in
+            Line(
+                id: keyword.id,
+                keyword: keyword.keyword,
+                contextLabel: keyword.contextLabel,
+                platform: showsPlatform ? keyword.platform : nil,
+                points: Self.dailyPoints(keyword.points, days: days)
             )
         }
+        let firstDay = lines.compactMap(\.points.first?.date).min() ?? today
+        let lastDay = firstDay < today ? today : calendar.date(byAdding: .day, value: 1, to: firstDay) ?? today
+        let allRanks = lines.lazy.flatMap(\.points).map(\.rank)
+        let best = allRanks.min() ?? 1
+        let worst = allRanks.max() ?? 10
 
-        return mergedSeries
+        self.lines = lines
+        self.dates = firstDay...lastDay
+        self.ranks = max(0, best - 1)...(worst + 1)
+        self.dateTicks = lines.isEmpty ? [] : Self.dateTicks(in: firstDay...lastDay, calendar: calendar)
+        self.rankTicks = lines.isEmpty ? [] : Self.rankTicks(best: best, worst: worst)
     }
 
-    private static func pointsExtending(
-        _ points: [KeywordRankingChartSeries.Point],
-        to endDate: Date
+    private static func days(from first: Date, through today: Date, calendar: Calendar) -> [Date] {
+        var days = [calendar.startOfDay(for: first)]
+        while let day = days.last, day < today, let next = calendar.date(byAdding: .day, value: 1, to: day) {
+            days.append(next)
+        }
+        return days
+    }
+
+    /// The last rank of each day. The line then stays level until today.
+    private static func dailyPoints(
+        _ points: [KeywordRankingChartSeries.Point], days: [Date]
     ) -> [KeywordRankingChartSeries.Point] {
-        guard let latestPoint = points.last else {
-            return []
+        var result: [KeywordRankingChartSeries.Point] = []
+        var day = 0
+        for point in points where point.rank > 0 {
+            while day + 1 < days.count, days[day + 1] <= point.date { day += 1 }
+            if result.last?.date == days[day] { result.removeLast() }
+            result.append(.init(date: days[day], rank: point.rank))
         }
-
-        guard latestPoint.date < endDate else {
-            return points
+        if let latest = result.last, let today = days.last, latest.date < today {
+            result.append(.init(date: today, rank: latest.rank))
         }
+        return result
+    }
 
-        return points + [
-            KeywordRankingChartSeries.Point(
-                date: endDate,
-                rank: latestPoint.rank
-            )
+    private static func rankTicks(best: Int, worst: Int) -> [Int] {
+        let step = switch worst - best {
+        case ...12: 2
+        case ...50: 5
+        case ...120: 10
+        default: 25
+        }
+        let first = ((max(1, best) + step - 1) / step) * step
+        return Array(Set([best, worst] + Array(stride(from: first, through: worst, by: step)))).sorted()
+    }
+
+    /// Whole days, weeks, months or years, whichever gives closest to four lines.
+    private static func dateTicks(in dates: ClosedRange<Date>, calendar: Calendar) -> [HistoryChartDateTick] {
+        let steps: [(unit: Calendar.Component, count: Int)] = [
+            (.year, 5), (.year, 2), (.year, 1), (.month, 6), (.month, 3), (.month, 2), (.month, 1),
+            (.weekOfYear, 2), (.weekOfYear, 1), (.day, 2), (.day, 1)
         ]
-    }
-
-    private static func normalizedDailyPoints(
-        _ points: [KeywordRankingChartSeries.Point]
-    ) -> [KeywordRankingChartSeries.Point] {
-        var pointsByDay: [Date: KeywordRankingChartSeries.Point] = [:]
-
-        for point in points {
-            let normalizedDate = normalizedChartDate(for: point.date)
-            pointsByDay[normalizedDate] = KeywordRankingChartSeries.Point(
-                date: normalizedDate,
-                rank: point.rank
-            )
+        var unit = Calendar.Component.year
+        var ticks: [Date] = []
+        for step in steps {
+            let finerTicks = Self.dates(every: step.count, step.unit, in: dates, calendar: calendar)
+            if ticks.isEmpty || abs(finerTicks.count - 4) <= abs(ticks.count - 4) {
+                (unit, ticks) = (step.unit, finerTicks)
+            }
+            // The next steps only give more lines.
+            if finerTicks.count >= 4 { break }
         }
 
-        return pointsByDay.values.sorted { $0.date < $1.date }
-    }
-
-    private static func normalizedChartDate(for date: Date) -> Date {
-        calendar.startOfDay(for: date)
-    }
-
-    private func setFocusedSeriesID(_ seriesID: String) {
-        focusedSeriesID = focusedSeriesID == seriesID ? nil : seriesID
-    }
-
-    private func opacity(for seriesID: String) -> Double {
-        guard let focusedSeriesID, focusedSeriesID != seriesID else {
-            return 1
+        let showsYear = Set(ticks.map { calendar.component(.year, from: $0) }).count > 1
+        let format: Date.FormatStyle = switch unit {
+        case .month: showsYear ? .dateTime.month(.abbreviated).year() : .dateTime.month(.abbreviated)
+        case .year: .dateTime.year()
+        default: .dateTime.day().month(.abbreviated)
         }
-
-        return 0.26
+        return ticks.map { HistoryChartDateTick(date: $0, label: $0.formatted(format)) }
     }
 
-    private func lineWidth(for seriesID: String) -> CGFloat {
-        focusedSeriesID == seriesID ? 3 : 2
-    }
-
-    private func pointSize(for seriesID: String) -> CGFloat {
-        focusedSeriesID == seriesID ? 24 : 12
-    }
-
-    private func shouldShowEndpointLabel(for seriesID: String) -> Bool {
-        if let focusedSeriesID { return focusedSeriesID == seriesID }
-        return chartData.rankedSeries.count <= 5
-    }
-
-    private static func xScaleDomain(for chartPoints: [KeywordRankingChartSeries.Point]) -> ClosedRange<Date> {
-        let dates = chartPoints.map(\.date)
-        guard let minDate = dates.min(), let maxDate = dates.max() else {
-            let today = Date()
-            return today...today
+    /// Counts from the beginning of the first day, week, month or year.
+    private static func dates(
+        every count: Int, _ unit: Calendar.Component, in dates: ClosedRange<Date>, calendar: Calendar
+    ) -> [Date] {
+        guard var date = calendar.dateInterval(of: unit, for: dates.lowerBound)?.start else { return [] }
+        var result: [Date] = []
+        while date <= dates.upperBound {
+            if date >= dates.lowerBound { result.append(date) }
+            guard let next = calendar.date(byAdding: unit, value: count, to: date), next > date else { break }
+            date = next
         }
-
-        if calendar.isDate(minDate, inSameDayAs: maxDate) {
-            let startDate = calendar.startOfDay(for: minDate)
-            let endDate = calendar.date(byAdding: .day, value: 1, to: startDate) ?? maxDate
-            return startDate...endDate
-        }
-
-        return minDate...maxDate
+        return result
     }
 
-    private static func yScaleDomain(for chartPoints: [KeywordRankingChartSeries.Point]) -> [Int] {
-        let ranks = chartPoints.map(\.rank)
-        let minRank = ranks.min() ?? 1
-        let maxRank = ranks.max() ?? 10
-        return [maxRank + 1, Swift.max(0, minRank - 1)]
+    static func color(ofLine index: Int) -> Color {
+        palette[index % palette.count]
     }
-
-    private static func yAxisValues(for chartPoints: [KeywordRankingChartSeries.Point]) -> [Int] {
-        let ranks = chartPoints.map(\.rank)
-        guard let minRank = ranks.min(), let maxRank = ranks.max() else {
-            return [1, 5, 10]
-        }
-
-        let span = maxRank - minRank
-        let step: Int
-        switch span {
-        case 0...12:
-            step = 2
-        case 13...50:
-            step = 5
-        case 51...120:
-            step = 10
-        default:
-            step = 25
-        }
-
-        let firstTick = ((Swift.max(1, minRank) + step - 1) / step) * step
-        let baseTicks = stride(from: firstTick, through: maxRank, by: step)
-        return Array(Set([minRank, maxRank] + Array(baseTicks))).sorted()
-    }
-
-    private static let calendar = Calendar.autoupdatingCurrent
 
     private static let palette: [Color] = [
         .blue,
@@ -336,7 +183,41 @@ struct KeywordRankingChartView: View {
     ]
 }
 
+struct KeywordRankingChartView: View {
+    let chart: KeywordRankingChart
+    var chartHeight: CGFloat = 220
+    var legendWidth: CGFloat = 156
+
+    @State private var selectedLineID: String?
+
+    var body: some View {
+        Group {
+            if !chart.lines.isEmpty {
+                // The selection can belong to a keyword the chart no longer shows.
+                let focusedLineID = chart.lines.contains { $0.id == selectedLineID } ? selectedLineID : nil
+                HStack(alignment: .top, spacing: 14) {
+                    KeywordRankingChartLegend(lines: chart.lines, focusedLineID: focusedLineID) { id in
+                        selectedLineID = focusedLineID == id ? nil : id
+                    }
+                    .frame(width: legendWidth, height: chartHeight, alignment: .topLeading)
+
+                    KeywordRankingChartPlot(chart: chart, focusedLineID: focusedLineID)
+                        .frame(height: chartHeight)
+                }
+            } else {
+                KeywordRankingChartEmptyState(height: chartHeight)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Keyword ranking chart")
+    }
+}
+
 extension KeywordRankingChartView {
+    init(series: [KeywordRankingChartSeries]) {
+        self.init(chart: KeywordRankingChart(series: series))
+    }
+
     init(insightSeries: [KeywordInsightSeries]) {
         self.init(
             series: insightSeries.map { keywordSeries in
@@ -367,118 +248,168 @@ extension KeywordRankingChartView {
     }
 }
 
-struct KeywordRankingChartSeries: Identifiable {
-    struct Point: Identifiable {
-        let date: Date
-        let rank: Int
+private struct KeywordRankingChartPlot: View, Equatable {
+    /// Room for the upper half of the label of the best rank.
+    private static let overflow: CGFloat = 8
 
-        var id: String {
-            "\(date.timeIntervalSince1970)-\(rank)"
+    let chart: KeywordRankingChart
+    let focusedLineID: String?
+
+    var body: some View {
+        Canvas { context, size in
+            context.translateBy(x: 0, y: Self.overflow)
+            let ranks = chart.rankTicks.map { (rank: $0, label: HistoryChartAxes.label("#\($0)", in: context)) }
+            let axes = HistoryChartAxes(
+                size: CGSize(width: size.width, height: size.height - 2 * Self.overflow), valueLabels: ranks.map(\.label)
+            )
+            let plot = axes.plot
+            let shape = Path(roundedRect: plot, cornerRadius: 6)
+            context.fill(shape, with: .style(.tint.secondary.opacity(0.045)))
+            axes.drawDates(chart.dateTicks, in: context) { x($0, in: plot) }
+
+            // The best and worst rank come first. Round ranks only fill the gaps.
+            var labelHeights: [CGFloat] = []
+            for (rank, label) in ranks.prefix(1) + ranks.dropFirst().suffix(1) + ranks.dropFirst().dropLast() {
+                let y = y(rank, in: plot)
+                axes.drawValueLine(at: y, in: context)
+                guard !labelHeights.contains(where: { abs($0 - y) < 10 }) else { continue }
+                labelHeights.append(y)
+                axes.drawValue(label, at: y, in: context)
+            }
+
+            context.clip(to: shape)
+            for (index, line) in chart.lines.enumerated() {
+                draw(line, color: KeywordRankingChart.color(ofLine: index), context, plot: plot)
+            }
+        }
+        .padding(.vertical, -Self.overflow)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Rank over time")
+        .accessibilityChartDescriptor(descriptor)
+    }
+
+    private var descriptor: HistoryChartDescriptor {
+        HistoryChartDescriptor(
+            title: "Keyword ranking chart",
+            dates: chart.dates,
+            dateTicks: chart.dateTicks,
+            valueTitle: "Rank",
+            values: Double(chart.ranks.lowerBound)...Double(chart.ranks.upperBound),
+            valueTicks: chart.rankTicks.map(Double.init),
+            describeValue: { "Rank \(Int($0))" },
+            lines: chart.lines.map { line in
+                .init(name: line.keyword, points: line.points.map { ($0.date, Double($0.rank)) })
+            }
+        )
+    }
+
+    private func x(_ date: Date, in plot: CGRect) -> CGFloat {
+        let length = chart.dates.upperBound.timeIntervalSince(chart.dates.lowerBound)
+        let share = date.timeIntervalSince(chart.dates.lowerBound) / max(length, 1)
+        return plot.minX + 3 + (plot.width - 6) * share
+    }
+
+    /// The best rank is at the top.
+    private func y(_ rank: Int, in plot: CGRect) -> CGFloat {
+        plot.minY + plot.height * CGFloat(rank - chart.ranks.lowerBound) / CGFloat(chart.ranks.count - 1)
+    }
+
+    private func draw(_ line: KeywordRankingChart.Line, color: Color, _ context: GraphicsContext, plot: CGRect) {
+        let isFocused = line.id == focusedLineID
+        let points = line.points.map { CGPoint(x: x($0.date, in: plot), y: y($0.rank, in: plot)) }
+        var context = context
+        context.opacity = focusedLineID == nil || isFocused ? 1 : 0.26
+        context.stroke(
+            .catmullRomLine(through: points),
+            with: .color(color),
+            style: StrokeStyle(lineWidth: isFocused ? 3 : 2, lineCap: .round, lineJoin: .round)
+        )
+
+        let dotArea: CGFloat = isFocused ? 24 : 12
+        context.fill(.dots(at: points, area: dotArea), with: .color(color))
+        if isFocused || focusedLineID == nil && chart.lines.count <= 5 {
+            let latest = Path.dot(at: points[points.count - 1], area: dotArea + 18)
+            drawLatestRank(of: line, dot: latest, color: color, context)
         }
     }
 
-    let id: String
-    let keyword: String
-    let contextLabel: String?
-    let platform: AppPlatform
-    let points: [Point]
+    private func drawLatestRank(of line: KeywordRankingChart.Line, dot: CGRect, color: Color, _ context: GraphicsContext) {
+        context.fill(Path(ellipseIn: dot), with: .color(color))
 
-    init(
-        id: String? = nil,
-        keyword: String,
-        contextLabel: String? = nil,
-        platform: AppPlatform = .iphone,
-        points: [Point]
-    ) {
-        self.id = id ?? keyword
-        self.keyword = keyword
-        self.contextLabel = contextLabel
-        self.platform = platform
-        self.points = points
+        let label = context.resolve(
+            Text("#\(line.points[line.points.count - 1].rank)").font(.caption2.weight(.semibold)).foregroundStyle(color)
+        )
+        let size = label.measure(in: CGSize(width: 100, height: 40))
+        let frame = CGRect(
+            x: dot.minX - 4 - size.width - 8, y: dot.midY - size.height / 2 - 1,
+            width: size.width + 8, height: size.height + 2
+        )
+        context.fill(Path(roundedRect: frame, cornerRadius: frame.height / 2), with: .style(.background.opacity(0.86)))
+        context.draw(label, at: CGPoint(x: frame.midX, y: frame.midY))
     }
 }
 
-private struct KeywordRankingChartData {
-    let rankedSeries: [KeywordRankingChartSeries]
-    let legendItems: [KeywordRankingChartLegendItem]
-    let latestRankBySeriesID: [String: Int]
-    let seriesIDs: [String]
-    let keywordColors: [Color]
-    let colorBySeriesID: [String: Color]
-    let yScaleDomain: [Int]
-    let xScaleDomain: ClosedRange<Date>
-    let yAxisValues: [Int]
-}
+private extension Path {
+    /// A centripetal Catmull-Rom spline, the curve that Swift Charts draws as
+    /// `.catmullRom`. Unlike a uniform spline it hardly overshoots at jumps.
+    static func catmullRomLine(through points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        for index in points.indices.dropFirst() {
+            let start = points[index - 1]
+            let end = points[index]
+            let before = points[max(index - 2, 0)]
+            let after = points[min(index + 1, points.count - 1)]
+            let length = distance(start, end)
+            path.addCurve(
+                to: end,
+                control1: controlPoint(at: start, from: before, to: end, lengthFrom: distance(before, start), lengthTo: length),
+                control2: controlPoint(at: end, from: after, to: start, lengthFrom: distance(end, after), lengthTo: length)
+            )
+        }
+        return path
+    }
 
-private struct KeywordRankingChartLegendItem: Identifiable {
-    let id: String
-    let keyword: String
-    let contextLabel: String?
-    let platform: AppPlatform?
+    private static func controlPoint(
+        at point: CGPoint, from other: CGPoint, to target: CGPoint, lengthFrom: CGFloat, lengthTo: CGFloat
+    ) -> CGPoint {
+        // The line begins or ends here.
+        guard lengthFrom > 0 else { return point }
+        let rootFrom = lengthFrom.squareRoot()
+        let rootTo = lengthTo.squareRoot()
+        let weight = 2 * lengthFrom + 3 * rootFrom * rootTo + lengthTo
+        let total = 3 * rootFrom * (rootFrom + rootTo)
+        return CGPoint(
+            x: (point.x * weight - other.x * lengthTo + target.x * lengthFrom) / total,
+            y: (point.y * weight - other.y * lengthTo + target.y * lengthFrom) / total
+        )
+    }
+
+    private static func distance(_ one: CGPoint, _ other: CGPoint) -> CGFloat {
+        hypot(one.x - other.x, one.y - other.y)
+    }
 }
 
 private struct KeywordRankingChartLegend: View {
-    let items: [KeywordRankingChartLegendItem]
-    let colors: [Color]
-    let latestRankBySeriesID: [String: Int]
-    let focusedSeriesID: String?
-    let setFocusedSeriesID: (String) -> Void
-
-    @State private var hoveredSeriesID: String?
+    let lines: [KeywordRankingChart.Line]
+    let focusedLineID: String?
+    let toggleFocus: (String) -> Void
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    Button {
-                        setFocusedSeriesID(item.id)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(colors[index])
-                                .frame(width: 8, height: 8)
-
-                            Text(item.keyword)
-                                .font(.caption)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            if let contextLabel = item.contextLabel, !contextLabel.isEmpty {
-                                Text(contextLabel)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                            }
-
-                            if let platform = item.platform {
-                                Image(systemName: platform.keywordChartSystemImage)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.tertiary)
-                                    .imageScale(.small)
-                                    .accessibilityLabel(platform.displayName)
-                            }
-
-                            Spacer(minLength: 4)
-
-                            if let rank = latestRankBySeriesID[item.id] {
-                                Text("#\(rank)")
-                                    .font(.caption2.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .foregroundStyle(legendForegroundStyle(for: item.id))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .background(legendBackground(for: item.id), in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(RoundedRectangle(cornerRadius: 5))
+                // Rows belong to a position and colour, not to a keyword, so
+                // another app's keywords reuse them.
+                ForEach(lines.indices, id: \.self) { index in
+                    KeywordRankingChartLegendRow(
+                        line: lines[index],
+                        index: index,
+                        isFocused: lines[index].id == focusedLineID,
+                        isDimmed: focusedLineID != nil && lines[index].id != focusedLineID
+                    ) {
+                        toggleFocus(lines[index].id)
                     }
-                    .buttonStyle(.plain)
-                    .onHover { isHovered in
-                        hoveredSeriesID = isHovered ? item.id : nil
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(accessibilityLabel(for: item, index: index))
                 }
             }
             .padding(.vertical, 2)
@@ -496,39 +427,69 @@ private struct KeywordRankingChartLegend: View {
             )
         }
     }
+}
 
-    private func legendForegroundStyle(for seriesID: String) -> HierarchicalShapeStyle {
-        guard let focusedSeriesID, focusedSeriesID != seriesID, hoveredSeriesID != seriesID else {
-            return .primary
+private struct KeywordRankingChartLegendRow: View {
+    let line: KeywordRankingChart.Line
+    let index: Int
+    let isFocused: Bool
+    let isDimmed: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(KeywordRankingChart.color(ofLine: index))
+                    .frame(width: 8, height: 8)
+
+                Text(line.keyword)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                if let contextLabel = line.contextLabel, !contextLabel.isEmpty {
+                    Text(contextLabel)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+
+                if let platform = line.platform {
+                    Image(systemName: platform.keywordChartSystemImage)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.tertiary)
+                        .imageScale(.small)
+                        .accessibilityLabel(platform.displayName)
+                }
+
+                Spacer(minLength: 4)
+
+                if let rank = line.points.last?.rank {
+                    Text("#\(rank)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .foregroundStyle(isDimmed && !isHovered ? .tertiary : .primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(.secondary.opacity(isFocused ? 0.12 : isHovered ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(RoundedRectangle(cornerRadius: 5))
         }
-
-        return .tertiary
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
     }
 
-    private func legendBackground(for seriesID: String) -> Color {
-        if focusedSeriesID == seriesID {
-            return .secondary.opacity(0.12)
-        }
-
-        if hoveredSeriesID == seriesID {
-            return .secondary.opacity(0.07)
-        }
-
-        return .clear
-    }
-
-    private func accessibilityLabel(for item: KeywordRankingChartLegendItem, index: Int) -> String {
-        let name = [item.keyword, item.contextLabel, item.platform?.displayName].compactMap { $0 }.joined(separator: ", ")
-
-        if let rank = latestRankBySeriesID[item.id] {
-            return "\(name), rank \(rank), \(legendColorName(for: index))"
-        }
-
-        return "\(name), \(legendColorName(for: index))"
-    }
-
-    private func legendColorName(for index: Int) -> String {
-        "series \(index + 1)"
+    private var accessibilityText: String {
+        var parts = [line.keyword, line.contextLabel, line.platform?.displayName].compactMap(\.self)
+        if let rank = line.points.last?.rank { parts.append("rank \(rank)") }
+        return (parts + ["series \(index + 1)"]).joined(separator: ", ")
     }
 }
 
@@ -563,23 +524,6 @@ private struct KeywordRankingChartEmptyState: View {
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("No keyword ranking history")
-    }
-}
-
-private struct KeywordRankingChartLoadingState: View {
-    let height: CGFloat
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(.secondary.opacity(0.045))
-
-            ProgressView()
-                .controlSize(.small)
-        }
-        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Loading keyword ranking chart")
     }
 }
 

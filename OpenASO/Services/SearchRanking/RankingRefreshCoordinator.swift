@@ -131,12 +131,6 @@ struct RankingPagePersistenceResult {
     let appliedSharedObservation: Bool
 }
 
-struct RankingMetadataEnrichmentRequest: Hashable, Sendable {
-    let appStoreID: Int64
-    let storefront: String
-    let platform: AppPlatform
-}
-
 struct RankingCatalogEvidenceFingerprint: Hashable, Sendable {
     // Retain a compact, process-local digest rather than the full metadata and
     // screenshot arrays for every result seen during a long multi-keyword run.
@@ -146,10 +140,21 @@ struct RankingCatalogEvidenceFingerprint: Hashable, Sendable {
     let appStoreID: Int64
     let metadataDigest: Int
 
+    static func fingerprints(of pageResult: RankingRefreshPageResult) -> [Self] {
+        let storefront = normalizedStorefront(of: pageResult)
+        return pageResult.page.items.map { Self(item: $0, pageResult: pageResult, storefront: storefront) }
+    }
+
     init(item: SearchRankingItem, pageResult: RankingRefreshPageResult) {
-        self.storefront = pageResult.request.storefront
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
+        self.init(item: item, pageResult: pageResult, storefront: Self.normalizedStorefront(of: pageResult))
+    }
+
+    private static func normalizedStorefront(of pageResult: RankingRefreshPageResult) -> String {
+        pageResult.request.storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private init(item: SearchRankingItem, pageResult: RankingRefreshPageResult, storefront: String) {
+        self.storefront = storefront
         self.sourceRaw = pageResult.page.source.rawValue
         self.requestedPlatformRaw = pageResult.request.platform.rawValue
         self.appStoreID = item.appStoreID
@@ -638,6 +643,7 @@ final class RankingRefreshCoordinator: Sendable {
             )
         }
 
+        let previousObservationKey = existingObservation?.observationKey
         let observation = existingObservation ?? RankingCrawlRecord(
             keyword: pageResult.request.term,
             storefront: pageResult.request.storefront,
@@ -682,60 +688,31 @@ final class RankingRefreshCoordinator: Sendable {
         )
         var ratingObservations: [RatingHistoryStore.Observation] = []
         var ratingApps: [Int64: StoreApp] = [:]
-        let currentObservationKey = observation.observationKey
-        let existingObservationItems = try modelContext.fetch(
-            FetchDescriptor<RankingFact>(
-                predicate: #Predicate { fact in
-                    fact.observation.observationKey == currentObservationKey
-                }
-            )
-        )
-        var observationItemsByAppStoreID = existingObservationItems.reduce(
-            into: [Int64: RankingFact]()
-        ) { result, observationItem in
-            result[observationItem.appStoreID] = observationItem
-        }
-        let revisionsByKey = try RankingAppRevisionStore.revisions(
-            for: pageResult.page.items.map(RankingAppRevisionPayload.init),
-            in: modelContext
-        )
-        for item in pageResult.page.items {
-            if catalogEvidenceAppStoreIDs?.contains(item.appStoreID) != false {
-                let storeApp = try appCatalogService.upsertStoreApp(
-                    from: item,
-                    storefrontCode: pageResult.request.storefront,
-                    rankingSource: pageResult.page.source,
-                    fetchedAt: pageResult.searchedAt,
-                    requestedPlatform: pageResult.request.platform,
-                    in: modelContext,
-                    cache: &catalogCache
-                )
-                if !observation.storefront.isEmpty && (item.ratingCount != nil || item.averageRating != nil) {
-                    ratingObservations.append(.init(.init(
-                        appStoreID: item.appStoreID, storefront: pageResult.request.storefront,
-                        ratingCount: item.ratingCount, averageRating: item.averageRating, ratingCounts: nil,
-                        observedAt: pageResult.searchedAt, source: storefrontRatingSource(for: pageResult.page.source)
-                    )))
-                    ratingApps[item.appStoreID] = storeApp
-                }
-            }
-            let revisionKey = RankingAppRevisionPayload(item).revisionKey
-            guard let revision = revisionsByKey[revisionKey] else {
-                throw OpenASOError.unexpectedResponse
-            }
-            upsertObservationItem(
+        for item in catalogItems {
+            let storeApp = try appCatalogService.upsertStoreApp(
                 from: item,
-                revision: revision,
-                observation: observation,
+                storefrontCode: pageResult.request.storefront,
+                rankingSource: pageResult.page.source,
+                fetchedAt: pageResult.searchedAt,
+                requestedPlatform: pageResult.request.platform,
                 in: modelContext,
-                itemsByAppStoreID: &observationItemsByAppStoreID
+                cache: &catalogCache
             )
+            if !observation.storefront.isEmpty && (item.ratingCount != nil || item.averageRating != nil) {
+                ratingObservations.append(.init(.init(
+                    appStoreID: item.appStoreID, storefront: pageResult.request.storefront,
+                    ratingCount: item.ratingCount, averageRating: item.averageRating, ratingCounts: nil,
+                    observedAt: pageResult.searchedAt, source: storefrontRatingSource(for: pageResult.page.source)
+                )))
+                ratingApps[item.appStoreID] = storeApp
+            }
         }
         try RatingHistoryStore.ingest(ratingObservations, storeApps: ratingApps,
                                       acceptsEqualTimestamps: false, in: modelContext)
-        pruneObservationItems(
-            Array(observationItemsByAppStoreID.values),
-            keeping: pageResult.page.items.map(\.appStoreID),
+        try RankingResultStore.replaceList(
+            of: observation,
+            with: pageResult.page.items.map(RankedApp.init),
+            previousObservationKey: previousObservationKey,
             in: modelContext
         )
 
@@ -820,25 +797,8 @@ final class RankingRefreshCoordinator: Sendable {
         exactlyMatches page: SearchRankingPage,
         in modelContext: ModelContext
     ) throws -> Bool {
-        let observationKey = observation.observationKey
-        let facts = try modelContext.fetch(
-            FetchDescriptor<RankingFact>(
-                predicate: #Predicate { fact in
-                    fact.observation.observationKey == observationKey
-                }
-            )
-        )
-        guard facts.count == page.items.count else { return false }
-        let factsByAppStoreID = Dictionary(
-            facts.map { ($0.appStoreID, $0) },
-            uniquingKeysWith: { current, _ in current }
-        )
-        guard factsByAppStoreID.count == page.items.count else { return false }
-        return page.items.allSatisfy { item in
-            guard let fact = factsByAppStoreID[item.appStoreID] else { return false }
-            return fact.position == item.position
-                && fact.revision.revisionKey == RankingAppRevisionPayload(item).revisionKey
-        }
+        try RankingResultStore.list(of: observation, in: modelContext)
+            .holds(page.items.map(RankedApp.init))
     }
 
     private func persistTrackedRecoveryObservation(
@@ -887,78 +847,10 @@ final class RankingRefreshCoordinator: Sendable {
         observation.winningCount = pageResult.winningCount
         observation.confidenceRaw = pageResult.confidence
 
-        let currentObservationKey = observation.observationKey
-        let existingFacts = try modelContext.fetch(
-            FetchDescriptor<RankingFact>(
-                predicate: #Predicate { fact in
-                    fact.observation.observationKey == currentObservationKey
-                }
-            )
-        )
-        var factsByAppStoreID = Dictionary(
-            existingFacts.map { ($0.appStoreID, $0) },
-            uniquingKeysWith: { current, _ in current }
-        )
-        let payloads = pageResult.page.items.map(RankingAppRevisionPayload.init)
-        let revisionsByKey = try RankingAppRevisionStore.revisions(
-            for: payloads,
-            in: modelContext
-        )
-        for (item, payload) in zip(pageResult.page.items, payloads) {
-            guard let revision = revisionsByKey[payload.revisionKey] else {
-                throw OpenASOError.unexpectedResponse
-            }
-            upsertObservationItem(
-                from: item,
-                revision: revision,
-                observation: observation,
-                in: modelContext,
-                itemsByAppStoreID: &factsByAppStoreID
-            )
-        }
-        pruneObservationItems(
-            Array(factsByAppStoreID.values),
-            keeping: pageResult.page.items.map(\.appStoreID),
-            in: modelContext
+        try RankingResultStore.replaceList(
+            of: observation, with: pageResult.page.items.map(RankedApp.init), in: modelContext
         )
         return observation
-    }
-
-    private func upsertObservationItem(
-        from item: SearchRankingItem,
-        revision: RankingAppRevision,
-        observation: RankingCrawlRecord,
-        in modelContext: ModelContext,
-        itemsByAppStoreID: inout [Int64: RankingFact]
-    ) {
-        let observationItem = itemsByAppStoreID[item.appStoreID] ?? RankingFact(
-            position: item.position,
-            appStoreID: item.appStoreID,
-            revision: revision,
-            observation: observation
-        )
-        if observationItem.modelContext == nil {
-            modelContext.insert(observationItem)
-            itemsByAppStoreID[item.appStoreID] = observationItem
-        }
-        if observationItem.position != item.position { observationItem.position = item.position }
-        if observationItem.appStoreID != item.appStoreID { observationItem.appStoreID = item.appStoreID }
-        if observationItem.revision !== revision { observationItem.revision = revision }
-        if observationItem.observation !== observation {
-            observationItem.observation = observation
-        }
-    }
-
-    private func pruneObservationItems(
-        _ observationItems: [RankingFact],
-        keeping appStoreIDs: [Int64],
-        in modelContext: ModelContext
-    ) {
-        let retainedAppStoreIDs = Set(appStoreIDs)
-        let staleItems = observationItems.filter { !retainedAppStoreIDs.contains($0.appStoreID) }
-        for item in staleItems {
-            modelContext.delete(item)
-        }
     }
 
     private func fetchTrackedKeywordDailyRanking(
@@ -979,13 +871,20 @@ final class RankingRefreshCoordinator: Sendable {
             return snapshot
         }
 
-        let targetDayBucket = RankingCrawlRecord.utcDayBucket(for: searchedAt)
-        return track.snapshots
-            .filter {
-                $0.source == source
-                    && RankingCrawlRecord.utcDayBucket(for: $0.searchedAt) == targetDayBucket
-            }
-            .max { $0.searchedAt < $1.searchedAt }
+        let trackID = track.persistentModelID
+        let sourceRaw = source.rawValue
+        let day = RankingCrawlRecord.utcDay(containing: searchedAt)
+        let (dayStart, dayEnd) = (day.lowerBound, day.upperBound)
+        var sameDayDescriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
+            predicate: #Predicate { snapshot in
+                snapshot.keywordTrack.persistentModelID == trackID
+                    && snapshot.searchedAt >= dayStart && snapshot.searchedAt < dayEnd
+                    && snapshot.sourceRaw == sourceRaw
+            },
+            sortBy: [SortDescriptor(\.searchedAt, order: .reverse)]
+        )
+        sameDayDescriptor.fetchLimit = 1
+        return try modelContext.fetch(sameDayDescriptor).first
     }
 
     private func fetchTrackedAppKeyword(
@@ -1021,18 +920,19 @@ final class RankingRefreshCoordinator: Sendable {
         }
 
         let targetQueryKey = queryKey
-        let fallbackDescriptor = FetchDescriptor<RankingCrawlRecord>(
+        let sourceRaw = source.rawValue
+        let day = RankingCrawlRecord.utcDay(containing: observedAt)
+        let (dayStart, dayEnd) = (day.lowerBound, day.upperBound)
+        var sameDayDescriptor = FetchDescriptor<RankingCrawlRecord>(
             predicate: #Predicate { observation in
                 observation.queryKey == targetQueryKey
-            }
+                    && observation.observedAt >= dayStart && observation.observedAt < dayEnd
+                    && observation.sourceRaw == sourceRaw
+            },
+            sortBy: [SortDescriptor(\.observedAt, order: .reverse)]
         )
-        let targetDayBucket = RankingCrawlRecord.utcDayBucket(for: observedAt)
-        return try modelContext.fetch(fallbackDescriptor)
-            .filter {
-                $0.source == source
-                    && RankingCrawlRecord.utcDayBucket(for: $0.observedAt) == targetDayBucket
-            }
-            .max { $0.observedAt < $1.observedAt }
+        sameDayDescriptor.fetchLimit = 1
+        return try modelContext.fetch(sameDayDescriptor).first
     }
 
     private func storefrontRatingSource(for rankingSource: RankingSource) -> AppStorefrontSource {
@@ -1293,9 +1193,18 @@ extension RankingRefreshPageResult {
     }
 }
 
+private extension RankingCrawlRecord {
+    /// All moments with the same `utcDayBucket`.
+    static func utcDay(containing date: Date) -> Range<Date> {
+        let start = Date(timeIntervalSince1970: Double(utcDayBucket(for: date)) * 86_400)
+        return start..<start.addingTimeInterval(86_400)
+    }
+}
+
 extension SearchRankingPage {
     func canonicalized(limit: Int) -> SearchRankingPage {
         let boundedLimit = max(0, limit)
+        if isCanonical(limit: boundedLimit) { return SearchRankingPage(items: items, source: source) }
         var seenAppStoreIDs = Set<Int64>()
         let canonicalItems = items
             .sorted { lhs, rhs in
@@ -1314,6 +1223,16 @@ extension SearchRankingPage {
             }
             .prefix(boundedLimit)
         return SearchRankingPage(items: Array(canonicalItems), source: source)
+    }
+
+    /// True for nearly every page, and always once it has been canonicalized.
+    private func isCanonical(limit: Int) -> Bool {
+        guard items.count <= limit else { return false }
+        var seenAppStoreIDs = Set<Int64>(minimumCapacity: items.count)
+        return items.indices.allSatisfy { index in
+            (index == 0 || items[index - 1].position < items[index].position)
+                && seenAppStoreIDs.insert(items[index].appStoreID).inserted
+        }
     }
 
     private static func canonicalTiePrecedes(

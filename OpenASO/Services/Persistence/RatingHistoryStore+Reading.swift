@@ -31,23 +31,16 @@ extension RatingHistoryStore {
                      after cursor: Cursor? = nil, limit: Int, in context: ModelContext) throws -> Page {
         try ModelContainerFactory.withReadTransaction(in: context) { context in
             precondition(limit > 0)
-            let reader = try BoundedReader(appStoreIDs: [appStoreID], storefronts: storefronts,
-                                           from: from, to: to, in: context)
-            guard reader.isCompact else {
-                let all = try fetch(appStoreIDs: [appStoreID], storefronts: storefronts, from: from, to: to, in: context)
-                return Page(records: Array(all.filter { isAfter($0, cursor: cursor) }.prefix(limit)), total: all.count)
-            }
             var selection = Selection(limit: limit, order: .observationDate, cursor: cursor, from: from, to: to)
-            selection.add(reader.live)
-            var total = reader.live.filter { $0.observedAt >= from && $0.observedAt <= to }.count
+            var total = 0
             var complete: [RatingHistoryChunk] = []
-            for chunk in reader.chunks {
+            for chunk in try archives(appStoreIDs: [appStoreID], storefronts: storefronts, from: from, to: to, in: context) {
                 if chunk.firstObservedAt >= from && chunk.lastObservedAt <= to {
                     total += chunk.recordCount
                     complete.append(chunk)
                 } else {
                     let values = try records(in: chunk)
-                    total += values.filter { $0.observedAt >= from && $0.observedAt <= to }.count
+                    total += values.count { $0.observedAt >= from && $0.observedAt <= to }
                     selection.add(values)
                 }
             }
@@ -63,24 +56,12 @@ extension RatingHistoryStore {
                        in context: ModelContext) throws -> [RatingHistoryRecord] {
         try ModelContainerFactory.withReadTransaction(in: context) { context in
             guard !appStoreIDs.isEmpty, limitPerApp > 0 else { return [] }
-            let reader = try BoundedReader(appStoreIDs: appStoreIDs, storefronts: storefronts, in: context)
-            guard reader.isCompact else {
-                let all = try fetch(appStoreIDs: appStoreIDs, storefronts: storefronts, in: context)
-                    .filter { !requiresRatingCount || $0.ratingCount != nil }
-                return Dictionary(grouping: all, by: \.appStoreID).values.flatMap {
-                    $0.sorted(by: order.precedes).prefix(limitPerApp)
-                }.sorted(by: order.precedes)
-            }
-            let live = Dictionary(grouping: reader.live, by: \.appStoreID)
-            let chunks = Dictionary(grouping: reader.chunks, by: \.appStoreID)
-            var result: [RatingHistoryRecord] = []
-            for appID in Set(appStoreIDs).sorted() {
+            let chunks = try archives(appStoreIDs: appStoreIDs, storefronts: storefronts, in: context)
+            return try Dictionary(grouping: chunks, by: \.appStoreID).values.flatMap { chunks in
                 var selection = Selection(limit: limitPerApp, order: order, requiresRatingCount: requiresRatingCount)
-                selection.add(live[appID] ?? [])
-                try selection.read(chunks[appID] ?? [])
-                result.append(contentsOf: selection.values)
-            }
-            return result.sorted(by: order.precedes)
+                try selection.read(chunks)
+                return selection.values
+            }.sorted(by: order.precedes)
         }
     }
 
@@ -90,43 +71,24 @@ extension RatingHistoryStore {
             || (value.observedAt == cursor.observedAt && value.identityKey > cursor.identityKey)
     }
 
-    private struct BoundedReader {
-        let live: [RatingHistoryRecord]
-        let chunks: [RatingHistoryChunk]
-        let isCompact: Bool
-
-        init(appStoreIDs: [Int64], storefronts: [String], from: Date = .distantPast,
-             to: Date = .distantFuture, in context: ModelContext) throws {
-            let filtersStorefront = !storefronts.isEmpty
-            var raw = FetchDescriptor<AppDailyRating>(predicate: #Predicate {
-                appStoreIDs.contains($0.appStoreID) && (!filtersStorefront || storefronts.contains($0.storefront))
-            })
-            raw.relationshipKeyPathsForPrefetching = [\.storeApp]
-            live = try context.fetch(raw).map(RatingHistoryRecord.init)
-            var descriptor = FetchDescriptor<RatingHistoryChunk>(predicate: #Predicate {
-                appStoreIDs.contains($0.appStoreID) && (!filtersStorefront || storefronts.contains($0.storefront))
-                    && $0.firstObservedAt <= to && $0.lastObservedAt >= from
-            })
-            // Accessing payload/digest later faults them only for selected chunks.
-            descriptor.propertiesToFetch = [\.identityKey, \.appStoreID, \.storefront, \.year,
-                \.firstObservedAt, \.lastObservedAt, \.recordCount, \.formatVersion, \.uncompressedByteCount]
-            chunks = try context.fetch(descriptor)
-            for chunk in chunks {
-                guard chunk.recordCount > 0, chunk.recordCount <= 512,
-                      chunk.formatVersion == 1, chunk.uncompressedByteCount > 0,
-                      chunk.uncompressedByteCount <= 8 * 1_024 * 1_024 else {
-                    throw RatingHistoryError.invalidArchive(chunk.identityKey)
-                }
-            }
-            var stateRequest = FetchDescriptor<StorageMigrationState>(predicate: #Predicate { $0.migrationKey == "storage-v7" })
-            stateRequest.fetchLimit = 1
-            let state = try context.fetch(stateRequest).first
-            // A completed upgrade plus compact ingestion guarantees disjoint
-            // archives and one hot day per scope. Legacy/partial fixtures use the
-            // full reader's overlap reconciliation instead of metadata counts.
-            isCompact = !context.hasChanges && (live.isEmpty || (state?.completed == true && state?.pendingDeletionPayload == nil
-                && Dictionary(grouping: live, by: \.scopeKey).values.allSatisfy { $0.count == 1 }))
+    /// The archives with records in this period, without their payloads.
+    /// Expanding one later reads its payload alone.
+    private static func archives(appStoreIDs: [Int64], storefronts: [String], from: Date = .distantPast,
+                                 to: Date = .distantFuture, in context: ModelContext) throws -> [RatingHistoryChunk] {
+        let filtersStorefront = !storefronts.isEmpty
+        var descriptor = FetchDescriptor<RatingHistoryChunk>(predicate: #Predicate {
+            appStoreIDs.contains($0.appStoreID) && (!filtersStorefront || storefronts.contains($0.storefront))
+                && $0.firstObservedAt <= to && $0.lastObservedAt >= from
+        })
+        descriptor.propertiesToFetch = [\.identityKey, \.appStoreID, \.storefront, \.year,
+            \.firstObservedAt, \.lastObservedAt, \.recordCount, \.formatVersion, \.uncompressedByteCount]
+        let chunks = try context.fetch(descriptor)
+        for chunk in chunks where !PackedRatingHistory.hasValidMetadata(
+            recordCount: chunk.recordCount, formatVersion: chunk.formatVersion, byteCount: chunk.uncompressedByteCount
+        ) {
+            throw RatingHistoryError.invalidArchive(chunk.identityKey)
         }
+        return chunks
     }
 
     private struct Selection {
@@ -138,14 +100,16 @@ extension RatingHistoryStore {
         var to: Date = .distantFuture
         private(set) var values: [RatingHistoryRecord] = []
 
+        /// Every record is in one archive only, so nothing is added twice.
         mutating func add(_ records: [RatingHistoryRecord]) {
-            var byKey = Dictionary(uniqueKeysWithValues: values.map { ($0.identityKey, $0) })
-            for record in records where record.observedAt >= from && record.observedAt <= to
-                && (!requiresRatingCount || record.ratingCount != nil) && isAfter(record, cursor: cursor) {
-                if let prior = byKey[record.identityKey], prior.observedAt > record.observedAt { continue }
-                byKey[record.identityKey] = record
+            let last = values.count == limit ? values.last : nil
+            let added = records.filter { record in
+                record.observedAt >= from && record.observedAt <= to
+                    && (!requiresRatingCount || record.ratingCount != nil) && isAfter(record, cursor: cursor)
+                    && last.map { order.precedes(record, $0) } != false
             }
-            values = Array(byKey.values.sorted(by: order.precedes).prefix(limit))
+            guard !added.isEmpty else { return }
+            values = Array((values + added).sorted(by: order.precedes).prefix(limit))
         }
 
         mutating func read(_ chunks: [RatingHistoryChunk]) throws {

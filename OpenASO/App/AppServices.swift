@@ -2,16 +2,23 @@ import Foundation
 import Observation
 import SwiftData
 
+/// Loads the App Store pages of ranked apps one after another.
 actor RankingMetadataEnrichmentWorkQueue {
     typealias Handler = @Sendable (RankingMetadataEnrichmentRequest) async -> Void
+    typealias Filter = @Sendable ([RankingMetadataEnrichmentRequest]) async -> [RankingMetadataEnrichmentRequest]
 
+    private static let filterBatchSize = 200
+
+    private let filter: Filter
     private let handler: Handler
     private var pendingRequests: [RankingMetadataEnrichmentRequest] = []
-    private var nextPendingIndex = 0
     private var seenRequests = Set<RankingMetadataEnrichmentRequest>()
     private var isDraining = false
 
-    init(handler: @escaping Handler) {
+    /// - Parameter filter: Returns the requests that need work. Nearly every
+    ///   stored page is fresh, and this looks at many of them at once.
+    init(filter: @escaping Filter = { $0 }, handler: @escaping Handler) {
+        self.filter = filter
         self.handler = handler
     }
 
@@ -22,17 +29,17 @@ actor RankingMetadataEnrichmentWorkQueue {
 
         guard !isDraining else { return }
         isDraining = true
-        defer {
-            pendingRequests.removeAll(keepingCapacity: true)
-            nextPendingIndex = 0
-            isDraining = false
-        }
+        defer { isDraining = false }
 
-        while nextPendingIndex < pendingRequests.count {
-            let request = pendingRequests[nextPendingIndex]
-            nextPendingIndex += 1
-            await handler(request)
-            seenRequests.remove(request)
+        while !pendingRequests.isEmpty {
+            let batch = Array(pendingRequests.prefix(Self.filterBatchSize))
+            pendingRequests.removeFirst(batch.count)
+            let needed = await filter(batch)
+            seenRequests.subtract(Set(batch).subtracting(needed))
+            for request in needed {
+                await handler(request)
+                seenRequests.remove(request)
+            }
         }
     }
 }
@@ -69,7 +76,8 @@ final class AppServices {
     let reviewLanguageDetectionService: ReviewLanguageDetectionService
     let appleAdsPlatformAPI: any AppleAdsPlatformAPI
     let keywordMetricsService: KeywordMetricsService
-    let keywordInsightsService: KeywordInsightsService
+    let keywordWorkspaces: KeywordWorkspaceStore
+    let ratings: AppRatingsStore
     let keywordSuggestionService: KeywordSuggestionService
     let rankedAppPricingService: RankedAppPricingService
     let visibleProductPricingService: VisibleProductPricingService
@@ -202,7 +210,6 @@ final class AppServices {
             webSessionStore: appleAdsWebSessionStore,
             apiClient: appleAdsPlatformAPI
         )
-        let keywordInsightsService = KeywordInsightsService()
         let rankedAppPricingService = RankedAppPricingService(httpClient: httpClient)
         let visibleProductPricingService = VisibleProductPricingService(
             httpClient: httpClient
@@ -221,7 +228,16 @@ final class AppServices {
             }
         let metadataEnrichmentScheduler: (@Sendable ([RankingMetadataEnrichmentRequest]) -> Void)?
         if let backgroundModelStore {
-            let metadataEnrichmentQueue = RankingMetadataEnrichmentWorkQueue { request in
+            let metadataEnrichmentQueue = RankingMetadataEnrichmentWorkQueue(filter: { requests in
+                (try? await backgroundModelStore.read { modelContext in
+                    try catalogService.requestsNeedingEnrichment(
+                        requests,
+                        freshnessInterval: RankingRefreshCoordinator.metadataEnrichmentFreshnessInterval,
+                        in: modelContext
+                    )
+                }) ?? []
+            }) { request in
+                // The page may have been loaded since the whole list was checked.
                 let shouldEnrich = (try? await backgroundModelStore.read { modelContext in
                     try catalogService.shouldEnrichStorefrontMetadata(
                         appStoreID: request.appStoreID,
@@ -425,7 +441,8 @@ final class AppServices {
         self.reviewLanguageDetectionService = reviewLanguageDetectionService
         self.appleAdsPlatformAPI = appleAdsPlatformAPI
         self.keywordMetricsService = keywordMetricsService
-        self.keywordInsightsService = keywordInsightsService
+        self.keywordWorkspaces = KeywordWorkspaceStore(modelStore: backgroundModelStore)
+        self.ratings = AppRatingsStore(modelStore: backgroundModelStore)
         self.keywordSuggestionService = KeywordSuggestionService()
         self.rankedAppPricingService = rankedAppPricingService
         self.visibleProductPricingService = visibleProductPricingService
@@ -528,10 +545,6 @@ final class AppServices {
         self.appMetadataRefreshProgressStore.setRevisionHandler { [weak self] _, _ in
             self?.markBackgroundModelStoreChanged()
         }
-    }
-
-    func prepareBackgroundModelStore() async {
-        await backgroundModelStore?.prepare()
     }
 
     func markBackgroundModelStoreChanged() {
@@ -641,11 +654,6 @@ final class AppServices {
                             total: total,
                             failureCount: failureCount,
                             refreshID: refreshID
-                        )
-                    },
-                    didPersist: { update in
-                        await refreshProgressStore.recordKeywordDataUpdated(
-                            identityKeys: update.trackIdentityKeys
                         )
                     }
                 )

@@ -76,6 +76,102 @@ struct OpenASOMCPServiceTests {
     }
 
     @Test
+    func listAppsPagesThroughTrackedThenCatalogAppsWithTheirOwnCounts() async throws {
+        let context = try MCPTestContext(resolver: StubMCPAppResolver(
+            resolvedApps: [1234: makeResolvedApp(appStoreID: 1234, name: "Middle", subtitle: nil)]
+        ))
+        let service = context.service
+        let focus = try context.insertTrackedApp(appStoreID: 123, name: "Focus Timer")
+        let notes = try context.insertTrackedApp(appStoreID: 200, name: "Another")
+        let folder = AppFolder(name: "Productivity", sortOrder: 0)
+        context.modelContext.insert(folder)
+        focus.folder = folder
+        focus.sidebarSortOrder = 0
+        notes.sidebarSortOrder = 1
+        // Untracked apps sort by name, and by identifier where names match.
+        // 1234 also starts with the digits of a tracked app.
+        for (appStoreID, name) in [(31, "Zebra"), (32, "Alpha"), (30, "Alpha"), (1234, "Middle")] as [(Int64, String)] {
+            try context.insertStoreApp(appStoreID: appStoreID, name: name)
+        }
+        try context.insertKeyword("focus timer", trackedApp: focus.storeApp, storefront: "us")
+        try context.insertScreenshots(for: focus.storeApp)
+        let reviewed = isoDate("2026-01-01T10:00:00Z")
+        try context.insertReviews(for: focus.storeApp, ["a", "b"].map {
+            ReviewSeed(id: $0, storefront: "us", rating: 5, version: "1.0", reviewedAt: reviewed)
+        })
+        let similar = try #require(try context.modelContext.fetch(
+            FetchDescriptor<StoreApp>(predicate: #Predicate { $0.appStoreID == 1234 })
+        ).first)
+        try context.insertReviews(for: similar, [
+            ReviewSeed(id: "c", storefront: "us", rating: 1, version: "1.0", reviewedAt: reviewed)
+        ])
+        for (storefront, count, hour) in [("us", 10, 1), ("gb", 20, 3), ("fr", 30, 2)] {
+            context.modelContext.insert(LatestAppRating(
+                appStoreID: 123, storefront: storefront, ratingCount: count, averageRating: 4.5,
+                observedAt: reviewed.addingTimeInterval(Double(hour) * 3_600), storeApp: focus.storeApp
+            ))
+        }
+        try context.modelContext.save()
+
+        let all = try await service.listApps(includeUntrackedCatalogApps: true)
+        let expectedIDs = ["123", "200", "30", "32", "1234", "31"]
+        #expect(all.items.map(\.id) == expectedIDs)
+        #expect(all.total == 6)
+        #expect(all.nextCursor == nil)
+        let first = try #require(all.items.first)
+        #expect(first.isTracked && first.folder == "Productivity")
+        #expect((first.keywordCount, first.reviewCount, first.screenshotCount) == (1, 2, 3))
+        #expect(first.latestRating?.storefront == "gb")
+        #expect(all.items.map(\.reviewCount) == [2, 0, 0, 0, 1, 0])
+
+        for limit in 1...5 {
+            var ids: [String] = []
+            var cursor: String?
+            repeat {
+                let page = try await service.listApps(
+                    includeUntrackedCatalogApps: true, page: OpenASOMCPPageRequest(limit: limit, cursor: cursor)
+                )
+                #expect(page.total == 6)
+                ids += page.items.map(\.id)
+                cursor = page.nextCursor
+            } while cursor != nil && ids.count < 20
+            #expect(ids == expectedIDs)
+        }
+
+        let inFolder = try await service.listApps(includeUntrackedCatalogApps: true, folder: "productivity")
+        #expect(inFolder.items.map(\.id) == ["123", "30", "32", "1234", "31"])
+        #expect(try await service.listApps(folder: "Games").items.isEmpty)
+
+        // Reads the counts inside the transaction that tracks the app.
+        let added = try await service.addTrackedApp(appStoreID: 1234, storefront: "us")
+        #expect(added.app.isTracked && added.app.reviewCount == 1)
+        #expect(added.app.keywordCount == 0)
+    }
+
+    @Test
+    func listKeywordsComparesTheTwoNewestRankingDays() async throws {
+        let context = try MCPTestContext()
+        let target = try context.insertTrackedApp(appStoreID: 123, name: "Focus Timer").storeApp
+        let track = try context.insertKeyword("focus", trackedApp: target, storefront: "us")
+        // Its key continues with the same characters.
+        let longer = try context.insertKeyword("focus timer", trackedApp: target, storefront: "us")
+        for (day, rank) in [(3, 9), (1, 30), (2, 14)] {
+            _ = try context.insertDailyRanking(
+                track: track, rank: rank, resultCount: 50 + day, searchedAt: isoDate("2026-05-0\(day)T10:00:00Z")
+            )
+        }
+        _ = try context.insertDailyRanking(track: longer, rank: 1, resultCount: 9, searchedAt: isoDate("2026-05-04T10:00:00Z"))
+
+        let page = try await context.service.listKeywords(appStoreID: 123)
+        let summary = try #require(page.items.first { $0.keyword == "focus" })
+        #expect((summary.latestRank, summary.previousRank, summary.rankDelta) == (9, 14, 5))
+        #expect(summary.resultCount == 53)
+        #expect(summary.latestRankingObservedAt == isoDate("2026-05-03T10:00:00Z"))
+        let other = try #require(page.items.first { $0.keyword == "focus timer" })
+        #expect((other.latestRank, other.previousRank, other.rankDelta) == (1, nil, nil))
+    }
+
+    @Test
     func searchAndAddTrackedAppUseResolverAndReturnMutationSummaries() async throws {
         let resolved = makeResolvedApp(appStoreID: 123, name: "Focus Timer", subtitle: "Deep work")
         let resolver = StubMCPAppResolver(resolvedApps: [123: resolved], searchResults: [resolved])
@@ -174,6 +270,43 @@ struct OpenASOMCPServiceTests {
         )
         #expect(secondPage.items.map(\.reviewID) == ["gb-mid"])
         #expect(secondPage.nextCursor == nil)
+    }
+
+    @Test
+    func listReviewsCombinesFiltersAndKeepsAStableOrderForEqualDates() async throws {
+        let context = try MCPTestContext()
+        let service = context.service
+        let storeApp = try context.insertTrackedApp(appStoreID: 123, name: "Focus Timer").storeApp
+        let similar = try context.insertTrackedApp(appStoreID: 1234, name: "Similar").storeApp
+        let date = isoDate("2026-02-01T10:00:00Z")
+        try context.insertReviews(for: storeApp, (0..<9).map { index in
+            ReviewSeed(
+                id: "review-\(index)", storefront: index < 6 ? "us" : "gb", rating: 1 + index % 5,
+                version: index.isMultiple(of: 2) ? "1.0" : "2.0", reviewedAt: date
+            )
+        })
+        try context.insertReviews(for: similar, [
+            ReviewSeed(id: "other", storefront: "us", rating: 5, version: "1.0", reviewedAt: date)
+        ])
+
+        var ids: [String] = []
+        var cursor: String?
+        repeat {
+            let page = try await service.listReviews(
+                appStoreID: 123, page: OpenASOMCPPageRequest(limit: 4, cursor: cursor)
+            )
+            #expect(page.total == 9)
+            ids += page.items.map(\.reviewID)
+            cursor = page.nextCursor
+        } while cursor != nil && ids.count < 20
+        #expect(ids.count == 9 && Set(ids).count == 9)
+        #expect(!ids.contains("other"))
+
+        let filtered = try await service.listReviews(
+            appStoreID: 123, storefronts: ["us"], ratingMin: 2, ratingMax: 4, version: "2.0"
+        )
+        #expect(Set(filtered.items.map(\.reviewID)) == ["review-1", "review-3"])
+        #expect(filtered.total == 2)
     }
 
     @Test
@@ -329,6 +462,19 @@ struct OpenASOMCPServiceTests {
             "https://example.com/us-iphone-2.png"
         ])
         #expect(screenshots.items.allSatisfy { $0.storefront == "us" && $0.platform == "iphone" })
+
+        let complete = try await service.listScreenshots(appStoreID: 123).items.map(\.urlString)
+        var paged: [String] = []
+        var cursor: String?
+        repeat {
+            let page = try await service.listScreenshots(
+                appStoreID: 123, page: OpenASOMCPPageRequest(limit: 2, cursor: cursor)
+            )
+            #expect(page.total == 3)
+            paged += page.items.map(\.urlString)
+            cursor = page.nextCursor
+        } while cursor != nil && paged.count < 9
+        #expect(paged == complete && paged.count == 3)
     }
 
     @Test
@@ -2158,16 +2304,7 @@ struct OpenASOMCPServiceTests {
 
         let crawls = try context.modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
         let crawl = try #require(crawls.first)
-        let crawlKey = crawl.observationKey
-        let facts = try context.modelContext.fetch(
-            FetchDescriptor<RankingFact>(
-                predicate: #Predicate { fact in
-                    fact.observation.observationKey == crawlKey
-                }
-            )
-        )
-        #expect(facts.map(\.appStoreID).sorted() == [123, 789])
-        #expect(facts.count == 2)
+        #expect(try storedRankedApps(of: [crawl], in: context.modelContext).map(\.appStoreID).sorted() == [123, 789])
     }
 
     @Test
@@ -3049,16 +3186,9 @@ struct OpenASOMCPServiceTests {
         #expect(!traversedKeys.contains(insertedAfterFirstPage.observationKey))
     }
 
-    @Test(arguments: [false, true])
-    func ratingHistoryIsAppScopedFilteredAndKeysetPaginated(archived: Bool) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("OpenASO-MCP-Archive-\(UUID())")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let url = root.appendingPathComponent("default.store")
-        let schema = ModelContainerFactory.schema
-        let container = try ModelContainer(for: schema, migrationPlan: OpenASOMigrationPlan.self,
-            configurations: ModelConfiguration(schema: schema, url: url))
-        let context = try MCPTestContext(modelContainer: container)
+    @Test
+    func ratingHistoryIsAppScopedFilteredAndKeysetPaginated() async throws {
+        let context = try MCPTestContext()
         let target = try context.insertStoreApp(appStoreID: 123, name: "Focus Timer")
         let other = try context.insertStoreApp(appStoreID: 999, name: "Other Timer")
         let tiedGB = try context.insertRatingSnapshot(
@@ -3104,7 +3234,6 @@ struct OpenASOMCPServiceTests {
         )
         let tiedKeys = [tiedGB.identityKey, tiedUS.identityKey].sorted()
         let oldUSKey = oldUS.identityKey
-        if archived { try StorageSchemaV7Migrator.migrateIfNeeded(at: url) }
 
         let first = try await context.service.listRatingHistory(
             appStoreID: 123,
@@ -3706,14 +3835,13 @@ private struct MCPTestContext {
         modelContext.insert(us)
         modelContext.insert(gb)
 
-        let screenshots = [
-            AppStoreScreenshot(appStoreID: storeApp.appStoreID, storefront: "us", platformRaw: "iphone", displayTypeRaw: "phone", sortOrder: 1, urlString: "https://example.com/us-iphone-1.png", width: 1290, height: 2796, source: .appStoreWeb, metadata: us),
-            AppStoreScreenshot(appStoreID: storeApp.appStoreID, storefront: "us", platformRaw: "iphone", displayTypeRaw: "phone", sortOrder: 2, urlString: "https://example.com/us-iphone-2.png", width: 1290, height: 2796, source: .appStoreWeb, metadata: us),
-            AppStoreScreenshot(appStoreID: storeApp.appStoreID, storefront: "gb", platformRaw: "ipad", displayTypeRaw: "tablet", sortOrder: 1, urlString: "https://example.com/gb-ipad-1.png", width: 2048, height: 2732, source: .appStoreWeb, metadata: gb)
-        ]
-        us.screenshots.append(contentsOf: Array(screenshots.prefix(2)))
-        gb.screenshots.append(screenshots[2])
-        screenshots.forEach(modelContext.insert)
+        try StorefrontListingStore.save(StorefrontListing(screenshots: [
+            makeListingScreenshot(displayType: "phone", sortOrder: 1, url: "https://example.com/us-iphone-1.png", width: 1290, height: 2796),
+            makeListingScreenshot(displayType: "phone", sortOrder: 2, url: "https://example.com/us-iphone-2.png", width: 1290, height: 2796)
+        ]), for: us, to: nil, in: modelContext)
+        try StorefrontListingStore.save(StorefrontListing(screenshots: [
+            makeListingScreenshot(platform: "ipad", displayType: "tablet", sortOrder: 1, url: "https://example.com/gb-ipad-1.png", width: 2048, height: 2732)
+        ]), for: gb, to: nil, in: modelContext)
         try modelContext.save()
     }
 
@@ -3727,8 +3855,6 @@ private struct MCPTestContext {
                 storefront: storefront,
                 defaultPlatform: .iphone,
                 name: storeApp.name,
-                descriptionText: description,
-                releaseNotes: releaseNotes,
                 source: .appStoreWeb,
                 lastFetchedAt: isoDate("2026-05-01T00:00:00Z"),
                 storeApp: storeApp
@@ -3745,6 +3871,10 @@ private struct MCPTestContext {
             storeApp.storefrontLatest.append(rating)
             modelContext.insert(metadata)
             modelContext.insert(rating)
+            try StorefrontListingStore.save(
+                StorefrontListing(descriptionText: description, releaseNotes: releaseNotes),
+                for: metadata, to: nil, in: modelContext
+            )
         }
         try modelContext.save()
     }
@@ -3761,13 +3891,15 @@ private struct MCPTestContext {
             defaultPlatform: .iphone,
             name: storeApp.name,
             subtitle: subtitle,
-            descriptionText: description,
             source: .iTunesSearch,
             lastFetchedAt: isoDate("2026-05-01T00:00:00Z"),
             storeApp: storeApp
         )
         storeApp.storefrontMetadata.append(metadata)
         modelContext.insert(metadata)
+        try StorefrontListingStore.save(
+            StorefrontListing(descriptionText: description), for: metadata, to: nil, in: modelContext
+        )
         try modelContext.save()
     }
 
@@ -3785,30 +3917,23 @@ private struct MCPTestContext {
             defaultPlatform: .iphone,
             name: name,
             subtitle: subtitle,
-            descriptionText: description,
-            releaseNotes: "Release notes for \(storefront)",
             source: .appStoreWeb,
             lastFetchedAt: isoDate("2026-05-01T00:00:00Z"),
             storeApp: storeApp
         )
         storeApp.storefrontMetadata.append(metadata)
         modelContext.insert(metadata)
-        for (index, urlString) in screenshotURLs.enumerated() {
-            let screenshot = AppStoreScreenshot(
-                appStoreID: storeApp.appStoreID,
-                storefront: storefront,
-                platformRaw: "iphone",
-                displayTypeRaw: "phone",
-                sortOrder: index,
-                urlString: urlString,
-                width: 1290,
-                height: 2796,
-                source: .appStoreWeb,
-                metadata: metadata
-            )
-            metadata.screenshots.append(screenshot)
-            modelContext.insert(screenshot)
+        let screenshots = screenshotURLs.enumerated().map { index, url in
+            makeListingScreenshot(displayType: "phone", sortOrder: index, url: url, width: 1290, height: 2796)
         }
+        try StorefrontListingStore.save(
+            StorefrontListing(
+                screenshots: screenshots,
+                descriptionText: description,
+                releaseNotes: "Release notes for \(storefront)"
+            ),
+            for: metadata, to: nil, in: modelContext
+        )
         try modelContext.save()
     }
 
@@ -3897,16 +4022,15 @@ private struct MCPTestContext {
             for rankedAppIndex in 0..<rankedAppCount {
                 let position = rankedAppIndex + 1
                 let rankedAppStoreID = Int64((parentIndex + 1) * 1_000 + position)
-                let result = makeRankingFact(
+                try addRankedApp(
                     position: position,
                     appStoreID: rankedAppStoreID,
                     bundleID: "com.example.\(rankedAppStoreID)",
                     name: "Ranked App \(rankedAppStoreID)",
                     sellerName: "Example Seller",
-                    observation: crawl,
+                    to: crawl,
                     in: modelContext
                 )
-                modelContext.insert(result)
             }
             modelContext.insert(TrackedRankingCrawlLink(
                 snapshotKey: snapshot.snapshotKey,
@@ -3945,17 +4069,16 @@ private struct MCPTestContext {
         )
         modelContext.insert(crawl)
         for row in rows {
-            let ranking = makeRankingFact(
+            try addRankedApp(
                 position: row.position,
                 appStoreID: row.appStoreID,
                 bundleID: row.bundleID ?? "com.example.\(row.appStoreID)",
                 name: row.name,
                 subtitle: row.subtitle,
                 sellerName: row.sellerName,
-                observation: crawl,
+                to: crawl,
                 in: modelContext
             )
-            modelContext.insert(ranking)
         }
         try modelContext.save()
         return crawl
@@ -3996,17 +4119,16 @@ private struct MCPTestContext {
             )
             modelContext.insert(crawl)
             for row in rows {
-                let result = makeRankingFact(
+                try addRankedApp(
                     position: row.position,
                     appStoreID: row.appStoreID,
                     bundleID: row.bundleID ?? "com.example.\(row.appStoreID)",
                     name: row.name,
                     subtitle: row.subtitle,
                     sellerName: row.sellerName,
-                    observation: crawl,
+                    to: crawl,
                     in: modelContext
                 )
-                modelContext.insert(result)
             }
             modelContext.insert(TrackedRankingCrawlLink(
                 snapshotKey: snapshot.snapshotKey,
@@ -4034,8 +4156,8 @@ private struct MCPTestContext {
         winningCount: Int = 1,
         confidence: String? = nil,
         source: AppStorefrontSource = .appStorePage
-    ) throws -> AppDailyRating {
-        let rating = AppDailyRating(
+    ) throws -> RatingHistoryRecord {
+        let rating = RatingHistoryRecord(AppDailyRating(
             appStoreID: storeApp.appStoreID,
             storefront: storefront,
             ratingCount: ratingCount,
@@ -4050,10 +4172,9 @@ private struct MCPTestContext {
             submissionCount: submissionCount,
             winningCount: winningCount,
             confidence: confidence,
-            source: source,
-            storeApp: storeApp
-        )
-        modelContext.insert(rating)
+            source: source
+        ))
+        try insertRatings([rating], in: modelContext)
         try modelContext.save()
         return rating
     }

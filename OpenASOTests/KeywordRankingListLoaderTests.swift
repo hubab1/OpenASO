@@ -21,14 +21,14 @@ struct KeywordRankingListLoaderTests {
             resultCount: 300,
             query: query
         )
-        let ranking = makeRankingFact(
+        try addRankedApp(
             position: 1,
             appStoreID: appStoreID,
             bundleID: "com.example.focus",
             name: "Ranking Name",
             subtitle: "Ranking Subtitle",
             sellerName: "Ranking Seller",
-            observation: crawl,
+            to: crawl,
             in: modelContext
         )
         let storeApp = StoreApp(
@@ -58,19 +58,9 @@ struct KeywordRankingListLoaderTests {
             lastFetchedAt: observedAt,
             storeApp: storeApp
         )
-        let screenshot = AppStoreScreenshot(
-            appStoreID: appStoreID,
-            storefront: "us",
-            platformRaw: "iphone",
-            sortOrder: 0,
-            urlString: "https://example.com/screenshot.png",
-            width: 1_290,
-            height: 2_796,
-            source: .appStoreWeb,
-            lastFetchedAt: observedAt,
-            metadata: metadata
+        let screenshot = makeListingScreenshot(
+            sortOrder: 0, url: "https://example.com/screenshot.png", width: 1_290, height: 2_796
         )
-        metadata.screenshots.append(screenshot)
 
         modelContext.insert(Storefront(
             code: "us",
@@ -80,10 +70,11 @@ struct KeywordRankingListLoaderTests {
         ))
         modelContext.insert(query)
         modelContext.insert(crawl)
-        modelContext.insert(ranking)
         modelContext.insert(storeApp)
         modelContext.insert(metadata)
-        modelContext.insert(screenshot)
+        try StorefrontListingStore.save(
+            StorefrontListing(screenshots: [screenshot]), for: metadata, to: nil, in: modelContext
+        )
         modelContext.insert(LatestAppRating(
             appStoreID: appStoreID,
             storefront: "us",
@@ -92,24 +83,16 @@ struct KeywordRankingListLoaderTests {
             observedAt: observedAt,
             storeApp: storeApp
         ))
-        modelContext.insert(AppDailyRating(
-            appStoreID: appStoreID,
-            storefront: "us",
-            ratingCount: 1_200,
-            averageRating: 4.7,
-            ratingDate: "2033-05-17",
-            observedAt: observedAt.addingTimeInterval(-86_400),
-            storeApp: storeApp
-        ))
-        modelContext.insert(AppDailyRating(
-            appStoreID: appStoreID,
-            storefront: "us",
-            ratingCount: 1_250,
-            averageRating: 4.8,
-            ratingDate: "2033-05-18",
-            observedAt: observedAt,
-            storeApp: storeApp
-        ))
+        try insertRatings([("2033-05-17", 1_200, 4.7, -86_400), ("2033-05-18", 1_250, 4.8, 0)].map { day, count, average, offset in
+            RatingHistoryRecord(AppDailyRating(
+                appStoreID: appStoreID,
+                storefront: "us",
+                ratingCount: count,
+                averageRating: average,
+                ratingDate: day,
+                observedAt: observedAt.addingTimeInterval(offset)
+            ))
+        }, in: modelContext)
         try modelContext.save()
 
         let dataSource = KeywordRankingListDataSource.production(
@@ -188,16 +171,16 @@ struct KeywordRankingListLoaderTests {
         )
         modelContext.insert(query)
         modelContext.insert(crawl)
-        modelContext.insert(makeRankingFact(
+        try addRankedApp(
             position: 1,
             appStoreID: backgroundAppStoreID,
             bundleID: "com.example.background-only",
             name: "Background Only",
             subtitle: nil,
             sellerName: "Example",
-            observation: crawl,
+            to: crawl,
             in: modelContext
-        ))
+        )
         try modelContext.save()
 
         let fallbackItem = KeywordRankingListItem(
@@ -356,47 +339,23 @@ struct KeywordRankingListLoaderTests {
         let modelContext = ModelContext(container)
         let baseDate = Date(timeIntervalSince1970: 1_900_000_000)
 
-        for index in 0..<45 {
-            let observedAt = baseDate.addingTimeInterval(TimeInterval(index * 86_400))
-            modelContext.insert(AppDailyRating(
-                appStoreID: 1,
-                storefront: "us",
-                ratingCount: index,
-                averageRating: 4.0,
-                ratingDate: LatestAppRating.ratingDateString(for: observedAt),
-                observedAt: observedAt
-            ))
-            modelContext.insert(AppDailyRating(
-                appStoreID: 1,
-                storefront: "gb",
-                ratingCount: 1_000 + index,
-                averageRating: 4.0,
+        func rating(_ appStoreID: Int64, _ storefront: String, day: Int, count: Int?) -> RatingHistoryRecord {
+            let observedAt = baseDate.addingTimeInterval(TimeInterval(day * 86_400))
+            return RatingHistoryRecord(AppDailyRating(
+                appStoreID: appStoreID,
+                storefront: storefront,
+                ratingCount: count,
+                averageRating: count == nil ? nil : 4,
                 ratingDate: LatestAppRating.ratingDateString(for: observedAt),
                 observedAt: observedAt
             ))
         }
-        for index in 45..<50 {
-            let observedAt = baseDate.addingTimeInterval(TimeInterval(index * 86_400))
-            modelContext.insert(AppDailyRating(
-                appStoreID: 1,
-                storefront: "us",
-                ratingCount: nil,
-                averageRating: nil,
-                ratingDate: LatestAppRating.ratingDateString(for: observedAt),
-                observedAt: observedAt
-            ))
-        }
-        for index in 0..<8 {
-            let observedAt = baseDate.addingTimeInterval(TimeInterval(index * 86_400))
-            modelContext.insert(AppDailyRating(
-                appStoreID: 2,
-                storefront: "us",
-                ratingCount: 100 + index,
-                averageRating: 4.0,
-                ratingDate: LatestAppRating.ratingDateString(for: observedAt),
-                observedAt: observedAt
-            ))
-        }
+        try insertRatings(
+            (0..<45).flatMap { [rating(1, "us", day: $0, count: $0), rating(1, "gb", day: $0, count: 1_000 + $0)] }
+                + (45..<50).map { rating(1, "us", day: $0, count: nil) }
+                + (0..<8).map { rating(2, "us", day: $0, count: 100 + $0) },
+            in: modelContext
+        )
         try modelContext.save()
 
         let snapshotsByID = try KeywordRankingListLoader.ratingSnapshotsByID(
@@ -596,25 +555,12 @@ struct KeywordRankingListLoaderTests {
             source: .appStoreWeb,
             storeApp: storeApp
         )
-        if let screenshotURL {
-            metadata.screenshots.append(AppStoreScreenshot(
-                appStoreID: 1,
-                storefront: "us",
-                platformRaw: "iphone",
-                sortOrder: 0,
-                urlString: screenshotURL,
-                source: .appStoreWeb,
-                metadata: metadata
-            ))
-        }
+        let screenshots = screenshotURL.map { [makeListingScreenshot(sortOrder: 0, url: $0)] } ?? []
 
         let row = KeywordRankingCatalogRow(
             item: item,
             storeApp: StoreAppDisplayValue(storeApp),
-            storefrontMetadata: AppStorefrontMetadataDisplayValue(
-                metadata,
-                includeScreenshots: screenshotURL != nil
-            ),
+            storefrontMetadata: AppStorefrontMetadataDisplayValue(metadata, screenshots: screenshots),
             usMetadata: nil,
             latestRating: nil,
             ratingSnapshots: []

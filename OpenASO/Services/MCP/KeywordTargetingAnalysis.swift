@@ -21,27 +21,27 @@ enum KeywordTargetingText {
 }
 
 struct KeywordAppContext: Sendable {
-    let name: String
-    let featureText: String
-    var locale = "en-US"
+    let locale: String
+    let brandTokens: [String]
+    private let featureTokens: Set<String>
 
-    var brandTokens: [String] {
-        var prefix = name
+    init(name: String, featureText: String, locale: String = "en-US") {
+        self.locale = locale
+        var brand = name
         for separator in [" - ", " – ", " — ", ": ", " | "] {
-            if let range = prefix.range(of: separator) { prefix = String(prefix[..<range.lowerBound]) }
+            if let range = brand.range(of: separator) { brand = String(brand[..<range.lowerBound]) }
         }
-        return KeywordTargetingText.tokens(prefix)
+        brandTokens = KeywordTargetingText.tokens(brand)
+        featureTokens = Set(KeywordTargetingText.tokens(name + " " + featureText).map {
+            KeywordTargetingText.variant($0, locale: locale)
+        })
     }
 
     func relevance(_ keyword: String) -> KeywordRelevance {
-        let words = KeywordTargetingText.tokens(keyword).filter {
-            !KeywordTargetingText.filler(locale).contains($0)
-        }
+        let filler = KeywordTargetingText.filler(locale)
         let keywordTokens = KeywordTargetingText.tokens(keyword)
+        let words = keywordTokens.filter { !filler.contains($0) }
         let brand = !brandTokens.isEmpty && keywordTokens.windowsContain(brandTokens)
-        let featureTokens = Set(KeywordTargetingText.tokens(name + " " + featureText).map {
-            KeywordTargetingText.variant($0, locale: locale)
-        })
         let matched = words.filter { featureTokens.contains(KeywordTargetingText.variant($0, locale: locale)) }
         return .init(
             score: brand ? 1 : (words.isEmpty ? 0 : Double(matched.count) / Double(words.count)),

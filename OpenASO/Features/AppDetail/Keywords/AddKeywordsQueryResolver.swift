@@ -6,6 +6,7 @@ enum AddKeywordsQueryResolver {
         let term: String
         let storefront: String
         let platform: AppPlatform
+        var notes = ""
 
         var queryKey: String {
             KeywordQuery.makeQueryKey(
@@ -70,7 +71,6 @@ enum AddKeywordsQueryResolver {
         return candidates
     }
 
-    @MainActor
     static func existingTrackIdentityKeys(
         for candidates: [Candidate],
         appStoreID: Int64,
@@ -104,7 +104,6 @@ enum AddKeywordsQueryResolver {
         return existingIdentityKeys
     }
 
-    @MainActor
     static func resolveQueries(
         for candidates: [Candidate],
         in modelContext: ModelContext,

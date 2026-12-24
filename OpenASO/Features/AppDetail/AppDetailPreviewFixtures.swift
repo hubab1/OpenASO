@@ -237,24 +237,17 @@ private struct AppDetailPreviewHarness: View {
         modelContext.insert(observation)
 
         let rank = max(1, min(9, keyword.count % 10))
-        for (index, app) in rankedApps(rank: rank, competitors: competitors).enumerated() {
-            let rankingAppStoreID = app.id == 6448311069 ? trackedAppID : app.id
-            let revision = RankingAppRevision(
-                appStoreID: rankingAppStoreID,
+        let apps = rankedApps(rank: rank, competitors: competitors).enumerated().map { index, app in
+            RankedApp(
+                position: index + 1,
+                appStoreID: app.id == 6448311069 ? trackedAppID : app.id,
                 bundleID: app.bundleID,
                 name: app.name,
                 subtitle: nil,
                 sellerName: app.seller
             )
-            let item = RankingFact(
-                position: index + 1,
-                appStoreID: rankingAppStoreID,
-                revision: revision,
-                observation: observation
-            )
-            modelContext.insert(revision)
-            modelContext.insert(item)
         }
+        try! RankingResultStore.replaceList(of: observation, with: apps, in: modelContext)
     }
 
     private static func rankedApps(
