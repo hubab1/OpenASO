@@ -143,7 +143,9 @@ struct KeywordTableView: View {
         case .help(.refresh, let row):
             refresh([row])
         case .help(.reconnect, _), .help(.openSettings, _):
-            services.settingsStore.requestSettingsFocus(.webSession)
+            services.settingsStore.requestSettingsFocus(
+                services.keywordPopularityAccess == .refused ? .platformAPI : .webSession
+            )
             openSettings()
         }
     }

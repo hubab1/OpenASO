@@ -7,10 +7,14 @@ enum KeywordPopularityAccess: Equatable {
     case connected
     /// The only connection is a sign-in that has expired.
     case expired
+    /// Apple doesn't accept the saved key any more. OpenASO doesn't ask Web Access then.
+    case refused
 }
 
 extension AppServices {
     var keywordPopularityAccess: KeywordPopularityAccess {
+        let credentials = appleAdsCredentialStore
+        if credentials.hasCompleteAPICredentials, credentials.lastAPICheck?.isAccepted == false { return .refused }
         if hasAppleAdsPopularityConnection { return .connected }
         return appleAdsWebSessionStore.hasSession ? .expired : .notConnected
     }
@@ -60,6 +64,9 @@ struct KeywordPopularityNote: Equatable {
         if access == .expired {
             reason = "Your Apple Ads sign-in has expired."
             action = .reconnect
+        } else if access == .refused {
+            reason = "Apple Ads doesn't accept your key."
+            action = .openSettings
         } else if let message {
             let cause = message.trimmingPrefix("Popularity failed to fetch.").trimmingCharacters(in: .whitespaces)
             // A technical text such as "HTTP 503" is no sentence and helps nobody.

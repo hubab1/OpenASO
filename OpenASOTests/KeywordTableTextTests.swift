@@ -161,6 +161,10 @@ struct KeywordTableTextTests {
         #expect(expired?.text == "Popularity is from \(day). Your Apple Ads sign-in has expired.")
         #expect(expired?.action == .reconnect)
 
+        let refused = note(popularity: 27, age: age, access: .refused)
+        #expect(refused?.text == "Popularity is from \(day). Apple Ads doesn't accept your key.")
+        #expect(refused?.action == .openSettings)
+
         let lastYear = note(popularity: 27, age: 200 * 86_400)
         let dayWithYear = (now - 200 * 86_400).formatted(.dateTime.day().month(.wide).year())
         #expect(lastYear?.text.hasPrefix("Popularity is from \(dayWithYear).") == true)

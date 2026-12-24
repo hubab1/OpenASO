@@ -27,6 +27,7 @@ struct AppDetailMessageTests {
         #expect(message(.expired) == .keywordsNotRefreshed(failures))
         openFailures = nil
         #expect(message(.expired) == .appleAdsExpired)
+        #expect(message(.refused) == .appleAdsRefused)
         #expect(message(.missing) == .appleAdsMissing)
         #expect(message(.missing, offers: false) == nil)
         #expect(message(.connected) == nil)

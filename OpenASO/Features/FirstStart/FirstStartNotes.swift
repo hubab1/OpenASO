@@ -9,17 +9,14 @@ struct FirstStartNotes: Equatable {
     let usageData: String?
 
     /// - Parameters:
-    ///   - checkMinutes: When the daily check starts, in minutes after midnight. Nil if it is switched off.
+    ///   - checkHour: When the daily check starts. Nil if it is switched off.
     ///   - sendsUsageData: Whether the switch for usage data is on.
-    init(checkMinutes: Int?, sendsUsageData: Bool, locale: Locale = .autoupdatingCurrent) {
-        dailyCheck = checkMinutes.map {
-            // A day without clock changes, because on some real days an hour is missing.
-            let time = Date(timeIntervalSinceReferenceDate: TimeInterval($0 * 60))
-            let style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: .gmt)
-            return "OpenASO checks your ranks once a day, after \(time.formatted(style))."
+    init(checkHour: Int?, sendsUsageData: Bool, locale: Locale = .autoupdatingCurrent) {
+        dailyCheck = checkHour.map {
+            "OpenASO checks your ranks once a day, after \(DisplayText.hour($0, locale: locale))."
         }
         usageData = sendsUsageData
-            ? "\(checkMinutes == nil ? "OpenASO" : "It") sends anonymous usage data. You can turn this off in"
+            ? "\(checkHour == nil ? "OpenASO" : "It") sends anonymous usage data. You can turn this off in"
             : nil
     }
 }
@@ -32,7 +29,7 @@ struct FirstStartNotesView: View {
     private var notes: FirstStartNotes {
         let settings = services.settingsStore
         return FirstStartNotes(
-            checkMinutes: settings.isAutomaticRefreshEnabled ? settings.refreshTimeMinutes : nil,
+            checkHour: settings.isAutomaticRefreshEnabled ? settings.refreshHour : nil,
             sendsUsageData: settings.isAnalyticsEnabled
         )
     }

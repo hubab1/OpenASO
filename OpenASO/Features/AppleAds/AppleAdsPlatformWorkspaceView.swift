@@ -42,6 +42,9 @@ private struct AppleAdsPage: View {
         .onChange(of: services.appleAdsCredentialStore.apiCredentials, initial: true) {
             model.connectionDidChange()
         }
+        .onChange(of: services.appleAdsCredentialStore.lastAPICheck?.isAccepted) { _, isAccepted in
+            if isAccepted == true { model.keyWasAccepted() }
+        }
     }
 
     @ViewBuilder

@@ -75,6 +75,12 @@ final class AppleAdsPlatformWorkspaceModel {
         loadTab()
     }
 
+    /// Settings has found out that the key works after all. Nobody has to press Refresh here then.
+    func keyWasAccepted() {
+        guard accountsRequest.failure != nil else { return }
+        refresh()
+    }
+
     func selectAccount(_ id: AppleAdsPlatformAccount.ID) {
         guard id != selectedAccountID else { return }
         var credentials = credentialStore.apiCredentials
@@ -99,6 +105,9 @@ final class AppleAdsPlatformWorkspaceModel {
                 try use(connection, for: credentials)
             } catch {
                 guard !Task.isCancelled else { return }
+                if let check = KeyCheckProblem.appleAds(error).savedCheck(at: .now) {
+                    credentialStore.recordAPICheck(check, of: credentials)
+                }
                 accountsRequest = .failed(AppleAdsFailure(error))
             }
         }
@@ -109,6 +118,8 @@ final class AppleAdsPlatformWorkspaceModel {
         let currentCredentials = credentialStore.apiCredentials
         guard currentCredentials.hasSameKey(as: credentials) else { return }
         accounts = connection.accounts
+        credentialStore.saveAdAccounts(connection.accounts)
+        credentialStore.recordAPICheck(SavedKeyCheck(date: .now), of: credentials)
         guard currentCredentials == credentials, connection.applying(to: credentials) != credentials else { return }
         try credentialStore.saveAPICredentials(connection.applying(to: credentials))
         connectionDidChange()

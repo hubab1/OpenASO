@@ -82,6 +82,11 @@ struct AppDetailProblemRow: View {
                 .needsYou, "Reconnect Apple Ads to update popularity.",
                 action: .init("Reconnect…") { openAppleAdsSettings(.webSession) }
             )
+        case .appleAdsRefused:
+            MessageRow(
+                .failed, "Apple Ads doesn't accept your key, so popularity can't be updated.",
+                action: .init("Open Settings…") { openAppleAdsSettings(.platformAPI) }
+            )
         case .popularityNotRefreshed(let error):
             MessageRow(
                 .failed, "Popularity could not be updated.", details: error.fullText,
@@ -143,7 +148,9 @@ struct AppDetailProblemRow: View {
 private extension AppServices {
     var appleAdsPopularityAccess: AppleAdsPopularityAccess {
         // A Keychain that could not be read yet is no reason to ask for a sign-in.
-        if hasAppleAdsPopularityConnection || appleAdsWebSessionStore.hasPendingTransientReadRecovery {
+        if keywordPopularityAccess == .refused {
+            .refused
+        } else if hasAppleAdsPopularityConnection || appleAdsWebSessionStore.hasPendingTransientReadRecovery {
             .connected
         } else if appleAdsWebSessionStore.hasSession {
             .expired

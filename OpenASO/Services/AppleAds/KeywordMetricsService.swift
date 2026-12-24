@@ -171,12 +171,19 @@ final class KeywordMetricsService: Sendable {
         credentials: AppleAdsCredentials,
         asOf date: Date
     ) async throws -> [String: Int] {
-        let rows = try await apiClient.searchTermPopularity(
-            for: searchTerms,
-            countryOrRegion: countryOrRegion,
-            window: .recentCompletedWeeks(asOf: date),
-            using: credentials
-        )
+        let rows: [AppleAdsSearchTermPopularity]
+        do {
+            rows = try await apiClient.searchTermPopularity(
+                for: searchTerms,
+                countryOrRegion: countryOrRegion,
+                window: .recentCompletedWeeks(asOf: date),
+                using: credentials
+            )
+            await keyWasAccepted(credentials)
+        } catch {
+            await keyMayBeRefused(credentials, error: error)
+            throw error
+        }
 
         var latestRows: [String: AppleAdsSearchTermPopularity] = [:]
         for row in rows where row.popularity1to100 != nil {
@@ -195,6 +202,20 @@ final class KeywordMetricsService: Sendable {
         }
 
         return latestRows.compactMapValues(\.popularity1to100)
+    }
+
+    @MainActor
+    private func keyWasAccepted(_ credentials: AppleAdsCredentials) {
+        // Settings needs no new date for each of many requests.
+        guard credentialStore.lastAPICheck?.isAccepted == false else { return }
+        credentialStore.recordAPICheck(SavedKeyCheck(date: .now), of: credentials)
+    }
+
+    @MainActor
+    private func keyMayBeRefused(_ credentials: AppleAdsCredentials, error: any Error) {
+        guard AppleAdsFailure(error).needsSettings,
+              let check = KeyCheckProblem.appleAds(error).savedCheck(at: .now) else { return }
+        credentialStore.recordAPICheck(check, of: credentials)
     }
 
     private func fetchPopularityScoresWithFallback(
