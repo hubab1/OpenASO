@@ -696,6 +696,20 @@
 		5BCDFE964F9C43E9D77279F7 /* ReviewTextsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E470796B6BC62533E24F063 /* ReviewTextsTests.swift */; };
 		A96FF20A45ED27ED8B9BF567 /* ReviewPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70873AC13A742F79281E17B8 /* ReviewPageTests.swift */; };
 		37C0CE24AC40EB2A272B41FE /* ReviewTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2CD1A74FE02C08D3E067CEC /* ReviewTestSupport.swift */; };
+		E5D3F1ACFA752B3E7553B8D4 /* RatingsCoverage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2190144A344ED8D77F1B8C2E /* RatingsCoverage.swift */; };
+		3A0C856DBB0DB824A878F6D5 /* NewAppRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 943157ACBC2575F9128F104E /* NewAppRefresh.swift */; };
+		1D382B489FB7D32C6EBFFF9B /* AppDetailRefreshProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F7A475ED5D9A65D7F1661BE /* AppDetailRefreshProgress.swift */; };
+		4D551A81D7DB868FDA0124FA /* AppDetailRefreshRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCD2005B8E27360C847E9D53 /* AppDetailRefreshRun.swift */; };
+		48EFDD4E18AB401586E48098 /* AppDetailRefreshQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EAE04863B2A87F78226369B /* AppDetailRefreshQueue.swift */; };
+		F1B9043F41EB063261334CBD /* RatingsReviewsRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 557956D2C6A9A6E8D01BC5B0 /* RatingsReviewsRefresher.swift */; };
+		52498D28B276187AE660B40C /* RatingsDownloadLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE376F3FCBDCD166993B6C6D /* RatingsDownloadLog.swift */; };
+		88C84E89B3D67A6525CB6CBA /* ReviewCheckPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93851FD1219BB04F32437846 /* ReviewCheckPlan.swift */; };
+		2C01BB25FB0EF256BCDF9134 /* AppDetailRefreshQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E9050A0CED77A25036D4CB /* AppDetailRefreshQueueTests.swift */; };
+		8E7ED90CC68145E52D27CB60 /* RatingsRefreshTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54D7E0EE3A668DE8D0FC6198 /* RatingsRefreshTestSupport.swift */; };
+		EF0294A7C7AD5530AB3F57E8 /* RatingsDownloadLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78581D1AFB37051AEC7661DA /* RatingsDownloadLogTests.swift */; };
+		4BE8203FA7747E848EBCE808 /* RefreshRequestCountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4215CB64B4919D144BF8C973 /* RefreshRequestCountTests.swift */; };
+		271FFF540684B577AA3AA5B1 /* RatingsReviewsRefresherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9535CD591C149856BE8178E1 /* RatingsReviewsRefresherTests.swift */; };
+		827559A04DE78F05CE024FCA /* FakeAppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FCEC59A1C50E952E8090D0C /* FakeAppStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1311,6 +1325,20 @@
 		5E470796B6BC62533E24F063 /* ReviewTextsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewTextsTests.swift; sourceTree = "<group>"; };
 		70873AC13A742F79281E17B8 /* ReviewPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPageTests.swift; sourceTree = "<group>"; };
 		D2CD1A74FE02C08D3E067CEC /* ReviewTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewTestSupport.swift; sourceTree = "<group>"; };
+		2190144A344ED8D77F1B8C2E /* RatingsCoverage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsCoverage.swift; sourceTree = "<group>"; };
+		943157ACBC2575F9128F104E /* NewAppRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewAppRefresh.swift; sourceTree = "<group>"; };
+		8F7A475ED5D9A65D7F1661BE /* AppDetailRefreshProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDetailRefreshProgress.swift; sourceTree = "<group>"; };
+		BCD2005B8E27360C847E9D53 /* AppDetailRefreshRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDetailRefreshRun.swift; sourceTree = "<group>"; };
+		4EAE04863B2A87F78226369B /* AppDetailRefreshQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDetailRefreshQueue.swift; sourceTree = "<group>"; };
+		557956D2C6A9A6E8D01BC5B0 /* RatingsReviewsRefresher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsReviewsRefresher.swift; sourceTree = "<group>"; };
+		AE376F3FCBDCD166993B6C6D /* RatingsDownloadLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsDownloadLog.swift; sourceTree = "<group>"; };
+		93851FD1219BB04F32437846 /* ReviewCheckPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewCheckPlan.swift; sourceTree = "<group>"; };
+		08E9050A0CED77A25036D4CB /* AppDetailRefreshQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDetailRefreshQueueTests.swift; sourceTree = "<group>"; };
+		54D7E0EE3A668DE8D0FC6198 /* RatingsRefreshTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsRefreshTestSupport.swift; sourceTree = "<group>"; };
+		78581D1AFB37051AEC7661DA /* RatingsDownloadLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsDownloadLogTests.swift; sourceTree = "<group>"; };
+		4215CB64B4919D144BF8C973 /* RefreshRequestCountTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefreshRequestCountTests.swift; sourceTree = "<group>"; };
+		9535CD591C149856BE8178E1 /* RatingsReviewsRefresherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsReviewsRefresherTests.swift; sourceTree = "<group>"; };
+		9FCEC59A1C50E952E8090D0C /* FakeAppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeAppStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1350,6 +1378,7 @@
 			children = (
 				5CAFBFD71692DC8301B97EE1 /* AppAdderTests.swift */,
 				8DA9A44E28375A9C32606E39 /* AppDetailMessageTests.swift */,
+				08E9050A0CED77A25036D4CB /* AppDetailRefreshQueueTests.swift */,
 				26CBA8C360798AF9A02877EB /* AppleAdsCampaignListTests.swift */,
 				C32580C55578CDD179DD2D2E /* AppleAdsCampaignsModelTests.swift */,
 				45F083CD1F400AD70D25AAB2 /* AppleAdsFailureTests.swift */,
@@ -1382,6 +1411,7 @@
 				62DB14EA5A27688F01ED7BC8 /* Eventually.swift */,
 				17F99FD79BCEB4A9E243D4D9 /* ExactAverageRatingTests.swift */,
 				2AC22B5DCB1C562278558344 /* FakeAppleAdsPageAPI.swift */,
+				9FCEC59A1C50E952E8090D0C /* FakeAppStore.swift */,
 				B45BEE7240A82C57EBE3A91F /* HeadlessRefreshResearchTests.swift */,
 				BF73EB3EBF33C347BEDA806D /* HistoryTimelineTests.swift */,
 				CF908E2C054F7B01495B8F80 /* JoinedRankingStorageTests.swift */,
@@ -1441,7 +1471,11 @@
 				1D7BA074D94BFFB6A3B144AA /* RankLinePathTests.swift */,
 				C0E7E10760F04AE58430E987 /* RankScaleTests.swift */,
 				44C05D87101F8F31B6337035 /* RankTrendLineTests.swift */,
+				78581D1AFB37051AEC7661DA /* RatingsDownloadLogTests.swift */,
 				40BD101E204A98931F9BDFCF /* RatingsExportTests.swift */,
+				54D7E0EE3A668DE8D0FC6198 /* RatingsRefreshTestSupport.swift */,
+				9535CD591C149856BE8178E1 /* RatingsReviewsRefresherTests.swift */,
+				4215CB64B4919D144BF8C973 /* RefreshRequestCountTests.swift */,
 				D02000000000000000000007 /* ReleasedV1StoreFixture.swift */,
 				D77BC4C40000000000000011 /* ExactV4StoreFixtureTests.swift */,
 				D60000000000000000000019 /* RankingSchemaV6MigrationTests.swift */,
@@ -1809,6 +1843,7 @@
 				A40000000000000000000011 /* RatingsDashboardSupport.swift */,
 				F92233CAA8E42446846C1DCE /* AppStoreConnectFailure.swift */,
 				0809347C6A668F4D29526162 /* AppStoreReviewValue.swift */,
+				2190144A344ED8D77F1B8C2E /* RatingsCoverage.swift */,
 				D0729AA14210853BD977DCF2 /* ReviewEmptyState.swift */,
 				1B7D13F9140019D9B92BC705 /* ReviewFilterBar.swift */,
 				F4D3833340107F6649868E69 /* ReviewFilterBarLayout.swift */,
@@ -2120,6 +2155,8 @@
 			isa = PBXGroup;
 			children = (
 				AF8E865B0095468481E3BC6C /* PublicReviewFeed.swift */,
+				AE376F3FCBDCD166993B6C6D /* RatingsDownloadLog.swift */,
+				93851FD1219BB04F32437846 /* ReviewCheckPlan.swift */,
 			);
 			path = RatingsReviews;
 			sourceTree = "<group>";
@@ -2136,8 +2173,13 @@
 		567AA93B8EB25EF6B51DA754 /* AppDetail */ = {
 			isa = PBXGroup;
 			children = (
+				8F7A475ED5D9A65D7F1661BE /* AppDetailRefreshProgress.swift */,
+				4EAE04863B2A87F78226369B /* AppDetailRefreshQueue.swift */,
+				BCD2005B8E27360C847E9D53 /* AppDetailRefreshRun.swift */,
 				A8675F431764383E2D276E90 /* FailedAppRefresh.swift */,
 				9A8B5AA3920C793E90884B2F /* HeadlessRefreshResearch.swift */,
+				943157ACBC2575F9128F104E /* NewAppRefresh.swift */,
+				557956D2C6A9A6E8D01BC5B0 /* RatingsReviewsRefresher.swift */,
 			);
 			path = AppDetail;
 			sourceTree = "<group>";
@@ -2316,6 +2358,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				88C84E89B3D67A6525CB6CBA /* ReviewCheckPlan.swift in Sources */,
+				52498D28B276187AE660B40C /* RatingsDownloadLog.swift in Sources */,
+				F1B9043F41EB063261334CBD /* RatingsReviewsRefresher.swift in Sources */,
+				48EFDD4E18AB401586E48098 /* AppDetailRefreshQueue.swift in Sources */,
+				4D551A81D7DB868FDA0124FA /* AppDetailRefreshRun.swift in Sources */,
+				1D382B489FB7D32C6EBFFF9B /* AppDetailRefreshProgress.swift in Sources */,
+				3A0C856DBB0DB824A878F6D5 /* NewAppRefresh.swift in Sources */,
+				E5D3F1ACFA752B3E7553B8D4 /* RatingsCoverage.swift in Sources */,
 				76E6EAEF014923DE4CADC93F /* ReviewLanguages.swift in Sources */,
 				5E39E5850E13D541B85B9D7C /* AppStoreReviewValue.swift in Sources */,
 				D8718945DB1FF6F2F6648A6F /* AppStoreConnectFailure.swift in Sources */,
@@ -2747,6 +2797,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				827559A04DE78F05CE024FCA /* FakeAppStore.swift in Sources */,
+				271FFF540684B577AA3AA5B1 /* RatingsReviewsRefresherTests.swift in Sources */,
+				4BE8203FA7747E848EBCE808 /* RefreshRequestCountTests.swift in Sources */,
+				EF0294A7C7AD5530AB3F57E8 /* RatingsDownloadLogTests.swift in Sources */,
+				8E7ED90CC68145E52D27CB60 /* RatingsRefreshTestSupport.swift in Sources */,
+				2C01BB25FB0EF256BCDF9134 /* AppDetailRefreshQueueTests.swift in Sources */,
 				37C0CE24AC40EB2A272B41FE /* ReviewTestSupport.swift in Sources */,
 				A96FF20A45ED27ED8B9BF567 /* ReviewPageTests.swift in Sources */,
 				5BCDFE964F9C43E9D77279F7 /* ReviewTextsTests.swift in Sources */,

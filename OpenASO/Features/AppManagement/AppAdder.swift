@@ -33,28 +33,6 @@ struct AppAdder {
         guard let newApp else { return }
 
         services.analyticsService.capture(.trackedAppAdded(platform: newApp.defaultPlatform, source: source))
-        refreshRatingsAndReviews(of: newApp)
-    }
-
-    private func refreshRatingsAndReviews(of app: AppDetailRefreshAppSnapshot) {
-        guard let refreshService = services.appDetailRefreshService else { return }
-        let request = AppDetailRefreshRequest(
-            app: app,
-            workspace: .ratings,
-            storefrontSelection: .all(codes: StorefrontCatalog.definitions.map(\.code).sorted()),
-            trackIdentityKeys: [],
-            trigger: "after_add_app",
-            refreshKeywords: false,
-            refreshMetrics: false,
-            refreshRatings: true,
-            refreshReviews: true,
-            recordsRatingsReviewsRefresh: false,
-            popularityContextAppStoreID: services.settingsStore.popularityContextAppStoreID,
-            appleAdsWebSession: services.appleAdsWebSessionStore.recoverSessionIfNeeded(),
-            appStoreConnectCredentials: services.appStoreConnectCredentialStore.credentials
-        )
-        Task(priority: .utility) {
-            _ = await refreshService.refresh(request)
-        }
+        services.refreshNewApps([newApp], storefrontCode: storefrontCode)
     }
 }

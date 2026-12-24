@@ -7,7 +7,7 @@ enum PublicReviewFeed {
     static let pageCount = 10
     static let limitText = "Apple shares only the newest \(pageCount * pageSize) public reviews per country."
 
-    private static let pageSize = 50
+    static let pageSize = 50
 
     /// The countries whose public reviews go up to the last page, so older ones
     /// may be missing. A review that is written during a download moves all
@@ -29,6 +29,14 @@ enum PublicReviewFeed {
             start = next
         }
         return storefronts
+    }
+
+    static func storedReviewCount(
+        appStoreID: Int64, storefront: String, in modelContext: ModelContext
+    ) throws -> Int {
+        try modelContext.fetchCount(reviews(
+            from: "\(appStoreID)::\(storefront)::", to: "\(appStoreID)::\(storefront):;"
+        ))
     }
 
     private static func reachesLastPage(

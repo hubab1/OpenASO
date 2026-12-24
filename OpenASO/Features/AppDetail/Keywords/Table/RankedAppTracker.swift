@@ -31,7 +31,7 @@ struct RankedAppTracker {
         for app in newApps {
             services.analyticsService.capture(.trackedAppAdded(platform: app.defaultPlatform, source: "ranking"))
         }
-        refreshRatingsAndReviews(of: newApps)
+        services.refreshNewApps(newApps.map(AppDetailRefreshAppSnapshot.init), storefrontCode: keyword.storefrontCode)
     }
 
     /// Every ranking check saves what the App Store says about its apps.
@@ -55,40 +55,5 @@ struct RankedAppTracker {
             app.defaultPlatform = keyword.platform
             return app
         }
-    }
-
-    private func refreshRatingsAndReviews(of apps: [TrackedApp]) {
-        guard let refreshService = services.appDetailRefreshService else { return }
-        let requests = apps.map(refreshRequest)
-        Task(priority: .utility) {
-            for request in requests {
-                _ = await refreshService.refresh(request)
-            }
-        }
-    }
-
-    private func refreshRequest(for app: TrackedApp) -> AppDetailRefreshRequest {
-        AppDetailRefreshRequest(
-            app: AppDetailRefreshAppSnapshot(
-                appStoreID: app.appStoreID,
-                bundleID: app.bundleID,
-                name: app.name,
-                subtitle: app.subtitle,
-                sellerName: app.sellerName,
-                defaultPlatform: app.defaultPlatform
-            ),
-            workspace: .ratings,
-            storefrontSelection: .all(codes: StorefrontCatalog.definitions.map(\.code).sorted()),
-            trackIdentityKeys: [],
-            trigger: "after_add_app",
-            refreshKeywords: false,
-            refreshMetrics: false,
-            refreshRatings: true,
-            refreshReviews: true,
-            recordsRatingsReviewsRefresh: false,
-            popularityContextAppStoreID: services.settingsStore.popularityContextAppStoreID,
-            appleAdsWebSession: services.appleAdsWebSessionStore.recoverSessionIfNeeded(),
-            appStoreConnectCredentials: services.appStoreConnectCredentialStore.credentials
-        )
     }
 }

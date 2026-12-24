@@ -5,7 +5,7 @@ struct ITunesLookupRatingsResponse: Decodable {
 }
 
 struct ITunesLookupRatingsPayload: Decodable {
-    let trackId: Int64
+    let trackId: Int64?
     let userRatingCount: Int?
     let averageUserRating: Double?
 }

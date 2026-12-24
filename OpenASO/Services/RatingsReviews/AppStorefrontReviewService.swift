@@ -27,6 +27,58 @@ final class AppStorefrontReviewService: Sendable {
         )
     }
 
+    /// Loads the new reviews of a country. A download that did not reach the
+    /// last page goes on where it stopped, also behind reviews that are stored.
+    /// - Parameters:
+    ///   - download: How far an earlier refresh came. It is changed after every page.
+    ///   - storedCount: How many public reviews of the country are stored.
+    ///   - save: Stores a page and returns how many of its reviews are new.
+    /// - Returns: How many reviews were loaded.
+    func downloadReviews(
+        appStoreID: Int64,
+        storefront: String,
+        download: ReviewDownload,
+        storedCount: () async throws -> Int,
+        save: ([AppStorefrontReviewResult]) async throws -> Int,
+        didAdvance: (ReviewDownload) async throws -> Void
+    ) async throws -> Int {
+        var download = download
+        var earlierNextPage = download.nextPage
+        var seenReviewIDs = Set<String>()
+        var fetchedCount = 0
+        var page: Int? = 1
+
+        while let current = page {
+            let feedPage = try await fetcher.fetchPage(page: current, appStoreID: appStoreID, storefront: storefront)
+            let reviews = feedPage.reviews.filter { seenReviewIDs.insert($0.reviewID).inserted }
+            var isNewPage = false
+            if !reviews.isEmpty {
+                fetchedCount += reviews.count
+                isNewPage = try await save(reviews) == reviews.count
+            }
+            if download.isUnverified {
+                download.isUnverified = false
+                if let lastPage = feedPage.lastPage {
+                    let storedCount = try await storedCount()
+                    let isMissingReviews = storedCount <= (lastPage - 1) * PublicReviewFeed.pageSize
+                    earlierNextPage = isMissingReviews ? storedCount / PublicReviewFeed.pageSize + 1 : nil
+                }
+            }
+
+            if reviews.isEmpty || current >= feedPage.lastPage ?? PublicReviewFeed.pageCount {
+                page = nil
+            } else if isNewPage {
+                page = current + 1
+            } else {
+                page = earlierNextPage.map { max(current + 1, $0) }
+            }
+            if let next = page, next > PublicReviewFeed.pageCount { page = nil }
+            download.nextPage = page
+            try await didAdvance(download)
+        }
+        return fetchedCount
+    }
+
     func upsert(
         _ results: [AppStorefrontReviewResult],
         storeApp: StoreApp,
@@ -197,12 +249,12 @@ private struct AppStorefrontReviewFetcher: Sendable {
         var fetchedCount = 0
 
         for page in 1 ... PublicReviewFeed.pageCount {
-            let pageReviews = try await fetchPage(
+            let feedPage = try await fetchPage(
                 page: page,
                 appStoreID: appStoreID,
                 storefront: normalizedStorefront
             )
-            let newReviews = pageReviews.filter { review in
+            let newReviews = feedPage.reviews.filter { review in
                 seenReviewIDs.insert(review.reviewID).inserted
             }
             guard !newReviews.isEmpty else {
@@ -210,7 +262,7 @@ private struct AppStorefrontReviewFetcher: Sendable {
             }
 
             fetchedCount += newReviews.count
-            guard try await handlePage(newReviews) else {
+            guard try await handlePage(newReviews), page < feedPage.lastPage ?? PublicReviewFeed.pageCount else {
                 break
             }
         }
@@ -218,19 +270,27 @@ private struct AppStorefrontReviewFetcher: Sendable {
         return fetchedCount
     }
 
+    /// A page behind the last one is empty, also when Apple refuses to answer for it.
     func fetchPage(
         page: Int,
         appStoreID: Int64,
         storefront: String
-    ) async throws -> [AppStorefrontReviewResult] {
+    ) async throws -> ReviewFeedPage {
         var request = URLRequest(url: try makeReviewsURL(page: page, appStoreID: appStoreID, storefront: storefront))
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let data = try await validatedData(for: request, using: httpClient)
+        let (data, response) = try await httpClient.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw OpenASOError.unexpectedResponse }
+        guard (200 ..< 300).contains(response.statusCode) else {
+            if page > 1, response.statusCode == 400 || response.statusCode == 404 {
+                return ReviewFeedPage(reviews: [], lastPage: nil)
+            }
+            throw OpenASOError.status(response.statusCode, from: request.url?.host())
+        }
         let payload = try Self.decoder.decode(CustomerReviewsFeedResponse.self, from: data)
         let observedAt = Date()
-        return payload.feed.entries.compactMap {
+        let reviews = payload.feed.entries.map {
             AppStorefrontReviewResult(
                 appStoreID: appStoreID,
                 storefront: storefront,
@@ -246,6 +306,7 @@ private struct AppStorefrontReviewFetcher: Sendable {
             )
         }
         .filter { (1...5).contains($0.rating) && !$0.reviewID.isEmpty }
+        return ReviewFeedPage(reviews: reviews, lastPage: payload.feed.lastPage)
     }
 
     private func makeReviewsURL(page: Int, appStoreID: Int64, storefront: String) throws -> URL {
@@ -267,16 +328,40 @@ private struct AppStorefrontReviewFetcher: Sendable {
     }
 }
 
+private struct ReviewFeedPage {
+    let reviews: [AppStorefrontReviewResult]
+    /// Nil when the feed does not say how many pages it has.
+    let lastPage: Int?
+}
+
 private struct CustomerReviewsFeedResponse: Decodable {
     let feed: CustomerReviewsFeed
 }
 
 private struct CustomerReviewsFeed: Decodable {
     let entry: OneOrMany<CustomerReviewEntry>?
+    let link: OneOrMany<CustomerReviewsLink>?
 
     var entries: [CustomerReviewEntry] {
         entry?.values ?? []
     }
+
+    /// Its link looks like "…/customerreviews/page=4/id=…". It is empty without reviews.
+    var lastPage: Int? {
+        guard let last = link?.values.first(where: { $0.attributes.rel == "last" })?.attributes.href,
+              let page = last.firstMatch(of: /\/page=(\d+)\//).flatMap({ Int($0.1) }), page > 0
+        else { return nil }
+        return min(page, PublicReviewFeed.pageCount)
+    }
+}
+
+private struct CustomerReviewsLink: Decodable {
+    struct Attributes: Decodable {
+        let rel: String?
+        let href: String?
+    }
+
+    let attributes: Attributes
 }
 
 private struct CustomerReviewEntry: Decodable {

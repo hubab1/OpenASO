@@ -1,10 +1,13 @@
 import SwiftUI
 
 extension View {
-    /// Runs `read` now and after changes of the database, at most once a
-    /// second, while nothing covers the view. Another `id` starts again.
-    func followDatabase<ID: Equatable & Sendable>(_ id: ID, read: @escaping (ID) async -> Void) -> some View {
-        modifier(DatabaseFollower(id: id, read: read))
+    /// Runs `read` now and after changes of the database, while nothing covers
+    /// the view. Another `id` starts again.
+    /// - Parameter interval: The time between two reads. A long refresh changes the database all the time.
+    func followDatabase<ID: Equatable & Sendable>(
+        _ id: ID, every interval: Duration = .seconds(1), read: @escaping (ID) async -> Void
+    ) -> some View {
+        modifier(DatabaseFollower(id: id, interval: interval, read: read))
     }
 }
 
@@ -13,6 +16,7 @@ private struct DatabaseFollower<ID: Equatable & Sendable>: ViewModifier {
     @Environment(\.isCovered) private var isCovered
 
     let id: ID
+    let interval: Duration
     let read: (ID) async -> Void
 
     func body(content: Content) -> some View {
@@ -24,7 +28,7 @@ private struct DatabaseFollower<ID: Equatable & Sendable>: ViewModifier {
             guard let changes else { return }
             for await _ in changes {
                 await read(id)
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: interval)
             }
         }
     }

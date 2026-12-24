@@ -32,6 +32,7 @@ struct RatingsReviewsView: View {
             ReviewNotices(
                 list: list,
                 appStoreID: appStoreID,
+                storefrontCode: storefrontCode,
                 appStoreConnectStatus: appStoreConnectStatus,
                 checkAppStoreConnect: checkAppStoreConnect,
                 translateShownReviews: { list.translator.translateAll(list.reviews, with: translate, update: list.update) },
@@ -49,7 +50,7 @@ struct RatingsReviewsView: View {
             )
         }
         .padding(.top, 10)
-        .followDatabase(filter) { filter in
+        .followDatabase(filter, every: .seconds(2)) { filter in
             await list.show(filter)
         }
         .onChange(of: filter) { answeredTitle = nil }

@@ -4,6 +4,8 @@ import SwiftUI
 struct ReviewNotices: View {
     let list: ReviewListModel
     let appStoreID: Int64
+    /// Nil for all countries.
+    let storefrontCode: String?
     let appStoreConnectStatus: RatingsAppStoreConnectStatus
     let checkAppStoreConnect: () -> Void
     let translateShownReviews: () -> Void
@@ -11,22 +13,29 @@ struct ReviewNotices: View {
     @Binding var answeredTitle: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            AppStoreConnectNotice(
-                appStoreID: appStoreID,
-                status: appStoreConnectStatus,
-                hasOnlyPublicReviews: list.summary.totalCount > 0 && !list.summary.hasAppStoreConnectReviews,
-                checkAgain: checkAppStoreConnect
-            )
-            .id(appStoreID)
-
-            if let answeredTitle {
-                MessageRow(.done, "Your reply to “\(answeredTitle)” was sent. It can take up to 24 hours to appear.") {
-                    self.answeredTitle = nil
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            // App Store Connect sends all reviews at once.
+            if appStoreConnectStatus != .owned {
+                ReviewCoverageRow(appStoreID: appStoreID, storefrontCode: storefrontCode)
             }
 
-            ReviewTranslationNotice(list: list, translateShownReviews: translateShownReviews)
+            VStack(alignment: .leading, spacing: 10) {
+                AppStoreConnectNotice(
+                    appStoreID: appStoreID,
+                    status: appStoreConnectStatus,
+                    hasOnlyPublicReviews: list.summary.totalCount > 0 && !list.summary.hasAppStoreConnectReviews,
+                    checkAgain: checkAppStoreConnect
+                )
+                .id(appStoreID)
+
+                if let answeredTitle {
+                    MessageRow(.done, "Your reply to “\(answeredTitle)” was sent. It can take up to 24 hours to appear.") {
+                        self.answeredTitle = nil
+                    }
+                }
+
+                ReviewTranslationNotice(list: list, translateShownReviews: translateShownReviews)
+            }
         }
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, alignment: .leading)

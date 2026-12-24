@@ -10,325 +10,184 @@ final class AppStorefrontRatingService: Sendable {
         self.fetcher = AppStorefrontRatingFetcher(httpClient: httpClient)
     }
 
-    @MainActor
-    func refreshRatings(
-        for storeApp: StoreApp,
-        storefronts: [String],
-        in modelContext: ModelContext,
-        progress: (@Sendable (_ completed: Int, _ total: Int, _ failureCount: Int) async -> Void)? = nil
-    ) async -> [AppStorefrontRatingRefreshOutcome] {
-        let outcomes: [AppStorefrontRatingRefreshOutcome]
-        do {
-            outcomes = try await fetchRatingOutcomes(
-                appStoreID: storeApp.appStoreID,
-                appName: storeApp.name,
-                storefronts: storefronts,
-                progress: progress
-            )
-        } catch {
-            return []
-        }
-
-        do {
-            for outcome in outcomes {
-                try persist(outcome, for: storeApp, in: modelContext)
-            }
-            try modelContext.save()
-        } catch {
-            modelContext.rollback()
-            return outcomes.map {
-                AppStorefrontRatingRefreshOutcome(storefront: $0.storefront, result: nil, error: OpenASOError.map(error))
-            }
-        }
-        OpenASOLog.ratings.info(
-            "Finished ratings refresh appStoreID=\(storeApp.appStoreID, privacy: .public) successes=\(outcomes.filter { $0.error == nil }.count, privacy: .public) failures=\(outcomes.filter { $0.error != nil }.count, privacy: .public)"
-        )
-        return outcomes
+    /// The ratings of apps in one country, by App Store ID.
+    struct Country: Sendable {
+        let code: String
+        let outcomes: [Int64: AppStorefrontRatingRefreshOutcome]
     }
 
-    func fetchRatingOutcomes(
-        appStoreID: Int64,
-        appName: String,
-        storefronts: [String],
-        progress: (@Sendable (_ completed: Int, _ total: Int, _ failureCount: Int) async -> Void)? = nil
-    ) async throws -> [AppStorefrontRatingRefreshOutcome] {
-        try Task.checkCancellation()
-        let targetStorefronts = Self.normalizedStorefronts(from: storefronts)
+    /// Looks up the ratings of apps in one country after another. One request
+    /// brings the ratings of all apps in a country.
+    /// - Parameter handle: Gets every country as soon as it is there, one at a time.
+    func checkRatings(
+        of appStoreIDs: [Int64],
+        in storefronts: [String],
+        handle: (Country) async throws -> Void
+    ) async throws {
+        try await withThrowingTaskGroup(of: Country.self) { group in
+            var remaining = storefronts[...]
+            var offline: OpenASOError?
 
-        guard !targetStorefronts.isEmpty else {
-            OpenASOLog.ratings.error("Ratings refresh aborted appStoreID=\(appStoreID, privacy: .public) without a country")
-            return [
-                AppStorefrontRatingRefreshOutcome(storefront: "all", result: nil, error: .noCountry)
-            ]
-        }
-
-        OpenASOLog.ratings.info(
-            "Starting ratings refresh appStoreID=\(appStoreID, privacy: .public) appName=\(appName, privacy: .public) requestedStorefronts=\(storefronts.count, privacy: .public) normalizedStorefronts=\(targetStorefronts.count, privacy: .public)"
-        )
-
-        var completedCount = 0
-        var failureCount = 0
-        await progress?(0, targetStorefronts.count, 0)
-        try Task.checkCancellation()
-        var outcomesByIndex: [Int: AppStorefrontRatingRefreshOutcome] = [:]
-        outcomesByIndex.reserveCapacity(targetStorefronts.count)
-
-        try await withThrowingTaskGroup(of: (Int, AppStorefrontRatingRefreshOutcome).self) { group in
-            var nextIndex = 0
-
-            func enqueueNext() {
-                guard nextIndex < targetStorefronts.count else { return }
-                let index = nextIndex
-                let storefront = targetStorefronts[index]
-                nextIndex += 1
-                group.addTask {
-                    let outcome = try await self.fetchOutcome(
-                        appStoreID: appStoreID,
-                        storefront: storefront
-                    )
-                    return (index, outcome)
+            func startNext() {
+                guard let storefront = remaining.popFirst() else { return }
+                group.addTask { [offline, fetcher] in
+                    // Every other country would wait for the same connection.
+                    if let offline { return Country(code: storefront, error: offline, appStoreIDs: appStoreIDs) }
+                    return try await fetcher.ratings(of: appStoreIDs, in: storefront)
                 }
             }
 
-            for _ in 0..<min(Self.fetchConcurrency, targetStorefronts.count) {
-                enqueueNext()
-            }
-
-            while let (index, outcome) = try await group.next() {
+            for _ in 0..<Self.fetchConcurrency { startNext() }
+            while let country = try await group.next() {
                 try Task.checkCancellation()
-                outcomesByIndex[index] = outcome
-                completedCount += 1
-                if outcome.error != nil {
-                    failureCount += 1
-                }
-                await progress?(completedCount, targetStorefronts.count, failureCount)
-                enqueueNext()
+                offline = offline ?? country.outcomes.values.lazy.compactMap(\.error).first(where: \.isOffline)
+                try await handle(country)
+                startNext()
             }
-        }
-
-        return targetStorefronts.indices.compactMap { outcomesByIndex[$0] }
-    }
-
-    private func fetchOutcome(
-        appStoreID: Int64,
-        storefront: String
-    ) async throws -> AppStorefrontRatingRefreshOutcome {
-        try Task.checkCancellation()
-        do {
-            OpenASOLog.ratings.debug(
-                "Refreshing ratings storefront=\(storefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public)"
-            )
-            let result = try await fetcher.fetchRatings(
-                appStoreID: appStoreID,
-                storefront: storefront
-            )
-            try Task.checkCancellation()
-            OpenASOLog.ratings.info(
-                "Fetched ratings storefront=\(storefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) ratingCount=\(result.ratingCount.map(String.init) ?? "nil", privacy: .public) averageRating=\(result.averageRating.map { String(format: "%.2f", $0) } ?? "nil", privacy: .public)"
-            )
-            return AppStorefrontRatingRefreshOutcome(storefront: storefront, result: result, error: nil)
-        } catch let unavailable as AppStorefrontRatingStorefrontUnavailable {
-            try Task.checkCancellation()
-            OpenASOLog.ratings.info(
-                "Ratings unavailable in storefront storefront=\(storefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) reason=\(unavailable.localizedDescription, privacy: .public)"
-            )
-            return AppStorefrontRatingRefreshOutcome(
-                storefront: storefront,
-                result: nil,
-                error: nil,
-                unavailabilityReason: unavailable.localizedDescription
-            )
-        } catch let mismatch as AppStorefrontRatingStorefrontMismatch {
-            try Task.checkCancellation()
-            let mappedError = OpenASOError.unexpectedResponse(ErrorText(
-                "The App Store answered for another country. Try again in a few minutes.",
-                details: mismatch.localizedDescription
-            ))
-            OpenASOLog.ratings.error(
-                "Ratings storefront mismatch storefront=\(storefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) actualStorefront=\(mismatch.actual, privacy: .public) finalURL=\(mismatch.finalURL ?? "nil", privacy: .public)"
-            )
-            return AppStorefrontRatingRefreshOutcome(
-                storefront: storefront,
-                result: nil,
-                error: mappedError
-            )
-        } catch {
-            if Task.isCancelled {
-                throw CancellationError()
-            }
-            let mappedError = OpenASOError.map(error)
-            OpenASOLog.ratings.error(
-                "Ratings refresh failed storefront=\(storefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) error=\(mappedError.fullDescription, privacy: .public)"
-            )
-            return AppStorefrontRatingRefreshOutcome(
-                storefront: storefront,
-                result: nil,
-                error: mappedError
-            )
         }
     }
 
     func persist(
-        _ outcome: AppStorefrontRatingRefreshOutcome,
-        for storeApp: StoreApp,
-        in modelContext: ModelContext
+        _ outcome: AppStorefrontRatingRefreshOutcome, for storeApp: StoreApp, in modelContext: ModelContext
     ) throws {
-        try persist([outcome], for: storeApp, in: modelContext)
+        try persist([outcome], storeApps: [storeApp.appStoreID: storeApp], in: modelContext)
     }
 
-    /// Stores the ratings of all countries with one set of lookups.
+    /// Stores the ratings of one country with one set of lookups.
     func persist(
         _ outcomes: [AppStorefrontRatingRefreshOutcome],
-        for storeApp: StoreApp,
+        storeApps: [Int64: StoreApp],
         in modelContext: ModelContext
     ) throws {
         try RatingHistoryStore.ingest(
-            outcomes.compactMap { $0.result.map { .init($0) } },
-            storeApps: [storeApp.appStoreID: storeApp], in: modelContext
+            outcomes.compactMap { $0.result.map { .init($0) } }, storeApps: storeApps, in: modelContext
         )
     }
+}
 
-    func fetchRatings(appStoreID: Int64, storefront: String) async throws -> AppStorefrontRatingResult {
-        try await fetcher.fetchRatings(
-            appStoreID: appStoreID,
-            storefront: storefront
-        )
-    }
-
-    private static func normalizedStorefronts(from storefronts: [String]) -> [String] {
-        let normalizedStorefronts = storefronts
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
-        return Array(Set(normalizedStorefronts)).sorted()
+private extension AppStorefrontRatingService.Country {
+    init(code: String, error: OpenASOError, appStoreIDs: [Int64]) {
+        self.init(code: code, outcomes: Dictionary(uniqueKeysWithValues: appStoreIDs.map {
+            ($0, AppStorefrontRatingRefreshOutcome(storefront: code, result: nil, error: error))
+        }))
     }
 }
 
 private struct AppStorefrontRatingFetcher: Sendable {
+    /// Apple answers with 200 apps at most.
+    private static let lookupLimit = 200
+
     private let httpClient: HTTPClient
 
     init(httpClient: HTTPClient) {
         self.httpClient = httpClient
     }
 
-    func fetchRatings(
-        appStoreID: Int64,
-        storefront: String
-    ) async throws -> AppStorefrontRatingResult {
-        let normalizedStorefront = storefront.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let lookupError: any Error
-
-        do {
-            return try await fetchRatingsOnce(
-                request: try makeITunesLookupRequest(appStoreID: appStoreID, storefront: normalizedStorefront),
-                appStoreID: appStoreID,
-                storefront: normalizedStorefront,
-                source: .iTunesSearch
-            )
-        } catch let unavailable as AppStorefrontRatingStorefrontUnavailable {
-            OpenASOLog.ratings.info(
-                "iTunes Lookup found no app in storefront storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) reason=\(unavailable.localizedDescription, privacy: .public)"
-            )
-            throw unavailable
-        } catch where isRefreshCancellation(error) {
-            throw error
-        } catch {
-            OpenASOLog.ratings.warning(
-                "iTunes Lookup ratings fetch failed storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) error=\(OpenASOError.map(error).fullDescription, privacy: .public); falling back to App Store page"
-            )
-            lookupError = error
+    /// Fails only when it was stopped. Otherwise each app has an outcome.
+    func ratings(of appStoreIDs: [Int64], in storefront: String) async throws -> AppStorefrontRatingService.Country {
+        var outcomes: [Int64: AppStorefrontRatingRefreshOutcome] = [:]
+        var canAskElsewhere = appStoreIDs.count == 1
+        for ids in appStoreIDs.batches(of: Self.lookupLimit) {
+            do {
+                outcomes.merge(try await lookUp(ids, in: storefront)) { $1 }
+            } catch {
+                try Task.checkCancellation()
+                let isAborted = error is CancellationError || (error as? URLError)?.code == .cancelled
+                let error = OpenASOError.map(error)
+                if isAborted || error.isOffline { canAskElsewhere = false }
+                OpenASOLog.ratings.error(
+                    "Ratings lookup failed storefront=\(storefront, privacy: .public) apps=\(ids.count, privacy: .public) error=\(error.fullDescription, privacy: .public)"
+                )
+                for id in ids {
+                    outcomes[id] = AppStorefrontRatingRefreshOutcome(storefront: storefront, result: nil, error: error)
+                }
+            }
         }
-
-        do {
-            return try await fetchRatingsOnce(
-                request: try makeAppStoreRequest(appStoreID: appStoreID, storefront: normalizedStorefront),
-                appStoreID: appStoreID,
-                storefront: normalizedStorefront,
-                source: .appStorePage
-            )
-        } catch OpenASOError.decodingFailed {
-            // The lookup is the main source. Its problem says more than a
-            // page without star counts.
-            throw lookupError
+        // For several apps this would be a request for each of them. The next refresh asks again.
+        if canAskElsewhere, let id = appStoreIDs.first, let error = outcomes[id]?.error {
+            outcomes[id] = try await appStorePageOutcome(of: id, in: storefront, after: error)
         }
+        return AppStorefrontRatingService.Country(code: storefront, outcomes: outcomes)
     }
 
-    private func fetchRatingsOnce(
-        request: URLRequest,
-        appStoreID: Int64,
-        storefront normalizedStorefront: String,
-        source: AppStorefrontSource
-    ) async throws -> AppStorefrontRatingResult {
-        let (data, response) = try await httpClient.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            OpenASOLog.ratings.error(
-                "Ratings response was not HTTP storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public)"
-            )
-            throw OpenASOError.unexpectedResponse
-        }
-        let finalURL = httpResponse.url
-        OpenASOLog.ratings.debug(
-            "Ratings response source=\(source.rawValue, privacy: .public) storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) status=\(httpResponse.statusCode, privacy: .public) bytes=\(data.count, privacy: .public) finalURL=\(finalURL?.absoluteString ?? "nil", privacy: .public)"
-        )
-        guard (200 ..< 300).contains(httpResponse.statusCode) else {
-            throw OpenASOError.status(httpResponse.statusCode, from: request.url?.host())
-        }
-
-        switch source {
-        case .iTunesSearch:
-            return try parseITunesLookupRatings(
-                data: data,
-                appStoreID: appStoreID,
-                storefront: normalizedStorefront
-            )
-        case .appStorePage:
-            return try parseAppStorePageRatings(
-                data: data,
-                appStoreID: appStoreID,
-                storefront: normalizedStorefront,
-                finalURL: finalURL
-            )
-        }
-    }
-
-    private func parseITunesLookupRatings(
-        data: Data,
-        appStoreID: Int64,
-        storefront normalizedStorefront: String
-    ) throws -> AppStorefrontRatingResult {
-        let response: ITunesLookupRatingsResponse
+    private func lookUp(
+        _ appStoreIDs: [Int64], in storefront: String
+    ) async throws -> [Int64: AppStorefrontRatingRefreshOutcome] {
+        let (data, _) = try await data(for: makeITunesLookupRequest(appStoreIDs: appStoreIDs, storefront: storefront))
+        let results: [ITunesLookupRatingsPayload]
         do {
-            response = try Self.decoder.decode(ITunesLookupRatingsResponse.self, from: data)
+            results = try Self.decoder.decode(ITunesLookupRatingsResponse.self, from: data).results
         } catch {
-            OpenASOLog.ratings.error(
-                "iTunes Lookup ratings response was not decodable storefront=\(normalizedStorefront, privacy: .public) appStoreID=\(appStoreID, privacy: .public) bytes=\(data.count, privacy: .public)"
-            )
             throw OpenASOError.decodingFailed
         }
+        let resultsByID = Dictionary(results.compactMap { result in result.trackId.map { ($0, result) } }) { first, _ in first }
+        guard resultsByID.keys.allSatisfy(appStoreIDs.contains) else { throw OpenASOError.unexpectedResponse }
 
-        guard let payload = response.results.first else {
-            throw AppStorefrontRatingStorefrontUnavailable(
-                storefront: normalizedStorefront,
-                appStoreID: appStoreID
+        let observedAt = Date.now
+        return Dictionary(uniqueKeysWithValues: appStoreIDs.map { id in
+            guard let result = resultsByID[id] else {
+                return (id, AppStorefrontRatingRefreshOutcome(
+                    storefront: storefront, result: nil, error: nil,
+                    unavailabilityReason: "App \(id) is not available in \(storefront.uppercased())."
+                ))
+            }
+            guard let ratingCount = result.userRatingCount else {
+                return (id, AppStorefrontRatingRefreshOutcome(
+                    storefront: storefront, result: nil,
+                    error: .unexpectedResponse.with(details: "The lookup has no rating count.")
+                ))
+            }
+            return (id, AppStorefrontRatingRefreshOutcome(
+                storefront: storefront,
+                result: AppStorefrontRatingResult(
+                    appStoreID: id,
+                    storefront: storefront,
+                    ratingCount: ratingCount,
+                    averageRating: result.averageUserRating,
+                    ratingCounts: nil,
+                    observedAt: observedAt,
+                    source: .iTunesSearch
+                ),
+                error: nil
+            ))
+        })
+    }
+
+    private func appStorePageOutcome(
+        of appStoreID: Int64, in storefront: String, after lookupError: OpenASOError
+    ) async throws -> AppStorefrontRatingRefreshOutcome {
+        do {
+            let (data, response) = try await data(for: makeAppStoreRequest(appStoreID: appStoreID, storefront: storefront))
+            let result = try parseAppStorePageRatings(
+                data: data, appStoreID: appStoreID, storefront: storefront, finalURL: response.url
+            )
+            return AppStorefrontRatingRefreshOutcome(storefront: storefront, result: result, error: nil)
+        } catch {
+            try Task.checkCancellation()
+            let mismatch = error as? AppStorefrontRatingStorefrontMismatch
+            let pageError = mismatch.map {
+                OpenASOError.unexpectedResponse(ErrorText(
+                    "The App Store answered for another country. Try again in a few minutes.",
+                    details: $0.localizedDescription
+                ))
+            } ?? OpenASOError.map(error)
+            // The lookup is the main source. Its problem says more than a page without star counts.
+            let isUnreadable = (error as? OpenASOError) == .decodingFailed
+            return AppStorefrontRatingRefreshOutcome(
+                storefront: storefront, result: nil, error: isUnreadable ? lookupError : pageError
             )
         }
+    }
 
-        guard payload.trackId == appStoreID else {
-            throw OpenASOError.unexpectedResponse
+    private func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
+        let (data, response) = try await httpClient.data(for: request)
+        try Task.checkCancellation()
+        guard let response = response as? HTTPURLResponse else { throw OpenASOError.unexpectedResponse }
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw OpenASOError.status(response.statusCode, from: request.url?.host())
         }
-
-        guard let ratingCount = payload.userRatingCount else {
-            throw OpenASOError.unexpectedResponse.with(details: "The lookup has no rating count.")
-        }
-
-        return AppStorefrontRatingResult(
-            appStoreID: appStoreID,
-            storefront: normalizedStorefront,
-            ratingCount: ratingCount,
-            averageRating: payload.averageUserRating,
-            ratingCounts: nil,
-            observedAt: .now,
-            source: .iTunesSearch
-        )
+        return (data, response)
     }
 
     private func parseAppStorePageRatings(
@@ -375,14 +234,14 @@ private struct AppStorefrontRatingFetcher: Sendable {
         )
     }
 
-    private func makeITunesLookupRequest(appStoreID: Int64, storefront: String) throws -> URLRequest {
+    private func makeITunesLookupRequest(appStoreIDs: [Int64], storefront: String) throws -> URLRequest {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "itunes.apple.com"
         components.path = "/lookup"
         components.queryItems = [
-            URLQueryItem(name: "id", value: String(appStoreID)),
-            URLQueryItem(name: "country", value: storefront.lowercased())
+            URLQueryItem(name: "id", value: appStoreIDs.map(String.init).joined(separator: ",")),
+            URLQueryItem(name: "country", value: storefront)
         ]
 
         guard let url = components.url else {
@@ -418,13 +277,6 @@ private struct AppStorefrontRatingFetcher: Sendable {
     }
 }
 
-private func isRefreshCancellation(_ error: any Error) -> Bool {
-    if error is CancellationError {
-        return true
-    }
-    return (error as? URLError)?.code == .cancelled
-}
-
 private struct AppStorefrontRatingStorefrontMismatch: LocalizedError {
     let expected: String
     let actual: String
@@ -435,15 +287,11 @@ private struct AppStorefrontRatingStorefrontMismatch: LocalizedError {
     }
 }
 
-private struct AppStorefrontRatingStorefrontUnavailable: LocalizedError {
-    let storefront: String
-    let appStoreID: Int64
-
-    var errorDescription: String? {
-        "App \(appStoreID) is not available in \(storefront.uppercased())."
-    }
-}
-
 private extension AppStorefrontRatingFetcher {
     static let decoder = JSONDecoder()
+}
+
+extension OpenASOError {
+    /// Whether this Mac has no connection at all, so that asking again can't help.
+    var isOffline: Bool { self == .offline && errorDescription == Self.offline.errorDescription }
 }

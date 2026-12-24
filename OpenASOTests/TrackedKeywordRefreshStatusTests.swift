@@ -509,10 +509,7 @@ struct TrackedKeywordRefreshStatusTests {
         }
         for identityKey in identityKeys {
             #expect(snapshots[identityKey]?.rankingMessage == "Ranking failed to refresh. Preserve this failure.")
-            #expect(
-                snapshots[identityKey]?.popularityMessage
-                    == "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.anyConnectionRequired)"
-            )
+            #expect(snapshots[identityKey]?.popularityMessage == nil)
         }
     }
 

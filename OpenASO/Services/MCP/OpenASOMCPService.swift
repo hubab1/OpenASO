@@ -2586,6 +2586,7 @@ final class OpenASOMCPService: Sendable {
     var refreshErrorsByIdentityKey: [String: String] = [:]
     var skippedIdentityKeys: Set<String> = []
     var batchSummary: OpenASOMCPKeywordRefreshBatchSummary?
+    var isConnected = false
     if let keywordMetricsService {
       let refreshResult = try await keywordMetricsService.refreshMetricsBatch(
         for: trackIdentityKeys,
@@ -2610,6 +2611,7 @@ final class OpenASOMCPService: Sendable {
         }
         return (errors: errors, skipped: skipped)
       }
+      isConnected = refreshResult.isConnected
       refreshErrorsByIdentityKey = refreshState.errors
       skippedIdentityKeys = refreshState.skipped
       if refreshResult.skippedCount > 0 || !refreshResult.batchErrors.isEmpty {
@@ -2621,21 +2623,13 @@ final class OpenASOMCPService: Sendable {
         )
       }
     } else {
-      let message = "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.anyConnectionRequired)"
-      try await backgroundModelStore.write { modelContext in
-        for track in try Self.trackedKeywords(identityKeys: trackIdentityKeys, in: modelContext) {
-          try TrackedKeywordRefreshStatusStore.set(
-            message,
-            domain: .popularity,
-            for: track,
-            updatedAt: now(),
-            in: modelContext
-          )
-        }
-      }
-      refreshErrorsByIdentityKey = Dictionary(trackIdentityKeys.map { ($0, message) }) { first, _ in first }
+      skippedIdentityKeys = Set(trackIdentityKeys)
+      batchSummary = OpenASOMCPKeywordRefreshBatchSummary(skipped: trackIdentityKeys.count, errors: [])
     }
 
+    let notes = isConnected || skippedIdentityKeys.isEmpty ? [] : [
+      "Apple Ads is not connected, so popularity was skipped. Everything else works without it. Connect Apple Ads in the settings of OpenASO to get popularity."
+    ]
     let refreshErrors = refreshErrorsByIdentityKey
     let skippedTracks = skippedIdentityKeys
     let refreshBatchSummary = batchSummary
@@ -2672,7 +2666,8 @@ final class OpenASOMCPService: Sendable {
           failed: perTrackFailures + batchFailures
         ),
         outcomes: outcomes,
-        batchSummary: refreshBatchSummary
+        batchSummary: refreshBatchSummary,
+        notes: notes
       )
     }
   }

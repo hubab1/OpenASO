@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import Synchronization
 
 struct AppDetailRefreshAppSnapshot: Sendable {
     let appStoreID: Int64
@@ -45,6 +46,7 @@ enum AppDetailRefreshStorefrontSelection: Sendable {
 struct AppDetailRefreshRequest: Sendable {
     let app: AppDetailRefreshAppSnapshot
     let workspace: AppDetailRefreshWorkspace
+    /// The countries whose ratings and reviews are checked in any case.
     let storefrontSelection: AppDetailRefreshStorefrontSelection
     let trackIdentityKeys: [String]
     let trigger: String
@@ -56,6 +58,9 @@ struct AppDetailRefreshRequest: Sendable {
     let popularityContextAppStoreID: Int64?
     let appleAdsWebSession: AppleAdsWebSession?
     let appStoreConnectCredentials: AppStoreConnectCredentials
+    /// What it shares with the refreshes of other apps, or the countries it
+    /// checks besides the chosen ones. Nil for one app in the chosen countries.
+    let run: AppDetailRefreshRun?
 
     init(
         app: AppDetailRefreshAppSnapshot,
@@ -70,7 +75,8 @@ struct AppDetailRefreshRequest: Sendable {
         recordsRatingsReviewsRefresh: Bool = true,
         popularityContextAppStoreID: Int64?,
         appleAdsWebSession: AppleAdsWebSession?,
-        appStoreConnectCredentials: AppStoreConnectCredentials
+        appStoreConnectCredentials: AppStoreConnectCredentials,
+        run: AppDetailRefreshRun? = nil
     ) {
         self.app = app
         self.workspace = workspace
@@ -85,6 +91,12 @@ struct AppDetailRefreshRequest: Sendable {
         self.popularityContextAppStoreID = popularityContextAppStoreID
         self.appleAdsWebSession = appleAdsWebSession
         self.appStoreConnectCredentials = appStoreConnectCredentials
+        self.run = run
+    }
+
+    var priority: AppDetailRefreshPriority {
+        if !refreshRatings, !refreshReviews { return .keywords }
+        return run?.takesLong == true ? .manyCountries : .fewCountries
     }
 }
 
@@ -139,55 +151,17 @@ struct AppDetailRefreshResult: Sendable {
     )
 }
 
-private actor AppDetailRefreshQueue {
-    private struct Waiter: Sendable {
-        let jobID: UUID
-        let continuation: CheckedContinuation<Void, any Error>
-    }
+/// The refresh that runs in the current task.
+private final class AppDetailRefreshContext: Sendable {
+    @TaskLocal static var current: AppDetailRefreshContext?
 
-    private var activeJobID: UUID?
-    private var waiters: [Waiter] = []
+    let job: AppDetailRefreshQueue.Job
+    let progress: AppDetailRefreshProgress?
+    let isCheckingKeywords = Atomic(false)
 
-    func acquire(jobID: UUID) async throws {
-        try Task.checkCancellation()
-        guard activeJobID != nil else {
-            activeJobID = jobID
-            return
-        }
-
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (
-                continuation: CheckedContinuation<Void, any Error>
-            ) in
-                guard !Task.isCancelled else {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                waiters.append(Waiter(jobID: jobID, continuation: continuation))
-            }
-        } onCancel: {
-            Task { await self.cancelPending(jobID: jobID) }
-        }
-    }
-
-    func release(jobID: UUID) {
-        guard activeJobID == jobID else {
-            assertionFailure("Attempted to release a refresh queue permit owned by another job.")
-            return
-        }
-        guard !waiters.isEmpty else {
-            activeJobID = nil
-            return
-        }
-        let next = waiters.removeFirst()
-        activeJobID = next.jobID
-        next.continuation.resume()
-    }
-
-    private func cancelPending(jobID: UUID) {
-        guard let index = waiters.firstIndex(where: { $0.jobID == jobID }) else { return }
-        let waiter = waiters.remove(at: index)
-        waiter.continuation.resume(throwing: CancellationError())
+    init(job: AppDetailRefreshQueue.Job, progress: AppDetailRefreshProgress?) {
+        self.job = job
+        self.progress = progress
     }
 }
 
@@ -209,6 +183,9 @@ final class AppDetailRefreshService: Sendable {
     private let progressStore: AppRefreshProgressStore?
     private let refreshMetricsRecorder: RefreshMetricsRecorder?
     private let ratingsReviewsRefreshRecorder: (@Sendable (Date) async -> Void)?
+    private let ratingsDownloadLog: RatingsDownloadLog
+
+    private var progress: AppDetailRefreshProgress? { AppDetailRefreshContext.current?.progress }
 
     init(
         backgroundModelStore: BackgroundModelStore,
@@ -217,6 +194,7 @@ final class AppDetailRefreshService: Sendable {
         appStorefrontRatingService: AppStorefrontRatingService,
         appStorefrontReviewService: AppStorefrontReviewService,
         appStoreConnectReviewService: AppStoreConnectReviewService,
+        ratingsDownloadLog: RatingsDownloadLog,
         progressStore: AppRefreshProgressStore? = nil,
         refreshMetricsRecorder: RefreshMetricsRecorder? = nil,
         ratingsReviewsRefreshRecorder: (@Sendable (Date) async -> Void)? = nil
@@ -227,6 +205,7 @@ final class AppDetailRefreshService: Sendable {
         self.appStorefrontRatingService = appStorefrontRatingService
         self.appStorefrontReviewService = appStorefrontReviewService
         self.appStoreConnectReviewService = appStoreConnectReviewService
+        self.ratingsDownloadLog = ratingsDownloadLog
         self.progressStore = progressStore
         self.refreshMetricsRecorder = refreshMetricsRecorder
         self.ratingsReviewsRefreshRecorder = ratingsReviewsRefreshRecorder
@@ -252,13 +231,14 @@ final class AppDetailRefreshService: Sendable {
         _ request: AppDetailRefreshRequest
     ) async throws -> AppDetailRefreshResult {
         try Task.checkCancellation()
-        let jobID = UUID()
+        let job = AppDetailRefreshQueue.Job(priority: request.priority)
         await progressStore?.queuePendingAppRefresh()
 
         do {
             try Task.checkCancellation()
-            try await refreshQueue.acquire(jobID: jobID)
+            try await refreshQueue.acquire(job)
         } catch {
+            await refreshQueue.release(job)
             await progressStore?.cancelPendingAppRefresh()
             if Task.isCancelled {
                 throw CancellationError()
@@ -269,11 +249,11 @@ final class AppDetailRefreshService: Sendable {
         await progressStore?.beginPendingAppRefresh()
         do {
             try Task.checkCancellation()
-            let result = try await performObservedRefresh(request)
-            await refreshQueue.release(jobID: jobID)
+            let result = try await performObservedRefresh(request, as: job)
+            await refreshQueue.release(job)
             return result
         } catch {
-            await refreshQueue.release(jobID: jobID)
+            await refreshQueue.release(job)
             if Task.isCancelled {
                 throw CancellationError()
             }
@@ -282,10 +262,10 @@ final class AppDetailRefreshService: Sendable {
     }
 
     private func performObservedRefresh(
-        _ request: AppDetailRefreshRequest
+        _ request: AppDetailRefreshRequest, as job: AppDetailRefreshQueue.Job
     ) async throws -> AppDetailRefreshResult {
         guard let refreshMetricsRecorder else {
-            return try await performRefresh(request)
+            return try await performRefresh(request, as: job)
         }
 
         let runID = await refreshMetricsRecorder.begin(
@@ -299,7 +279,7 @@ final class AppDetailRefreshService: Sendable {
         do {
             try Task.checkCancellation()
             let result = try await RefreshObservationScope.$runID.withValue(runID) {
-                try await performRefresh(request)
+                try await performRefresh(request, as: job)
             }
             await refreshMetricsRecorder.finish(runID: runID)
             return result
@@ -316,10 +296,15 @@ final class AppDetailRefreshService: Sendable {
     }
 
     private func performRefresh(
-        _ request: AppDetailRefreshRequest
+        _ request: AppDetailRefreshRequest, as job: AppDetailRefreshQueue.Job
     ) async throws -> AppDetailRefreshResult {
-        let refreshID = await progressStore?.beginRefresh(request)
-        return try await AppRefreshProgressScope.$refreshID.withValue(refreshID) {
+        let progress: AppDetailRefreshProgress? = if let progressStore {
+            await AppDetailRefreshProgress(request, store: progressStore)
+        } else {
+            nil
+        }
+        let context = AppDetailRefreshContext(job: job, progress: progress)
+        return try await AppDetailRefreshContext.$current.withValue(context) {
             do {
                 try Task.checkCancellation()
                 let keywordRefreshResult: KeywordRefreshResult
@@ -327,6 +312,7 @@ final class AppDetailRefreshService: Sendable {
                 let reviewOutcomes: [AppStorefrontReviewRefreshOutcome]
                 let hasKeywordWork = request.refreshKeywords && !request.trackIdentityKeys.isEmpty
                 let hasRatingsReviewsWork = request.refreshRatings || request.refreshReviews
+                context.isCheckingKeywords.store(hasKeywordWork, ordering: .relaxed)
                 async let keywordTask = refreshKeywords(
                     request,
                     updatesPhase: hasKeywordWork
@@ -353,10 +339,8 @@ final class AppDetailRefreshService: Sendable {
                     ratingOutcomes: ratingOutcomes,
                     reviewOutcomes: reviewOutcomes
                 )
-                await progressStore?.updatePhase(.finishing)
-                if let refreshID {
-                    await progressStore?.finish(refreshID: refreshID, error: firstError)
-                }
+                await progress?.updatePhase(.finishing)
+                await progress?.finish(error: firstError)
 
                 return AppDetailRefreshResult(
                     keywordOutcomes: keywordRefreshResult.outcomes,
@@ -366,16 +350,12 @@ final class AppDetailRefreshService: Sendable {
                 )
             } catch {
                 if Task.isCancelled {
-                    if let refreshID {
-                        await progressStore?.cancelRefresh(refreshID: refreshID)
-                    }
+                    await progress?.cancel()
                     throw CancellationError()
                 }
 
                 let mappedError = OpenASOError.map(error)
-                if let refreshID {
-                    await progressStore?.finish(refreshID: refreshID, error: mappedError)
-                }
+                await progress?.finish(error: mappedError)
                 return AppDetailRefreshResult(
                     keywordOutcomes: [],
                     ratingOutcomes: [],
@@ -391,9 +371,10 @@ final class AppDetailRefreshService: Sendable {
         updatesPhase: Bool
     ) async throws -> KeywordRefreshResult {
         try Task.checkCancellation()
+        defer { AppDetailRefreshContext.current?.isCheckingKeywords.store(false, ordering: .relaxed) }
         guard request.refreshKeywords, !request.trackIdentityKeys.isEmpty else {
-            await progressStore?.updateStep(.keywords, status: .skipped, completed: 0, total: 0, failureCount: 0)
-            await progressStore?.updateStep(.metrics, status: .skipped, completed: 0, total: 0, failureCount: 0)
+            await progress?.skip(.keywords)
+            await progress?.skip(.metrics)
             await recordStage(.rankings, attemptedCount: 0, failureCount: 0, isSkipped: true)
             await recordStage(.keywordMetrics, attemptedCount: 0, failureCount: 0, isSkipped: true)
             try Task.checkCancellation()
@@ -404,7 +385,7 @@ final class AppDetailRefreshService: Sendable {
         var didRecordMetricsStage = false
         do {
             if updatesPhase {
-                await progressStore?.updatePhase(.refreshingKeywords)
+                await progress?.updatePhase(.refreshingKeywords)
             }
             let (rankingRequests, missingOutcomes) = try await backgroundModelStore.read { modelContext in
                 try Task.checkCancellation()
@@ -431,7 +412,7 @@ final class AppDetailRefreshService: Sendable {
                 missingCount: missingFailureCount
             )
             if rankingRequests.isEmpty {
-                await progressStore?.updateStep(
+                await progress?.updateStep(
                     .keywords,
                     status: missingFailureCount > 0 ? .failed : .skipped,
                     completed: missingFailureCount,
@@ -458,15 +439,15 @@ final class AppDetailRefreshService: Sendable {
             let metricsError: OpenASOError?
             if request.refreshMetrics {
                 if updatesPhase {
-                    await progressStore?.updatePhase(.refreshingMetrics)
+                    await progress?.updatePhase(.refreshingMetrics)
                 }
                 do {
                     try Task.checkCancellation()
                     let metricResult = try await keywordMetricsService.refreshMetricsBatch(
                         for: rankingRequests.map(\.identityKey),
                         using: backgroundModelStore,
-                        progress: { completed, total, failureCount in
-                            await self.progressStore?.updateStep(
+                        progress: { [progress] completed, total, failureCount in
+                            await progress?.updateStep(
                                 .metrics,
                                 status: completed >= total ? (failureCount > 0 ? .failed : .completed) : .running,
                                 completed: completed,
@@ -481,14 +462,15 @@ final class AppDetailRefreshService: Sendable {
                         failureCount: metricResult.failureCount
                     )
                     try Task.checkCancellation()
-                    metricsError = metricResult.firstErrorMessage.map(OpenASOError.providerUnavailable)
+                    if !metricResult.isConnected { await progress?.skip(.metrics) }
+                    metricsError = await Self.error(of: metricResult, in: request.run)
                 } catch {
                     if Task.isCancelled {
                         throw CancellationError()
                     }
                     let mappedError = OpenASOError.map(error)
                     let attemptedCount = rankingRequests.count
-                    await progressStore?.updateStep(
+                    await progress?.updateStep(
                         .metrics,
                         status: .failed,
                         completed: attemptedCount,
@@ -504,7 +486,7 @@ final class AppDetailRefreshService: Sendable {
                 }
                 didRecordMetricsStage = true
             } else {
-                await progressStore?.updateStep(.metrics, status: .skipped, completed: 0, total: 0, failureCount: 0)
+                await progress?.skip(.metrics)
                 await recordStage(.keywordMetrics, attemptedCount: 0, failureCount: 0, isSkipped: true)
                 didRecordMetricsStage = true
                 metricsError = nil
@@ -520,7 +502,7 @@ final class AppDetailRefreshService: Sendable {
                 throw CancellationError()
             }
             let mappedError = OpenASOError.map(error)
-            await progressStore?.updateStep(
+            await progress?.updateStep(
                 .keywords,
                 status: .failed,
                 completed: request.trackIdentityKeys.count,
@@ -569,7 +551,7 @@ final class AppDetailRefreshService: Sendable {
         }
         let rankingPageFetcher = await refreshCoordinator.makeRankingPageFetcher()
         await refreshCoordinator.captureKeywordRefreshStarted(trigger: trigger, trackCount: resolvedTrackCount)
-        await progressStore?.updateStep(
+        await progress?.updateStep(
             .keywords,
             status: .running,
             completed: missingFailureCount,
@@ -675,7 +657,7 @@ final class AppDetailRefreshService: Sendable {
                 }
 
                 completedCount += requestGroup.targetRequests.count
-                await progressStore?.updateStep(
+                await progress?.updateStep(
                     .keywords,
                     status: completedCount >= resolvedTrackCount
                         ? (failureCount + missingFailureCount > 0 ? .failed : .completed)
@@ -692,7 +674,7 @@ final class AppDetailRefreshService: Sendable {
 
         try Task.checkCancellation()
         try await flushPendingPageResults()
-        await progressStore?.updateStep(
+        await progress?.updateStep(
             .keywords,
             status: failureCount + missingFailureCount > 0 ? .failed : .completed,
             completed: completedCount + missingFailureCount,
@@ -818,8 +800,8 @@ final class AppDetailRefreshService: Sendable {
     ) async throws -> ([AppStorefrontRatingRefreshOutcome], [AppStorefrontReviewRefreshOutcome]) {
         try Task.checkCancellation()
         guard request.refreshRatings || request.refreshReviews else {
-            await progressStore?.updateStep(.ratings, status: .skipped, completed: 0, total: 0, failureCount: 0)
-            await progressStore?.updateStep(.reviews, status: .skipped, completed: 0, total: 0, failureCount: 0)
+            await progress?.skip(.ratings)
+            await progress?.skip(.reviews)
             await recordStage(.ratings, attemptedCount: 0, failureCount: 0, isSkipped: true)
             await recordStage(.reviews, attemptedCount: 0, failureCount: 0, isSkipped: true)
             return ([], [])
@@ -828,64 +810,46 @@ final class AppDetailRefreshService: Sendable {
         var didRecordRatingsStage = false
         var didRecordReviewsStage = false
         do {
-            let storefrontCodes = request.storefrontSelection.codes
-            let ratingOutcomes: [AppStorefrontRatingRefreshOutcome]
+            let refresher = RatingsReviewsRefresher(
+                modelStore: backgroundModelStore,
+                ratingService: appStorefrontRatingService,
+                reviewService: appStorefrontReviewService,
+                appStoreConnectReviewService: appStoreConnectReviewService,
+                log: ratingsDownloadLog,
+                request: request,
+                progress: progress,
+                makeWay: { try await self.makeWay() }
+            )
+            var ratingOutcomes: [AppStorefrontRatingRefreshOutcome] = []
             if request.refreshRatings {
-                if updatesPhase {
-                    await progressStore?.updatePhase(.refreshingRatings)
-                }
-                ratingOutcomes = try await appStorefrontRatingService.fetchRatingOutcomes(
-                    appStoreID: request.app.appStoreID,
-                    appName: request.app.name,
-                    storefronts: storefrontCodes,
-                    progress: { completed, total, failureCount in
-                        await self.progressStore?.updateStep(
-                            .ratings,
-                            status: completed >= total ? (failureCount > 0 ? .failed : .completed) : .running,
-                            completed: completed,
-                            total: total,
-                            failureCount: failureCount
-                        )
-                    }
-                )
-                try Task.checkCancellation()
-                try await persistRatingOutcomes(ratingOutcomes, for: request.app)
+                if updatesPhase { await progress?.updatePhase(.refreshingRatings) }
+                ratingOutcomes = try await refresher.refreshRatings()
                 await recordStage(
                     .ratings,
                     attemptedCount: ratingOutcomes.count,
-                    failureCount: ratingOutcomes.filter { $0.error != nil }.count
+                    failureCount: ratingOutcomes.count { $0.error != nil }
                 )
-                didRecordRatingsStage = true
-                try Task.checkCancellation()
             } else {
-                await progressStore?.updateStep(.ratings, status: .skipped, completed: 0, total: 0, failureCount: 0)
+                await progress?.skip(.ratings)
                 await recordStage(.ratings, attemptedCount: 0, failureCount: 0, isSkipped: true)
-                didRecordRatingsStage = true
-                ratingOutcomes = []
             }
+            didRecordRatingsStage = true
+            try Task.checkCancellation()
 
-            let reviewOutcomes: [AppStorefrontReviewRefreshOutcome]
+            var reviewOutcomes: [AppStorefrontReviewRefreshOutcome] = []
             if request.refreshReviews {
-                try Task.checkCancellation()
-                if updatesPhase {
-                    await progressStore?.updatePhase(.refreshingReviews)
-                }
-                reviewOutcomes = try await refreshReviews(
-                    request: request,
-                    storefrontCodes: storefrontCodes
-                )
+                if updatesPhase { await progress?.updatePhase(.refreshingReviews) }
+                reviewOutcomes = try await refresher.refreshReviews(after: ratingOutcomes)
                 await recordStage(
                     .reviews,
                     attemptedCount: reviewOutcomes.count,
-                    failureCount: reviewOutcomes.filter { $0.error != nil }.count
+                    failureCount: reviewOutcomes.count { $0.error != nil }
                 )
-                didRecordReviewsStage = true
             } else {
-                await progressStore?.updateStep(.reviews, status: .skipped, completed: 0, total: 0, failureCount: 0)
+                await progress?.skip(.reviews)
                 await recordStage(.reviews, attemptedCount: 0, failureCount: 0, isSkipped: true)
-                didRecordReviewsStage = true
-                reviewOutcomes = []
             }
+            didRecordReviewsStage = true
             let outcomes = (ratingOutcomes, reviewOutcomes)
             if request.recordsRatingsReviewsRefresh, didSuccessfullyRefreshRatingsOrReviews(outcomes) {
                 try Task.checkCancellation()
@@ -901,7 +865,7 @@ final class AppDetailRefreshService: Sendable {
             let storefrontCount = Set(request.storefrontSelection.codes.map {
                 $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }.filter { !$0.isEmpty }).count
-            await progressStore?.updateStep(
+            await progress?.updateStep(
                 .ratings,
                 status: .failed,
                 completed: request.storefrontSelection.codes.count,
@@ -945,213 +909,28 @@ final class AppDetailRefreshService: Sendable {
             && outcomes.1.allSatisfy { $0.error == nil }
     }
 
-    private func refreshReviews(
-        request: AppDetailRefreshRequest,
-        storefrontCodes: [String]
-    ) async throws -> [AppStorefrontReviewRefreshOutcome] {
-        try Task.checkCancellation()
-        guard
-            request.appStoreConnectCredentials.isComplete,
-            let bundleID = request.app.bundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !bundleID.isEmpty
-        else {
-            return try await refreshStorefrontReviews(request: request, storefrontCodes: storefrontCodes)
-        }
-
+    /// Lets a more important refresh go first. The ranks of this one are finished before.
+    private func makeWay() async throws {
+        guard let context = AppDetailRefreshContext.current,
+              !context.isCheckingKeywords.load(ordering: .relaxed),
+              await refreshQueue.shouldMakeWay(context.job)
+        else { return }
+        await context.progress?.pause()
         do {
-            await progressStore?.updateStep(.reviews, status: .running, completed: 0, total: 1, failureCount: 0)
-            try Task.checkCancellation()
-            let app = try await appStoreConnectReviewService.resolveApp(
-                bundleID: bundleID,
-                using: request.appStoreConnectCredentials
-            )
-            try Task.checkCancellation()
-            var storedCount = 0
-            try Task.checkCancellation()
-            let fetchedCount = try await appStoreConnectReviewService.fetchReviewPages(
-                appStoreConnectAppID: app.id,
-                appStoreID: request.app.appStoreID,
-                credentials: request.appStoreConnectCredentials,
-            ) { pageReviews in
-                try Task.checkCancellation()
-                let pageStoredCount = try await backgroundModelStore.write { modelContext in
-                    try Task.checkCancellation()
-                    let storeApp = try storeApp(for: request.app, in: modelContext)
-                    return try appStoreConnectReviewService.upsert(pageReviews, storeApp: storeApp, in: modelContext)
-                }
-                try Task.checkCancellation()
-                storedCount += pageStoredCount
-                return pageStoredCount == pageReviews.count
-            }
-            try Task.checkCancellation()
-            await progressStore?.updateStep(
-                .reviews,
-                status: .completed,
-                completed: 1,
-                total: 1,
-                failureCount: 0
-            )
-            return [
-                AppStorefrontReviewRefreshOutcome(
-                    storefront: "app-store-connect",
-                    fetchedReviews: fetchedCount,
-                    storedReviews: storedCount,
-                    error: nil
-                )
-            ]
-        } catch OpenASOError.appNotFound {
-            try Task.checkCancellation()
-            return try await refreshStorefrontReviews(request: request, storefrontCodes: storefrontCodes)
+            try await refreshQueue.makeWay(context.job)
         } catch {
-            if Task.isCancelled {
-                throw CancellationError()
-            }
-            await progressStore?.updateStep(
-                .reviews,
-                status: .failed,
-                completed: 1,
-                total: 1,
-                failureCount: 1
-            )
-            return [
-                AppStorefrontReviewRefreshOutcome(
-                    storefront: "app-store-connect",
-                    fetchedReviews: 0,
-                    storedReviews: 0,
-                    error: OpenASOError.map(error)
-                )
-            ]
+            await context.progress?.stopWhilePaused()
+            throw error
         }
+        await context.progress?.resume()
     }
 
-    private func persistRatingOutcomes(
-        _ outcomes: [AppStorefrontRatingRefreshOutcome],
-        for app: AppDetailRefreshAppSnapshot
-    ) async throws {
-        try Task.checkCancellation()
-        try await backgroundModelStore.write { modelContext in
-            try Task.checkCancellation()
-            let storeApp = try storeApp(for: app, in: modelContext)
-            try appStorefrontRatingService.persist(outcomes, for: storeApp, in: modelContext)
-        }
-        try Task.checkCancellation()
-    }
-
-    private func refreshStorefrontReviews(
-        request: AppDetailRefreshRequest,
-        storefrontCodes: [String]
-    ) async throws -> [AppStorefrontReviewRefreshOutcome] {
-        try Task.checkCancellation()
-        let targetStorefronts = AppStorefrontReviewService.normalizedStorefronts(from: storefrontCodes)
-        guard !targetStorefronts.isEmpty else {
-            return [
-                AppStorefrontReviewRefreshOutcome(
-                    storefront: "all",
-                    fetchedReviews: 0,
-                    storedReviews: 0,
-                    error: .noCountry
-                )
-            ]
-        }
-
-        var outcomes: [AppStorefrontReviewRefreshOutcome] = []
-        var completedCount = 0
-        var failureCount = 0
-        await progressStore?.updateStep(.reviews, status: .running, completed: 0, total: targetStorefronts.count, failureCount: 0)
-
-        for storefront in targetStorefronts {
-            try Task.checkCancellation()
-            do {
-                var storedCount = 0
-                let fetchedCount = try await appStorefrontReviewService.fetchReviewPages(
-                    appStoreID: request.app.appStoreID,
-                    storefront: storefront
-                ) { pageReviews in
-                    try Task.checkCancellation()
-                    let pageStoredCount = try await backgroundModelStore.write { modelContext in
-                        try Task.checkCancellation()
-                        let storeApp = try storeApp(for: request.app, in: modelContext)
-                        return try appStorefrontReviewService.upsert(
-                            pageReviews,
-                            storeApp: storeApp,
-                            in: modelContext
-                        )
-                    }
-                    try Task.checkCancellation()
-                    storedCount += pageStoredCount
-                    return pageStoredCount == pageReviews.count
-                }
-                try Task.checkCancellation()
-                outcomes.append(AppStorefrontReviewRefreshOutcome(
-                    storefront: storefront,
-                    fetchedReviews: fetchedCount,
-                    storedReviews: storedCount,
-                    error: nil
-                ))
-            } catch {
-                if Task.isCancelled {
-                    throw CancellationError()
-                }
-                failureCount += 1
-                outcomes.append(AppStorefrontReviewRefreshOutcome(
-                    storefront: storefront,
-                    fetchedReviews: 0,
-                    storedReviews: 0,
-                    error: OpenASOError.map(error)
-                ))
-            }
-
-            completedCount += 1
-            await progressStore?.updateStep(
-                .reviews,
-                status: completedCount >= targetStorefronts.count ? (failureCount > 0 ? .failed : .completed) : .running,
-                completed: completedCount,
-                total: targetStorefronts.count,
-                failureCount: failureCount
-            )
-            try Task.checkCancellation()
-        }
-
-        return outcomes
-    }
-
-    private func storeApp(
-        for app: AppDetailRefreshAppSnapshot,
-        in modelContext: ModelContext
-    ) throws -> StoreApp {
-        let targetAppStoreID = app.appStoreID
-        let descriptor = FetchDescriptor<StoreApp>(
-            predicate: #Predicate { storeApp in
-                storeApp.appStoreID == targetAppStoreID
-            }
-        )
-
-        let storeApp = try modelContext.fetch(descriptor).first ?? StoreApp(
-            appStoreID: app.appStoreID,
-            bundleID: app.bundleID,
-            name: app.name,
-            subtitle: app.subtitle,
-            sellerName: app.sellerName,
-            iconURLString: nil,
-            defaultPlatform: app.defaultPlatform
-        )
-        if storeApp.modelContext == nil {
-            modelContext.insert(storeApp)
-        }
-        updateIfChanged(&storeApp.bundleID, app.bundleID)
-        updateIfChanged(&storeApp.name, app.name)
-        updateIfChanged(&storeApp.subtitle, app.subtitle)
-        updateIfChanged(&storeApp.sellerName, app.sellerName)
-        if storeApp.defaultPlatform != app.defaultPlatform {
-            storeApp.defaultPlatform = app.defaultPlatform
-        }
-        return storeApp
-    }
-
-    private func updateIfChanged<Value: Equatable>(_ value: inout Value, _ newValue: Value) {
-        if value != newValue {
-            value = newValue
-        }
+    /// Why the popularity could not be updated. The apps of a run share an expired sign-in.
+    private static func error(
+        of result: KeywordMetricsRefreshBatchResult, in run: AppDetailRefreshRun?
+    ) async -> OpenASOError? {
+        if let run, result.batchErrors.contains(.appleAdsSessionExpired), await !run.reportExpiredSignIn() { return nil }
+        return result.firstErrorMessage.map(OpenASOError.providerUnavailable)
     }
 
     private func recordRankingWork(

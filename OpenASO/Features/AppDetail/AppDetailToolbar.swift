@@ -94,7 +94,10 @@ private struct AppDetailRefreshButton: View {
     }
 
     private func start(_ scope: AppDetailManualRefreshScope) {
-        refresh.start(scope, appStoreID: app.appStoreID, workspace: options.workspaceView, services: services)
+        refresh.start(
+            scope, appStoreID: app.appStoreID, storefrontCode: options.storefrontCode,
+            workspace: options.workspaceView, services: services
+        )
     }
 }
 

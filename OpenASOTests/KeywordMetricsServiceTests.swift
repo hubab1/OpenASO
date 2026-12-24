@@ -809,7 +809,8 @@ struct KeywordMetricsServiceTests {
         #expect(requestCount == 1)
         #expect(result.outcomes.count == 3)
         #expect(result.outcomes.filter { $0.disposition == .refreshed }.count == 1)
-        #expect(result.outcomes.filter { $0.disposition == .failed }.count == 2)
+        #expect(result.outcomes.filter { $0.disposition == .skipped }.count == 2)
+        #expect(result.batchErrors == [.appleAdsSessionExpired])
         #expect(storedScores["flight tracker"] == 60)
         #expect(storedScores["voice to text"] == 72)
         #expect(storedScores["meeting notes"] == 61)
@@ -889,7 +890,7 @@ struct KeywordMetricsServiceTests {
         #expect(result.outcomes.first?.disposition == .failed)
         #expect(result.skippedCount == 0)
         #expect(result.failureCount == 1)
-        #expect(result.firstErrorMessage?.contains("Connect Web Access in Settings") == true)
+        #expect(result.firstErrorMessage?.contains(AppleAdsPopularityFallbackMessaging.webConnectionRequired) == true)
         #expect(stored.popularityScore == 74)
         #expect(stored.statusMessage == "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)")
         #expect(progressUpdates == [
@@ -913,7 +914,7 @@ struct KeywordMetricsServiceTests {
 
         #expect(secondResult.outcomes.first?.disposition == .failed)
         #expect(secondResult.failureCount == 1)
-        #expect(retainedFallbackPrompt?.contains("Connect Web Access in Settings") == true)
+        #expect(retainedFallbackPrompt?.contains(AppleAdsPopularityFallbackMessaging.webConnectionRequired) == true)
     }
 
     @Test
@@ -1996,21 +1997,21 @@ struct KeywordMetricsServiceTests {
         let progressUpdates = await progressRecorder.snapshot()
         let requests = requestBodies.snapshot()
 
-        #expect(requests.count == 4)
+        // The second country needs the same sign-in, so each refresh asks once.
+        #expect(requests.count == 2)
         #expect(requests.first?.storefronts == ["CA"])
         #expect(
             requests.first?.terms
                 == expectedFirstRequestTerms.sorted { $0.identityKey < $1.identityKey }.map(\.term)
         )
         #expect(result.outcomes.count == 92)
-        #expect(result.outcomes.allSatisfy { $0.errorMessage != nil && !$0.isSkipped })
-        #expect(result.skippedCount == 0)
-        #expect(result.batchErrors.isEmpty)
-        #expect(result.failureCount == 92)
-        #expect(repeatedResult.skippedCount == 0)
-        #expect(repeatedResult.failureCount == 92)
+        #expect(result.outcomes.allSatisfy { $0.errorMessage == nil && $0.isSkipped })
+        #expect(result.batchErrors == [.appleAdsSessionExpired])
+        #expect(result.failureCount == 1)
+        #expect(repeatedResult.batchErrors == [.appleAdsSessionExpired])
+        #expect(repeatedResult.failureCount == 1)
         #expect(progressUpdates.first == .init(completed: 0, total: 92, failureCount: 0))
-        #expect(progressUpdates.last == .init(completed: 92, total: 92, failureCount: 92))
+        #expect(progressUpdates.last == .init(completed: 92, total: 92, failureCount: 1))
         #expect(storedState.scores == expectedScores.mapValues(Optional.some))
         #expect(storedState.updatedAt == [staleUpdatedAt])
         #expect(storedState.notes == expectedNotes)
@@ -2270,7 +2271,7 @@ struct KeywordMetricsServiceTests {
     }
 
     @Test
-    func backgroundRefreshPreservesMissingCredentialsOutcomes() async throws {
+    func aRefreshWithoutAppleAdsSkipsEveryKeyword() async throws {
         let container = try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true)
         let modelContext = ModelContext(container)
         let client = MockHTTPClient { request in
@@ -2302,11 +2303,8 @@ struct KeywordMetricsServiceTests {
         let progressUpdates = await progressRecorder.snapshot()
 
         #expect(outcomes.count == tracks.count)
-        #expect(outcomes.allSatisfy {
-            $0.errorMessage?.contains("Connect Apple Ads") == true
-        })
-        #expect(progressUpdates.count == tracks.count + 1)
-        #expect(progressUpdates.last == .init(completed: tracks.count, total: tracks.count, failureCount: tracks.count))
+        #expect(outcomes.allSatisfy { $0.errorMessage == nil && $0.isSkipped })
+        #expect(progressUpdates.last == .init(completed: tracks.count, total: tracks.count, failureCount: 0))
         #expect(freshnessFetchRecorder.snapshot() == [tracks.count])
     }
 

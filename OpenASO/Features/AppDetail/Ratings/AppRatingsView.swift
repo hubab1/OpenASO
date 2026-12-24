@@ -50,7 +50,10 @@ struct AppRatingsView: View {
 
             HSplitView {
                 if section != .reviews {
-                    RatingsSidebar(ratings: model.ratings, storefront: storefront, period: options.ratingsPeriod)
+                    RatingsSidebar(
+                        appStoreID: model.appStoreID, ratings: model.ratings,
+                        storefront: storefront, period: options.ratingsPeriod
+                    )
                         .frame(minWidth: 450, idealWidth: 520, maxWidth: showsBoth ? 640 : .infinity, maxHeight: .infinity)
                 }
                 if section != .overview {
@@ -69,7 +72,8 @@ struct AppRatingsView: View {
             .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= Self.minWidthForBoth } action: { showsBoth = $0 }
-        .followDatabase(model.appStoreID) { _ in
+        // Every country of a refresh is stored at once.
+        .followDatabase(model.appStoreID, every: .seconds(2)) { _ in
             await model.reload()
         }
         .task(id: ownershipCheck) {

@@ -789,7 +789,7 @@ private extension OpenASOMCPServerFactory {
                     "cursor": .string
                 ]
             ), readOnly: true),
-            tool("refresh_keyword_metrics", "Refresh and save market popularity for tracked keywords using saved Apple Ads access. Optional keywords selects 1...50 terms for a bounded refresh after discovery/addition; omit it to refresh the whole app/storefront/platform scope. Returns actionable setup status when access is unavailable.", schema(
+            tool("refresh_keyword_metrics", "Refresh and save market popularity for tracked keywords using saved Apple Ads access. Optional keywords selects 1...50 terms for a bounded refresh after discovery/addition; omit it to refresh the whole app/storefront/platform scope. Without a connection to Apple Ads it skips popularity, which is no failure, and says so in notes.", schema(
                 required: ["appStoreID"],
                 optional: commonAppFilters.merging(["keywords": .stringArray]) { current, _ in current }
             ), readOnly: false, destructive: false, idempotent: false, openWorld: true),

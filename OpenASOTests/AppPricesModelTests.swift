@@ -37,7 +37,7 @@ struct AppPricesModelTests {
 
         #expect(model.price(of: 1, in: "us").isLoaded)
         #expect(model.price(of: 1, in: "jp").isLoaded)
-        #expect(model.missingPrice(in: "de") == .failed(.other(details: "HTTP 503")))
+        #expect(model.missingPrice(in: "de") == .failed(.other(details: "HTTP 503 from itunes.apple.com")))
         #expect(model.problem?.message.hasPrefix("Couldn't read prices in Germany.") == true)
 
         store.answers = [:]
@@ -80,7 +80,7 @@ struct AppPricesModelTests {
 
         model.closeProblem()
         #expect(model.problem == nil)
-        #expect(model.price(of: 1, in: "us") == .failed(.other(details: "HTTP 503")))
+        #expect(model.price(of: 1, in: "us") == .failed(.other(details: "HTTP 503 from itunes.apple.com")))
 
         model.tryAgain(in: "us")
         await store.loadEverything(for: model)
@@ -316,7 +316,7 @@ struct AppPricesModelTests {
         await store.loadEverything(for: model)
 
         #expect(store.requests == ["1 us", "1 de", "2 us"])
-        #expect(model.problem?.details == "HTTP 500")
+        #expect(model.problem?.details == "HTTP 500 from apps.apple.com")
 
         store.defaultAnswer = .good
         store.requests = []

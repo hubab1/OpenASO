@@ -736,9 +736,10 @@ struct OpenASOMCPServerTests {
 
         #expect(requestCount == 0)
         #expect(result.summary.refreshed == 0)
-        #expect(result.summary.failed == 1)
+        #expect(result.summary.failed == 0)
+        #expect(result.summary.skipped == 1)
         #expect(result.outcomes.first?.track.popularityScore == nil)
-        #expect(result.outcomes.first?.error?.code == "apple_ads_not_configured")
+        #expect(result.outcomes.first?.error == nil)
     }
 
     @Test
