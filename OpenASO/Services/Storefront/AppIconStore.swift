@@ -10,7 +10,7 @@ actor AppIconStore {
     /// `NSCache` can be used from any thread.
     private nonisolated(unsafe) let images = NSCache<AppIconKey, CGImage>()
     private var keysInMemory: [Int64: Set<AppIconKey>] = [:]
-    private var loadsInProgress: [AppIconKey: Task<CGImage?, Error>] = [:]
+    private var loadsInProgress: [AppIconKey: Task<LoadedIcon?, Error>] = [:]
 
     init(namespace: AppNamespace = .current, allowsNetworkFetches: Bool = true) {
         let cachesURL = (try? namespace.cachesDirectoryURL()) ?? FileManager.default.temporaryDirectory
@@ -33,18 +33,22 @@ actor AppIconStore {
     ) async throws -> CGImage? {
         guard let key = AppIconKey(appStoreID, iconURLString, pointSize: pointSize, displayScale: displayScale) else { return nil }
         if let image = images.object(forKey: key) { return image }
-        if let load = loadsInProgress[key] { return try await load.value }
+        if let load = loadsInProgress[key] { return try await load.value?.image }
 
         let load = Task { try await loadImage(for: key) }
         loadsInProgress[key] = load
-        defer { loadsInProgress[key] = nil }
-        guard let image = try await load.value else { return nil }
-        images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+        defer { if loadsInProgress[key] == load { loadsInProgress[key] = nil } }
+        guard let icon = try await load.value else { return nil }
+        // An icon that was invalidated meanwhile is not kept.
+        guard loadsInProgress[key] == load else { return icon.image }
+        images.setObject(icon.image, forKey: key, cost: icon.image.bytesPerRow * icon.image.height)
         keysInMemory[appStoreID, default: []].insert(key)
-        return image
+        if let download = icon.download { save(download, for: key) }
+        return icon.image
     }
 
     func invalidate(appStoreID: Int64) {
+        loadsInProgress = loadsInProgress.filter { $0.key.appStoreID != appStoreID }
         for key in keysInMemory.removeValue(forKey: appStoreID) ?? [] { images.removeObject(forKey: key) }
         let earlierFiles = filesOfEarlierVersion(for: appStoreID)
         for url in [directoryURL(for: appStoreID), earlierFiles.image, earlierFiles.address] {
@@ -54,16 +58,18 @@ actor AppIconStore {
 
     // MARK: - Files
 
+    private struct LoadedIcon: Sendable {
+        let image: CGImage
+        /// Nil when the icon was on disk.
+        var download: Data?
+    }
+
     /// Runs outside the actor, so icons are read and decoded side by side.
-    private nonisolated func loadImage(for key: AppIconKey) async throws -> CGImage? {
-        let urlString = Self.sizedArtworkURLString(key.iconURLString, pixelSize: key.pixelSize) ?? key.iconURLString
-        // Another icon has another URL, so the file never shows an old one.
-        let urlHash = SHA256.hash(data: Data(urlString.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-        let fileURL = directoryURL(for: key.appStoreID)
-            .appendingPathComponent("\(key.pixelSize)-\(urlHash).img", isDirectory: false)
-        if let data = (try? Data(contentsOf: fileURL)) ?? dataFromEarlierVersion(for: key.appStoreID, urlString: urlString),
-           let image = Self.downsampleImage(data: data, pixelSize: key.pixelSize) {
-            return image
+    private nonisolated func loadImage(for key: AppIconKey) async throws -> LoadedIcon? {
+        let urlString = Self.sizedArtworkURLString(for: key)
+        if let stored = (try? Data(contentsOf: fileURL(for: key))) ?? dataFromEarlierVersion(for: key.appStoreID, urlString: urlString),
+           let image = Self.downsampleImage(data: stored, pixelSize: key.pixelSize) {
+            return LoadedIcon(image: image)
         }
 
         guard allowsNetworkFetches, let url = URL(string: urlString) else { return nil }
@@ -73,11 +79,19 @@ actor AppIconStore {
         guard let response = response as? HTTPURLResponse, 200 ..< 300 ~= response.statusCode,
               let image = Self.downsampleImage(data: data, pixelSize: key.pixelSize)
         else { return nil }
-        try? FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        try? data.write(to: fileURL, options: .atomic)
-        return image
+        return LoadedIcon(image: image, download: data)
+    }
+
+    private func save(_ data: Data, for key: AppIconKey) {
+        try? FileManager.default.createDirectory(at: directoryURL(for: key.appStoreID), withIntermediateDirectories: true)
+        try? data.write(to: fileURL(for: key), options: .atomic)
+    }
+
+    /// Another icon has another URL, so the file never shows an old one.
+    private nonisolated func fileURL(for key: AppIconKey) -> URL {
+        let urlString = Self.sizedArtworkURLString(for: key)
+        let urlHash = SHA256.hash(data: Data(urlString.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return directoryURL(for: key.appStoreID).appendingPathComponent("\(key.pixelSize)-\(urlHash).img", isDirectory: false)
     }
 
     private nonisolated func directoryURL(for appStoreID: Int64) -> URL {
@@ -94,6 +108,10 @@ actor AppIconStore {
     private nonisolated func filesOfEarlierVersion(for appStoreID: Int64) -> (image: URL, address: URL) {
         let url = directoryURL.appendingPathComponent(String(appStoreID), isDirectory: false)
         return (url.appendingPathExtension("img"), url.appendingPathExtension("txt"))
+    }
+
+    private static func sizedArtworkURLString(for key: AppIconKey) -> String {
+        sizedArtworkURLString(key.iconURLString, pixelSize: key.pixelSize) ?? key.iconURLString
     }
 
     nonisolated static func sizedArtworkURLString(_ iconURLString: String?, pixelSize: Int) -> String? {

@@ -290,7 +290,7 @@ struct KeywordInsightsSummary {
 
     /// An app that was not found counts as the place after the last result.
     static func normalizedRank(_ rank: Int?, resultCount: Int) -> Int {
-        rank ?? min(SearchRankingCrawl.fullKeywordRankingLimit + 1, resultCount + 1)
+        rank ?? min(SearchRankingCrawl.fullKeywordRankingLimit, resultCount) + 1
     }
 }
 

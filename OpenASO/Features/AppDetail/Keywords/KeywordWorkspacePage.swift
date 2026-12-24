@@ -55,6 +55,8 @@ struct RangedKeywords {
     let rows: [KeywordWorkspaceRow]
     /// In the order of the table.
     let tableRows: [KeywordTablePresentationRow]
+    private let cutoff: Date?
+    private let oldestSearch: Date?
 
     init(
         _ rows: [KeywordWorkspaceRow], since cutoff: Date?,
@@ -63,6 +65,14 @@ struct RangedKeywords {
         let rows = rows.map { $0.limitingTrend(to: cutoff) }
         self.rows = rows
         tableRows = rows.map { KeywordTablePresentationRow(row: $0) }.sorted(using: sortOrder)
+        self.cutoff = cutoff
+        oldestSearch = rows.lazy.compactMap { $0.trendSnapshots.first?.searchedAt }.min()
+    }
+
+    /// Whether a later cutoff leaves the same searches.
+    func holds(since newCutoff: Date?) -> Bool {
+        guard let cutoff, let newCutoff else { return cutoff == newCutoff }
+        return newCutoff >= cutoff && oldestSearch.map { newCutoff <= $0 } != false
     }
 }
 

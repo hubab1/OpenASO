@@ -166,9 +166,9 @@ final class KeywordWorkspaceStore {
         try await write { try TrackedKeywordWriter.deleteApp(appStoreID, in: $0) }
     }
 
-    func setNotes(_ notes: String, keywordID: String, ofApp appStoreID: Int64) async throws {
-        try await workspace(for: appStoreID).save(.notes(notes, keywordID: keywordID)) {
-            try await write { try TrackedKeywordWriter.setNotes(notes, identityKey: keywordID, in: $0) }
+    func setNotes(_ notes: String, of keyword: KeywordTrackSnapshot) async throws {
+        try await workspace(for: keyword.appStoreID).save(.notes(notes, keywordID: keyword.id)) {
+            try await write { try TrackedKeywordWriter.setNotes(notes, of: keyword, in: $0) }
         }
     }
 

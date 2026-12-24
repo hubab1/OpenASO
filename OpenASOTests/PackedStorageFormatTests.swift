@@ -40,6 +40,21 @@ struct PackedStorageFormatTests {
     }
 
     @Test
+    func exactTextsKeepSpellingsApart() {
+        let composed = "Caf\u{E9}", decomposed = "Cafe\u{301}"
+        #expect(ExactText(composed) != ExactText(decomposed))
+        #expect(ExactText.spellings(of: [composed]).map { Array($0.utf8) } == [decomposed, composed].map { Array($0.utf8) })
+        #expect(ExactText.spellings(of: ["b", "a", "b"]) == ["a", "b"])
+
+        var values: [ExactText: Int] = [:]
+        values[composed] = 1
+        #expect(values[decomposed] == nil)
+        values[decomposed] = 2
+        #expect(values[composed] == 1)
+        #expect(values.count == 2)
+    }
+
+    @Test
     func rankingChunkHoldsMoreAppRecordsThanSixteenBitsCount() throws {
         let crawlCount = 330, appCount = 200
         let lists = (0..<crawlCount).map { crawl in

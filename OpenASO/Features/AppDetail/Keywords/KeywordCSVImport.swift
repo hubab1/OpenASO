@@ -22,9 +22,14 @@ struct KeywordCSVImport: Sendable {
         let row: TrackedKeywordCSVRow
 
         var identityKey: String { keyword.trackIdentityKey(appStoreID: appStoreID) }
-        var popularity: Int? { Int(row.popularity) }
-        var difficulty: Int? { Int(row.difficulty) }
+        var popularity: Int? { count(row.popularity) }
+        var difficulty: Int? { count(row.difficulty) }
+        var resultCount: Int? { count(row.appsInRanking) }
+        /// Files write 1000 for an app that was not found.
+        var rank: Int? { count(row.ranking).flatMap { 1..<1000 ~= $0 ? $0 : nil } }
         var hasMetrics: Bool { popularity != nil || difficulty != nil }
+
+        private func count(_ text: String) -> Int? { Int(text).flatMap { $0 >= 0 ? $0 : nil } }
     }
 
     /// Rows without an app ID belong to this app.
@@ -120,9 +125,9 @@ struct KeywordCSVImport: Sendable {
         if let name = names.last(where: { !$0.isEmpty }), name != app.name { app.name = name }
 
         let tracks = try TrackedKeywordWriter.add(entries.map(\.keyword), toApp: appStoreID, in: modelContext)
-        let rows = Dictionary(entries.map { ($0.identityKey, $0.row) }) { $1 }
+        let entriesByKey = Dictionary(entries.map { ($0.identityKey, $0) }) { $1 }
         for track in tracks {
-            if let row = rows[track.identityKey] { apply(row, to: track, in: modelContext) }
+            if let entry = entriesByKey[track.identityKey] { apply(entry, to: track, in: modelContext) }
         }
         result.summary.insertedCount += tracks.count
         result.summary.importedAppIDs.insert(appStoreID)
@@ -165,18 +170,16 @@ struct KeywordCSVImport: Sendable {
     // MARK: - Values
 
     /// Takes over the rank from the file until the first refresh.
-    private func apply(_ row: TrackedKeywordCSVRow, to track: TrackedAppKeyword, in modelContext: ModelContext) {
-        let resultCount = Int(row.appsInRanking)
-        track.rankingAppCount = resultCount
-        guard let updatedAt = TrackedKeywordCSVFormat.date(from: row.lastUpdate) else { return }
+    private func apply(_ entry: Entry, to track: TrackedAppKeyword, in modelContext: ModelContext) {
+        track.rankingAppCount = entry.resultCount
+        guard let updatedAt = TrackedKeywordCSVFormat.date(from: entry.row.lastUpdate) else { return }
 
         track.lastRefreshAt = updatedAt
-        let rank = Int(row.ranking).flatMap { $0 >= 1000 ? nil : $0 }
         modelContext.insert(TrackedKeywordDailyRanking(
-            rank: rank,
+            rank: entry.rank,
             searchedAt: updatedAt,
             source: .iTunesFallback,
-            resultCount: resultCount ?? rank ?? 0,
+            resultCount: entry.resultCount ?? entry.rank ?? 0,
             keywordTrack: track
         ))
     }

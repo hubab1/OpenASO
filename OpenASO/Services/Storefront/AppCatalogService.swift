@@ -4,18 +4,35 @@ import SwiftData
 /// When stored data was last found unchanged. Its stored dates only move every
 /// `unchangedEvidenceDateInterval`, but a response from before that moment that
 /// comes in late must still not replace the data.
+///
+/// Other processes only see the stored dates, so for them such a response can
+/// still win when it is newer than those.
 private final class ConfirmedEvidenceDates: @unchecked Sendable {
-    /// `NSCache` can be used from any thread.
-    private let dates = NSCache<NSString, NSDate>()
+    private final class Confirmation {
+        /// The date of the data that was confirmed. Other data in its place,
+        /// also after a failed save, has another date.
+        let stored: Date
+        let confirmed: Date
 
-    init() { dates.countLimit = 20_000 }
-
-    func latest(_ key: String, stored: Date) -> Date {
-        max(stored, dates.object(forKey: key as NSString) as Date? ?? stored)
+        init(stored: Date, confirmed: Date) {
+            self.stored = stored
+            self.confirmed = confirmed
+        }
     }
 
-    func confirm(_ key: String, at date: Date) {
-        dates.setObject(latest(key, stored: date) as NSDate, forKey: key as NSString)
+    /// `NSCache` can be used from any thread.
+    private let confirmations = NSCache<NSString, Confirmation>()
+
+    init() { confirmations.countLimit = 20_000 }
+
+    func latest(_ key: String, stored: Date) -> Date {
+        guard let confirmation = confirmations.object(forKey: key as NSString), confirmation.stored == stored else { return stored }
+        return max(stored, confirmation.confirmed)
+    }
+
+    func confirm(_ key: String, stored: Date, at date: Date) {
+        let confirmation = Confirmation(stored: stored, confirmed: max(latest(key, stored: stored), date))
+        confirmations.setObject(confirmation, forKey: key as NSString)
     }
 }
 
@@ -36,7 +53,7 @@ final class AppCatalogService: Sendable {
     /// One refresh meets the same app in the results of many keywords. While
     /// its page is unchanged, only move a stored date that is at least this
     /// old. A page that changed always gets its exact date.
-    static let unchangedEvidenceDateInterval: TimeInterval = 60 * 60 * 12
+    static let unchangedEvidenceDateInterval: TimeInterval = 60 * 60
 
     struct SearchRankingPageCache {
         fileprivate var storeAppsByID: [Int64: StoreApp]
@@ -624,7 +641,7 @@ final class AppCatalogService: Sendable {
             storeApp.lastMetadataRefreshAt = fetchedAt
             if acceptsLanguages { storeApp.supportedLanguageCodesFetchedAt = languageEvidenceDate }
         } else {
-            confirmedDates.confirm(confirmationKey, at: fetchedAt)
+            confirmedDates.confirm(confirmationKey, stored: storeApp.lastMetadataRefreshAt, at: fetchedAt)
         }
     }
 
@@ -761,7 +778,7 @@ final class AppCatalogService: Sendable {
         if movesDate || (updatesAggregateFreshness && screenshotsChanged) {
             metadata.lastFetchedAt = fetchedAt
         } else if updatesAggregateFreshness {
-            confirmedDates.confirm(identityKey, at: fetchedAt)
+            confirmedDates.confirm(identityKey, stored: metadata.lastFetchedAt, at: fetchedAt)
         }
         try store(listing, in: &stored, of: metadata, in: modelContext)
         cache.listingsByIdentityKey[identityKey] = stored
@@ -973,13 +990,15 @@ final class AppCatalogService: Sendable {
         let existing = listing.screenshots
         var replacements = replacements
         func confirmationKey(_ platform: String) -> String { "\(pageKey)::\(platform)" }
+        func storedDate(_ platform: String) -> Date? {
+            existing.lazy.filter { $0.platformRaw == platform }.map(\.lastFetchedAt).max()
+        }
         if isRankingEvidence {
             let rejectedPlatforms = Dictionary(grouping: replacements, by: \.platformRaw).filter { platform, incoming in
-                let stored = existing.filter { $0.platformRaw == platform }
-                if let newest = stored.map(\.lastFetchedAt).max(),
-                   incoming[0].lastFetchedAt < confirmedDates.latest(confirmationKey(platform), stored: newest) { return true }
-                return incoming[0].source == .appStoreWebSearch
-                    && !incoming.contains(where: \.isDetailed) && stored.contains(where: \.isDetailed)
+                if let stored = storedDate(platform),
+                   incoming[0].lastFetchedAt < confirmedDates.latest(confirmationKey(platform), stored: stored) { return true }
+                return incoming[0].source == .appStoreWebSearch && !incoming.contains(where: \.isDetailed)
+                    && existing.contains { $0.platformRaw == platform && $0.isDetailed }
             }.keys
             replacements.removeAll { rejectedPlatforms.contains($0.platformRaw) }
         }
@@ -1008,7 +1027,10 @@ final class AppCatalogService: Sendable {
                 return screenshot
             })
         } else {
-            for platform in platforms { confirmedDates.confirm(confirmationKey(platform), at: evidence.lastFetchedAt) }
+            for platform in platforms {
+                guard let stored = storedDate(platform) else { continue }
+                confirmedDates.confirm(confirmationKey(platform), stored: stored, at: evidence.lastFetchedAt)
+            }
         }
         return sourceChanged
     }

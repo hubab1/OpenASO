@@ -408,17 +408,13 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
     /// The same keyword with only the searches since `cutoff` in its trend. The
     /// newest rank stays, even when it is older than that.
     func limitingTrend(to cutoff: Date?) -> Self {
-        guard let cutoff, let oldest = trendSnapshots.first, oldest.searchedAt < cutoff else { return self }
+        // Histories are long, and most ranges only reach back a few days. So
+        // this begins at the newest search.
+        guard let cutoff, let newestLeftOut = trendSnapshots.lastIndex(where: { $0.searchedAt < cutoff }) else { return self }
         var row = self
-        row.trendSnapshots = Array(searches(since: cutoff))
+        row.trendSnapshots = Array(trendSnapshots[(newestLeftOut + 1)...])
         (row.trendPoints, row.trendDelta) = Self.trend(of: row.trendSnapshots)
         return row
-    }
-
-    /// Histories are long, and most ranges only reach back a few days. So this
-    /// begins at the newest search.
-    func searches(since cutoff: Date) -> ArraySlice<KeywordRankingCrawlSummary> {
-        trendSnapshots.suffix(trendSnapshots.reversed().prefix { $0.searchedAt >= cutoff }.count)
     }
 
     func replacingNotes(with notes: String) -> Self {
@@ -536,7 +532,8 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
 
     var remainingRankingAppCount: Int? {
         guard let rankingAppCount else { return nil }
-        return max(0, rankingAppCount - rankingApps.count)
+        // An imported count can be any number.
+        return rankingAppCount > rankingApps.count ? rankingAppCount - rankingApps.count : 0
     }
 
     var trendDeltaText: String {

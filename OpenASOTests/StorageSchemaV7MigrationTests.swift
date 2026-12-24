@@ -517,6 +517,24 @@ struct StorageSchemaV7MigrationTests {
         #expect(try context.fetchCount(FetchDescriptor<RatingHistoryChunk>()) == 0)
     }
 
+    /// A page counts the days of an archive without unpacking it.
+    @Test(arguments: [0, 1_024, Int.max])
+    func aPageRejectsAnArchiveWithAnImpossibleCount(recordCount: Int) throws {
+        let context = ModelContext(try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true))
+        for year in ["2025", "2026"] {
+            let rating = makeRating(day: "\(year)-01-01", observedAt: Date(timeIntervalSince1970: 1_780_000_000), app: nil)
+            let chunk = RatingHistoryChunk(appStoreID: 42, storefront: "gb", year: year)
+            try RatingHistoryStore.replace([RatingHistoryRecord(rating)], in: chunk)
+            context.insert(chunk)
+        }
+        try context.save()
+        #expect(try RatingHistoryStore.page(appStoreID: 42, limit: 1, in: context).total == 2)
+
+        try #require(try context.fetch(FetchDescriptor<RatingHistoryChunk>()).first).recordCount = recordCount
+        try context.save()
+        #expect(throws: RatingHistoryError.self) { try RatingHistoryStore.page(appStoreID: 42, limit: 1, in: context) }
+    }
+
     @Test
     func migrationRejectsZeroCountExistingArchiveInsteadOfReplacingItsHistory() throws {
         try withTestStore { container, url in

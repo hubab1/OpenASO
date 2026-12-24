@@ -138,6 +138,67 @@ struct KeywordWorkspaceStoreTests {
         #expect(content.rows[1].trendSnapshots[2].rank == nil)
     }
 
+    @Test
+    func ranksAndTopAppsComeFromTheSameSearch() async throws {
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        @Sendable nonisolated func apps(_ search: Int) -> [Int64] { search.isMultiple(of: 2) ? [101, 7] : [7, 101] }
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(101)
+            modelContext.insert(app)
+            try insertSearch(for: insertKeyword("budget", of: app, in: modelContext), at: start, apps: apps(0), in: modelContext)
+        }
+
+        async let refreshes: Void = {
+            for search in 1...60 {
+                try await modelStore.write { modelContext in
+                    let track = try track("budget", in: modelContext)
+                    try insertSearch(for: track, at: start.addingTimeInterval(Double(search)), apps: apps(search), in: modelContext)
+                }
+            }
+        }()
+        for _ in 0..<60 {
+            let row = try #require(try await load().rows.first)
+            #expect(row.currentRank == row.rankingApps.first { $0.appStoreID == 101 }?.position)
+        }
+        try await refreshes
+    }
+
+    /// The database can hold both from earlier versions.
+    @Test
+    func keywordsWithTheSameAccentsInOtherBytesKeepTheirOwnSearches() async throws {
+        let spellings = ["Caf\u{E9}", "Cafe\u{301}"]
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(1)
+            modelContext.insert(app)
+            for (index, spelling) in spellings.enumerated() {
+                let query = KeywordQuery(term: spelling, storefront: "us", platform: .iphone)
+                let track = TrackedAppKeyword(term: spelling, storefront: "us", platform: .iphone, trackedApp: app, query: query)
+                modelContext.insert(query)
+                modelContext.insert(track)
+                try insertSearch(for: track, at: .now, apps: index == 0 ? [1, 5] : [6, 1], in: modelContext)
+                modelContext.insert(TrackedKeywordDailyRanking(
+                    rank: index + 1, searchedAt: .now, source: .appStoreWeb, resultCount: 2, keywordTrack: track
+                ))
+            }
+        }
+
+        let workspace = store.workspace(for: 1)
+        await workspace.reload()
+        #expect(workspace.rows?.map(\.currentRank) == [1, 2])
+        #expect(workspace.rows?.map { $0.rankingApps.map(\.appStoreID) } == [[1, 5], [6, 1]])
+        let lists = try await modelStore.read { modelContext in
+            let crawls = try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>())
+            return try RankingResultStore.lists(of: crawls, in: modelContext).values.map { $0.apps.map(\.appStoreID) }
+        }
+        #expect(Set(lists) == [[1, 5], [6, 1]])
+        // The app has this keyword already.
+        #expect(try await store.add([.init(term: "caf\u{E9}", storefront: "us", platform: .iphone)], toApp: 1).isEmpty)
+
+        #expect(try await store.deleteApp(1) == 2)
+        #expect(try await countRanks() == 0)
+        #expect(try await modelStore.read { try $0.fetchCount(FetchDescriptor<TrackedAppKeyword>()) } == 0)
+    }
+
     private func load(previous: KeywordWorkspaceContent? = nil) async throws -> KeywordWorkspaceContent {
         try await modelStore.read {
             try KeywordWorkspaceLoader.load(appStoreID: 101, previous: previous, in: $0)
@@ -246,7 +307,7 @@ struct KeywordWorkspaceStoreTests {
         store.start()
         await store.workspace(for: 1).reload()
         #expect(store.workspace(for: 1).loadError != nil)
-        await #expect(throws: OpenASOError.self) { try await store.setNotes("", keywordID: "", ofApp: 1) }
+        await #expect(throws: OpenASOError.self) { try await store.setNotes("", of: makeKeywordRow("budget").track) }
     }
 
     // MARK: - Editing
@@ -372,17 +433,23 @@ struct KeywordWorkspaceStoreTests {
         }
         let workspace = store.workspace(for: 1)
         await workspace.reload()
-        let keywordID = try #require(workspace.rows?.first?.id)
+        let keyword = try #require(workspace.rows?.first?.track)
 
-        try await store.setNotes("important", keywordID: keywordID, ofApp: 1)
+        try await store.setNotes("important", of: keyword)
         #expect(workspace.rows?.first?.track.notes == "important")
         let stored = try await modelStore.read { try $0.fetch(FetchDescriptor<TrackedAppKeyword>()).map(\.notes) }
         #expect(stored == ["important"])
 
-        try await store.delete([keywordID], ofApp: 1)
-        await #expect(throws: OpenASOError.self) {
-            try await store.setNotes("lost", keywordID: keywordID, ofApp: 1)
+        try await store.delete([keyword.identityKey], ofApp: 1)
+        await #expect(throws: OpenASOError.self) { try await store.setNotes("lost", of: keyword) }
+
+        // The same keyword added again is a new one. Its notes stay.
+        try await modelStore.write { modelContext in
+            let app = try #require(try modelContext.fetch(FetchDescriptor<TrackedApp>()).first)
+            try insertKeyword("budget", of: app, in: modelContext).notes = "new"
         }
+        await #expect(throws: OpenASOError.self) { try await store.setNotes("lost", of: keyword) }
+        #expect(try await modelStore.read { try $0.fetch(FetchDescriptor<TrackedAppKeyword>()).map(\.notes) } == ["new"])
     }
 }
 

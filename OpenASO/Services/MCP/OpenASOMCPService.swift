@@ -701,7 +701,7 @@ final class OpenASOMCPService: Sendable {
     snapshots: [TrackedKeywordDailyRanking],
     limit: Int,
     in modelContext: ModelContext
-  ) throws -> [String: BoundedHistoryRankedApps] {
+  ) throws -> [ExactText: BoundedHistoryRankedApps] {
     guard !snapshots.isEmpty else { return [:] }
     let snapshotKeys = snapshots.map(\.snapshotKey)
     var descriptor = FetchDescriptor<TrackedRankingCrawlLink>(
@@ -721,11 +721,11 @@ final class OpenASOMCPService: Sendable {
     crawls: [RankingCrawlRecord],
     limit: Int,
     in modelContext: ModelContext
-  ) throws -> [String: BoundedHistoryRankedApps] {
+  ) throws -> [ExactText: BoundedHistoryRankedApps] {
     let lists = try RankingResultStore.lists(of: crawls, limit: limit, in: modelContext)
     return lists.reduce(into: [:]) { result, entry in
       result[entry.key] = BoundedHistoryRankedApps(
-        items: entry.value.apps.map { Self.storedRankedApp($0, observationKey: entry.key) },
+        items: entry.value.apps.map { Self.storedRankedApp($0, observationKey: entry.key.value) },
         total: entry.value.appCount
       )
     }
@@ -1120,8 +1120,8 @@ final class OpenASOMCPService: Sendable {
         if let queryKey, track.queryKey.lowercased() != queryKey { return false }
         return true
       }
-      let tracksByIdentityKey = Dictionary(uniqueKeysWithValues: tracks.map { ($0.identityKey, $0) })
-      let trackIdentityKeys = Array(tracksByIdentityKey.keys)
+      let tracksByIdentityKey = Dictionary(uniqueKeysWithValues: tracks.map { (ExactText($0.identityKey), $0) })
+      let trackIdentityKeys = tracks.map(\.identityKey)
       guard !trackIdentityKeys.isEmpty else {
         return OpenASOMCPPage(items: [], nextCursor: nil, total: 0)
       }
@@ -1734,29 +1734,32 @@ final class OpenASOMCPService: Sendable {
       guard let app = try Self.fetchTrackedApp(appStoreID: appStoreID, in: modelContext) else {
         throw OpenASOError.appNotFound
       }
-      var removed: [OpenASOMCPRemovedKeyword] = []
-      var removedKeys = Set<String>()
+      var removed: [TrackedAppKeyword] = []
       var skipped: [OpenASOMCPSkippedKeyword] = []
-      let tracks = Dictionary(uniqueKeysWithValues: app.keywordTracks.map { ($0.identityKey, $0) })
+      let tracks = Dictionary(grouping: app.keywordTracks, by: \.identityKey)
       for storefront in storefronts {
         for keyword in keywords {
           try Task.checkCancellation()
           let identity = TrackedAppKeyword.makeIdentityKey(appStoreID: appStoreID, term: keyword,
                                                          storefront: storefront, platform: platform)
-          guard let track = tracks[identity] else {
+          guard let matches = tracks[identity] else {
             skipped.append(.init(keyword: keyword, storefront: storefront, platform: platform.rawValue,
                                  reason: "not_tracked"))
             continue
           }
-          removed.append(.init(keyword: track.term, storefront: track.storefront, platform: track.platformRaw))
-          removedKeys.insert(identity)
+          removed += matches
         }
       }
-      try TrackedKeywordWriter.delete(identityKeys: removedKeys, in: modelContext)
       var summary = OpenASOMCPMutationSummary.empty
       summary.removed = removed.count
       summary.skipped = skipped.count
-      return .init(summary: summary, removed: removed, skipped: skipped)
+      let result = OpenASOMCPRemoveKeywordsResult(
+        summary: summary,
+        removed: removed.map { .init(keyword: $0.term, storefront: $0.storefront, platform: $0.platformRaw) },
+        skipped: skipped
+      )
+      try TrackedKeywordWriter.delete(removed, in: modelContext)
+      return result
     }
   }
 
@@ -1779,13 +1782,7 @@ final class OpenASOMCPService: Sendable {
     )
 
     return try await backgroundModelStore.write { modelContext in
-      var descriptor = FetchDescriptor<TrackedAppKeyword>(
-        predicate: #Predicate { track in
-          track.identityKey == identityKey
-        }
-      )
-      descriptor.fetchLimit = 1
-      guard let track = try modelContext.fetch(descriptor).first else {
+      guard let track = try Self.fetchTrackedKeyword(identityKey: identityKey, in: modelContext) else {
         throw OpenASOError.appNotFound
       }
       track.notes = notes
@@ -2362,7 +2359,7 @@ final class OpenASOMCPService: Sendable {
 
         let durableAttemptDateByIdentityKey = Dictionary(
           uniqueKeysWithValues: attemptsForApp.map {
-            ($0.trackIdentityKey, $0.lastRankingRefreshAttemptAt)
+            (ExactText($0.trackIdentityKey), $0.lastRankingRefreshAttemptAt)
           }
         )
         return (
@@ -2634,8 +2631,7 @@ final class OpenASOMCPService: Sendable {
           )
         }
       }
-      refreshErrorsByIdentityKey = Dictionary(
-        uniqueKeysWithValues: trackIdentityKeys.map { ($0, message) })
+      refreshErrorsByIdentityKey = Dictionary(trackIdentityKeys.map { ($0, message) }) { first, _ in first }
     }
 
     let refreshErrors = refreshErrorsByIdentityKey
@@ -3850,13 +3846,13 @@ extension OpenASOMCPService {
           let enrichmentPageResults = try await backgroundModelStore.write { modelContext in
             let observedAt = now()
             if let rankingRefreshCoordinator {
-              _ = try Self.ensureTrackedKeyword(
+              let track = try Self.ensureTrackedKeyword(
                 request: request,
                 appStoreID: appStoreID,
                 in: modelContext
               )
               let pageResult = RankingRefreshPageResult(
-                request: request,
+                request: RankingRefreshRequest(track: track),
                 page: page,
                 searchedAt: observedAt,
                 observedHour: nil,
@@ -5224,16 +5220,15 @@ extension OpenASOMCPService {
     return try modelContext.fetch(descriptor).first
   }
 
+  /// Also finds a keyword that is stored with other bytes for the same accents.
   fileprivate static func fetchTrackedKeyword(identityKey: String, in modelContext: ModelContext)
     throws -> TrackedAppKeyword?
   {
-    var descriptor = FetchDescriptor<TrackedAppKeyword>(
-      predicate: #Predicate { track in
-        track.identityKey == identityKey
-      }
-    )
-    descriptor.fetchLimit = 1
-    return try modelContext.fetch(descriptor).first
+    let identityKeys = ExactText.spellings(of: [identityKey])
+    let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+      predicate: #Predicate { identityKeys.contains($0.identityKey) }
+    ))
+    return tracks.first { ExactText($0.identityKey) == ExactText(identityKey) } ?? tracks.first
   }
 
   /// In the order of the given keys. Keys without a keyword are left out.
@@ -5295,16 +5290,16 @@ extension OpenASOMCPService {
 
     var catalogCache = try appCatalogService.makeSearchRankingPageCache(
       items: page.items,
-      storefrontCode: request.storefront,
+      storefrontCode: track.storefront,
       in: modelContext
     )
     for item in page.items {
       _ = try appCatalogService.upsertStoreApp(
         from: item,
-        storefrontCode: request.storefront,
+        storefrontCode: track.storefront,
         rankingSource: page.source,
         fetchedAt: observedAt,
-        requestedPlatform: request.platform,
+        requestedPlatform: track.platform,
         in: modelContext,
         cache: &catalogCache
       )
@@ -5341,7 +5336,7 @@ extension OpenASOMCPService {
     snapshot.errorMessage = nil
 
     let observationKey = RankingCrawlRecord.makeObservationKey(
-      queryKey: request.queryKey,
+      queryKey: track.queryKey,
       observedAt: observedAt,
       source: source
     )
@@ -5354,9 +5349,9 @@ extension OpenASOMCPService {
     let observation =
       try modelContext.fetch(observationDescriptor).first
       ?? RankingCrawlRecord(
-        keyword: request.term,
-        storefront: request.storefront,
-        platform: request.platform,
+        keyword: track.term,
+        storefront: track.storefront,
+        platform: track.platform,
         observedAt: observedAt,
         source: source,
         resultCount: page.resultCount,
@@ -5407,8 +5402,7 @@ extension OpenASOMCPService {
         queryKeys.contains(metrics.queryKey)
       }
     )
-    return Dictionary(
-      uniqueKeysWithValues: try modelContext.fetch(descriptor).map { ($0.queryKey, $0) })
+    return Dictionary(try modelContext.fetch(descriptor).map { ($0.queryKey, $0) }) { first, _ in first }
   }
 
   fileprivate static func metricValuesByQueryKey(

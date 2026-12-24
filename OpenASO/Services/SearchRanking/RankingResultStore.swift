@@ -44,6 +44,8 @@ extension PackedRankingChunk {
         texts = chunk.packedTexts
     }
 
+    var version: RankingChunkVersion { RankingChunkVersion(self) }
+
     func expandedLists() throws -> RankingResultLists {
         try RankingResultStore.requireSupported(formatVersion)
         return try RankingResultLists(lists.unpacked())
@@ -97,6 +99,14 @@ struct RankingChunkVersion: Equatable, Sendable {
         formatVersion = chunk.formatVersion
         listsChecksum = chunk.listsChecksum
         textsChecksum = chunk.textsChecksum
+    }
+
+    fileprivate init(_ chunk: PackedRankingChunk) {
+        chunkKey = RankingResultChunk.key(queryKey: chunk.queryKey, period: chunk.period)
+        queryKey = chunk.queryKey
+        formatVersion = chunk.formatVersion
+        listsChecksum = chunk.lists.checksum
+        textsChecksum = chunk.texts.checksum
     }
 
     fileprivate static var fetchedProperties: [PartialKeyPath<RankingResultChunk>] {
@@ -207,30 +217,23 @@ enum RankingResultStore {
     /// stored list is missing from the result.
     static func lists(
         of crawls: [RankingCrawlRecord], limit: Int = .max, in context: ModelContext
-    ) throws -> [String: RankedAppList] {
-        let observationKeys = Dictionary(grouping: crawls) { ExactText(chunkKey(of: $0)) }
+    ) throws -> [ExactText: RankedAppList] {
+        let observationKeysByChunk = Dictionary(grouping: crawls) { ExactText(chunkKey(of: $0)) }
             .mapValues { Set($0.map(\.observationKey)) }
-        return try lists(observationKeysByChunk: observationKeys, limit: limit, in: context)
-    }
-
-    static func lists(
-        observationKeysByChunk: [ExactText: Set<String>], limit: Int = .max, maximumPosition: Int = .max,
-        in context: ModelContext
-    ) throws -> [String: RankedAppList] {
         let context = reader(for: context)
-        var result: [String: RankedAppList] = [:]
+        var result: [ExactText: RankedAppList] = [:]
         for keys in observationKeysByChunk.keys.map(\.value).batches(of: fetchBatchSize) {
             let chunks = try context.fetch(FetchDescriptor<RankingResultChunk>(
                 predicate: #Predicate { keys.contains($0.identityKey) }
-            )).map { (observationKeysByChunk[ExactText($0.identityKey)] ?? [], PackedRankingChunk($0)) }
+            )).map { (observationKeysByChunk[$0.identityKey] ?? [], PackedRankingChunk($0)) }
             let found = try chunks.concurrentMap(batchSize: 4) { wanted, chunk in
                 let lists = try chunk.expandedLists()
                 let texts = try chunk.expandedTexts()
                 return try lists.crawls.enumerated().filter { wanted.contains($0.element.observationKey) }.map { index, crawl in
-                    let apps = try lists.entries(inCrawl: index, limit: limit, maximumPosition: maximumPosition).map {
+                    let apps = try lists.entries(inCrawl: index, limit: limit).map {
                         try texts.app(record: $0.record, position: $0.position, appStoreID: lists.appStoreIDs[$0.record])
                     }
-                    return (crawl.observationKey, RankedAppList(apps: apps, appCount: crawl.appCount))
+                    return (ExactText(crawl.observationKey), RankedAppList(apps: apps, appCount: crawl.appCount))
                 }
             }
             for (key, list) in found.joined() { result[key] = list }
@@ -285,6 +288,15 @@ enum RankingResultStore {
 
     private static var packedListProperties: [PartialKeyPath<RankingResultChunk>] {
         RankingChunkVersion.fetchedProperties + [\.lists, \.listsByteCount]
+    }
+
+    /// Lists with their app names for whole periods.
+    static func chunks(chunkKeys: [String], in context: ModelContext) throws -> [PackedRankingChunk] {
+        let context = reader(for: context)
+        return try chunkKeys.batches(of: fetchBatchSize).flatMap { keys in
+            try context.fetch(FetchDescriptor<RankingResultChunk>(predicate: #Predicate { keys.contains($0.identityKey) }))
+                .map(PackedRankingChunk.init)
+        }
     }
 
     /// Lists with their app names for whole periods, oldest first for each

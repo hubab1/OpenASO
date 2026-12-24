@@ -71,6 +71,8 @@ enum AddKeywordsQueryResolver {
         return candidates
     }
 
+    /// The keys of those keywords that the app has already, also when it has
+    /// them with other bytes for the same accents.
     static func existingTrackIdentityKeys(
         for candidates: [Candidate],
         appStoreID: Int64,
@@ -78,9 +80,7 @@ enum AddKeywordsQueryResolver {
         fetchBatchSize: Int = defaultFetchBatchSize,
         fetchObserver: (_ identityKeyCount: Int) -> Void = { _ in }
     ) throws -> Set<String> {
-        let identityKeys = Array(Set(candidates.map { candidate in
-            candidate.trackIdentityKey(appStoreID: appStoreID)
-        })).sorted()
+        let identityKeys = ExactText.spellings(of: candidates.lazy.map { $0.trackIdentityKey(appStoreID: appStoreID) })
         guard !identityKeys.isEmpty else { return [] }
 
         let batchSize = max(1, fetchBatchSize)

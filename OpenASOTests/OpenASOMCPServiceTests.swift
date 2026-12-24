@@ -56,6 +56,38 @@ struct OpenASOMCPServiceTests {
         #expect(try readded.fetchCount(FetchDescriptor<TrackedAppKeyword>()) == 4)
     }
 
+    /// The database can hold a keyword twice, with other bytes for the same accents.
+    @Test
+    func keywordsWithTheSameAccentsInOtherBytesAreListedAndRemoved() async throws {
+        let context = try MCPTestContext()
+        let app = try context.insertTrackedApp(appStoreID: 123, name: "Target")
+        for (index, spelling) in ["Caf\u{E9}", "Cafe\u{301}"].enumerated() {
+            let query = KeywordQuery(term: spelling, storefront: "us", platform: .iphone)
+            let track = TrackedAppKeyword(term: spelling, storefront: "us", platform: .iphone, trackedApp: app, query: query)
+            context.modelContext.insert(query)
+            context.modelContext.insert(track)
+            try context.insertDailyRanking(
+                track: track, rank: index + 1, resultCount: 1, searchedAt: isoDate("2026-05-05T10:00:00Z"),
+                rows: [RankingRow(position: 1, appStoreID: Int64(index + 7), name: "App")]
+            )
+        }
+
+        let history = try await context.service.listKeywordRankingHistory(appStoreID: 123, resultLimit: 1)
+        #expect(history.items.compactMap(\.rank).sorted() == [1, 2])
+        #expect(Set(history.items.map { $0.rankedApps.map(\.appStoreID) }) == [["7"], ["8"]])
+        let added = try await context.service.addKeywords(appStoreID: 123, keywords: ["caf\u{E9}"], storefronts: ["us"])
+        #expect(added.inserted.isEmpty)
+        _ = try await context.service.updateKeywordNotes(
+            appStoreID: 123, keyword: "cafe\u{301}", storefront: "us", platform: nil, notes: "note"
+        )
+
+        let result = try await context.service.removeKeywords(appStoreID: 123, keywords: ["CAF\u{C9}"], storefronts: ["us"])
+        #expect(result.summary.removed == 2)
+        let stored = ModelContext(context.container)
+        #expect(try stored.fetchCount(FetchDescriptor<TrackedAppKeyword>()) == 0)
+        #expect(try stored.fetchCount(FetchDescriptor<TrackedKeywordDailyRanking>()) == 0)
+    }
+
     @Test
     func legacyMutationSummariesDecodeWithoutRemovedCount() throws {
         let data = Data(#"{"inserted":1,"updated":0,"skipped":0,"refreshed":0,"failed":0}"#.utf8)
@@ -1244,6 +1276,34 @@ struct OpenASOMCPServiceTests {
             limit: 10
         )
         #expect(competitors.first?.appStoreID == "456")
+    }
+
+    @Test(arguments: [false, true])
+    func discoverKeywordLandscapeAddsToTheHistoryOfTheTrackedSpelling(usesCoordinator: Bool) async throws {
+        let context = try MCPTestContext(
+            rankingProvider: StubMCPRankingProvider(pages: [
+                "caf\u{E9} finder::us::iphone": SearchRankingPage(items: [
+                    makeRankingItem(position: 1, appStoreID: 123, name: "Caf\u{E9} Finder", ratingCount: 100)
+                ], source: .iTunesFallback)
+            ]),
+            useRankingRefreshCoordinator: usesCoordinator
+        )
+        try context.insertTrackedApp(appStoreID: 123, name: "Caf\u{E9} Finder")
+        try await context.backgroundModelStore.write { modelContext in
+            let app = try #require(try modelContext.fetch(FetchDescriptor<TrackedApp>()).first)
+            try insertKeyword("Cafe\u{301} Finder", of: app, in: modelContext)
+        }
+
+        let result = try await context.service.discoverKeywordLandscape(
+            appStoreID: 123, storefronts: ["us"], platform: "iphone", keywordLimit: 1, competitorLimit: 1, includeReviews: false
+        )
+        #expect(result.verifiedKeywords.map(\.targetRank) == [1])
+        let stored = ModelContext(context.container)
+        let tracks = try stored.fetch(FetchDescriptor<TrackedAppKeyword>())
+        let crawls = try stored.fetch(FetchDescriptor<RankingCrawlRecord>())
+        #expect(tracks.count == 1)
+        #expect(crawls.map { ExactText($0.queryKey) } == tracks.map { ExactText($0.queryKey) })
+        #expect(try KeywordWorkspaceLoader.load(appStoreID: 123, in: stored).rows.map(\.currentRank) == [1])
     }
 
     @Test

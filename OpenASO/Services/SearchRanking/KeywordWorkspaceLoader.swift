@@ -5,13 +5,13 @@ import SwiftData
 struct KeywordWorkspaceContent: Sendable {
     /// Every row holds its complete ranking history. Best rank first.
     let rows: [KeywordWorkspaceRow]
-    fileprivate let histories: [String: KeywordHistory]
+    fileprivate let histories: [ExactText: KeywordHistory]
 
     init(rows: [KeywordWorkspaceRow]) {
         self.init(rows: rows, histories: [:])
     }
 
-    fileprivate init(rows: [KeywordWorkspaceRow], histories: [String: KeywordHistory]) {
+    fileprivate init(rows: [KeywordWorkspaceRow], histories: [ExactText: KeywordHistory]) {
         self.rows = rows
         self.histories = histories
     }
@@ -23,13 +23,45 @@ private struct KeywordHistory: Sendable {
     struct Period: Sendable {
         let version: RankingChunkVersion
         let searches: [KeywordRankingCrawlSummary]
+        /// The apps in the first five places of the newest search. Nil when
+        /// only the ranks were read.
+        let topApps: [RankedApp]?
+
+        init(_ period: PackedRankingLists, rankingApp appStoreID: Int64) throws {
+            version = period.version
+            searches = try period.expanded().searches(rankingApp: appStoreID)
+            topApps = nil
+        }
+
+        init(_ period: PackedRankingChunk, rankingApp appStoreID: Int64) throws {
+            let lists = try period.expandedLists()
+            version = period.version
+            searches = lists.searches(rankingApp: appStoreID)
+            guard let newest = lists.crawls.lastIndex(where: { !$0.isTrackedRecovery }) else {
+                topApps = []
+                return
+            }
+            let texts = try period.expandedTexts()
+            topApps = try lists.entries(inCrawl: newest, maximumPosition: 5).map {
+                try texts.app(record: $0.record, position: $0.position, appStoreID: lists.appStoreIDs[$0.record])
+            }
+        }
     }
 
     /// Oldest first.
     let periods: [Period]
     let searches: [KeywordRankingCrawlSummary]
-    /// The apps in the first five places of the newest search.
     let topApps: [RankedApp]
+
+    init(periods: [Period]) {
+        self.periods = periods
+        searches = periods.flatMap(\.searches)
+        topApps = Self.newest(of: periods)?.topApps ?? []
+    }
+
+    static func newest(of periods: [Period]) -> Period? {
+        periods.last { !$0.searches.isEmpty }
+    }
 }
 
 extension RankingResultLists {
@@ -50,7 +82,7 @@ enum KeywordWorkspaceLoader {
         let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
             predicate: #Predicate { $0.appStoreID == appStoreID }
         )).map(KeywordTrackSnapshot.init)
-        let queryKeys = Array(Set(tracks.map(\.queryKey)))
+        let queryKeys = Set(tracks.map { ExactText($0.queryKey) }).map(\.value)
         let metrics = try fetchMetrics(queryKeys: queryKeys, in: modelContext)
         let statuses = try TrackedKeywordRefreshStatusStore.snapshots(for: tracks.map(\.identityKey), in: modelContext)
         try Task.checkCancellation()
@@ -93,52 +125,46 @@ enum KeywordWorkspaceLoader {
     }
 
     private static func loadHistories(
-        queryKeys: [String], appStoreID: Int64, previous: [String: KeywordHistory], in modelContext: ModelContext
-    ) throws -> [String: KeywordHistory] {
+        queryKeys: [String], appStoreID: Int64, previous: [ExactText: KeywordHistory], in modelContext: ModelContext
+    ) throws -> [ExactText: KeywordHistory] {
         let stored = Dictionary(
-            grouping: try RankingResultStore.versions(queryKeys: queryKeys, in: modelContext), by: \.queryKey
-        )
+            grouping: try RankingResultStore.versions(queryKeys: queryKeys, in: modelContext)
+        ) { ExactText($0.queryKey) }
         var histories = previous.filter { queryKey, history in stored[queryKey] == history.periods.map(\.version) }
 
         // A refresh adds one search to the newest period. The older ones stay.
-        var periods: [String: KeywordHistory.Period] = [:]
+        var periods: [ExactText: KeywordHistory.Period] = [:]
         let changed = stored.filter { queryKey, _ in histories[queryKey] == nil }
         for (queryKey, versions) in changed {
             for period in previous[queryKey]?.periods ?? [] where versions.contains(period.version) {
                 periods[period.version.chunkKey] = period
             }
         }
-        let missingKeys = changed.values.joined().map(\.chunkKey).filter { periods[$0] == nil }
-        let loaded = try RankingResultStore.packedLists(chunkKeys: missingKeys, in: modelContext)
-            .concurrentMap(batchSize: 8) { lists in
-                KeywordHistory.Period(
-                    version: lists.version, searches: try lists.expanded().searches(rankingApp: appStoreID)
-                )
-            }
-        for period in loaded { periods[period.version.chunkKey] = period }
 
-        let changedPeriods = changed.mapValues { versions in versions.compactMap { periods[$0.chunkKey] } }
-        let topApps = try fetchTopApps(of: Array(changedPeriods.values), in: modelContext)
-        for (queryKey, periods) in changedPeriods {
-            let searches = periods.flatMap(\.searches)
-            histories[queryKey] = KeywordHistory(
-                periods: periods, searches: searches, topApps: searches.last.flatMap { topApps[$0.id] } ?? []
-            )
+        // A refresh can replace a period at any time. Its ranks and top apps
+        // come from one read, so they always belong to the same searches.
+        func readWithTopApps(_ chunkKeys: [String]) throws {
+            for period in try RankingResultStore.chunks(chunkKeys: chunkKeys, in: modelContext)
+                .concurrentMap(batchSize: 4, { try KeywordHistory.Period($0, rankingApp: appStoreID) }) {
+                periods[period.version.chunkKey] = period
+            }
+        }
+        try readWithTopApps(changed.values.compactMap(\.last?.chunkKey).filter { periods[$0]?.topApps == nil })
+        let olderKeys = changed.values.joined().map(\.chunkKey).filter { periods[$0] == nil }
+        for period in try RankingResultStore.packedLists(chunkKeys: olderKeys, in: modelContext)
+            .concurrentMap(batchSize: 8, { try KeywordHistory.Period($0, rankingApp: appStoreID) }) {
+            periods[period.version.chunkKey] = period
+        }
+        // The newest period can lack regular searches. Then an older one counts.
+        try readWithTopApps(changed.values.compactMap { versions in
+            let newest = KeywordHistory.newest(of: versions.compactMap { periods[$0.chunkKey] })
+            return newest?.topApps == nil ? newest?.version.chunkKey : nil
+        })
+
+        for (queryKey, versions) in changed {
+            histories[queryKey] = KeywordHistory(periods: versions.compactMap { periods[$0.chunkKey] })
         }
         return histories
-    }
-
-    /// The first five places of each query's newest search, by search ID.
-    private static func fetchTopApps(
-        of histories: [[KeywordHistory.Period]], in modelContext: ModelContext
-    ) throws -> [String: [RankedApp]] {
-        var searchIDsByChunk: [ExactText: Set<String>] = [:]
-        for periods in histories {
-            guard let newest = periods.last(where: { !$0.searches.isEmpty }), let search = newest.searches.last else { continue }
-            searchIDsByChunk[ExactText(newest.version.chunkKey), default: []].insert(search.id)
-        }
-        return try RankingResultStore.lists(observationKeysByChunk: searchIDsByChunk, maximumPosition: 5, in: modelContext)
-            .mapValues(\.apps)
     }
 
     private static func fetchIconURLs(

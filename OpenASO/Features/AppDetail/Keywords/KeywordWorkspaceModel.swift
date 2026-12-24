@@ -22,18 +22,25 @@ final class KeywordWorkspaceModel {
 
     @ObservationIgnored private let load: Load
     @ObservationIgnored private var content: KeywordWorkspaceContent?
-    @ObservationIgnored private var edits: [(id: Int, edit: Edit, isSaved: Bool)] = []
+    private var edits: [(id: Int, edit: Edit, isSaved: Bool)] = []
     @ObservationIgnored private var lastEditID = 0
     @ObservationIgnored private var lastLoad = 0
     @ObservationIgnored private var shownLoad = 0
     @ObservationIgnored private var failedLoad = 0
     @ObservationIgnored private var rowsVersion = 0
-    @ObservationIgnored private var rangedKeywords = LastResult<RangedInput, RangedKeywords>()
-    @ObservationIgnored private var page = LastResult<PageInput, KeywordWorkspacePage>()
+    @ObservationIgnored private var ranged: (input: RangedInput, keywords: RangedKeywords)?
+    @ObservationIgnored private var page: (input: PageInput, page: KeywordWorkspacePage)?
 
     init(appStoreID: Int64, load: @escaping Load) {
         self.appStoreID = appStoreID
         self.load = load
+    }
+
+    /// Keywords that do not show any more, but come back when their deletion fails.
+    var pendingDeletions: Set<String> {
+        edits.reduce(into: []) { keywordIDs, edit in
+            if !edit.isSaved, case .deletion(let deletedIDs) = edit.edit { keywordIDs.formUnion(deletedIDs) }
+        }
     }
 
     /// How many searches the keywords hold in memory.
@@ -73,8 +80,8 @@ final class KeywordWorkspaceModel {
         shownLoad = lastLoad
         content = nil
         show(nil)
-        rangedKeywords = LastResult()
-        page = LastResult()
+        ranged = nil
+        page = nil
     }
 
     private func updateRows() {
@@ -113,13 +120,10 @@ final class KeywordWorkspaceModel {
     private struct RangedInput: Equatable {
         let rowsVersion: Int
         let dateRange: TrendDateRange
-        /// Another one as soon as a search gets too old for the date range.
-        let oldestSearch: Date?
         let sortOrder: [KeyPathComparator<KeywordTablePresentationRow>]
     }
 
     private struct PageInput: Equatable {
-        let ranged: RangedInput
         let options: KeywordWorkspaceOptions
         /// The chart ends today.
         let today: Date
@@ -128,22 +132,26 @@ final class KeywordWorkspaceModel {
     /// What the page shows for these options. Views call this whenever they
     /// update, so it remembers its result.
     func page(for options: KeywordWorkspaceOptions, now: Date = .now) -> KeywordWorkspacePage {
-        let rows = rows ?? []
         let calendar = Calendar.current
+        let keywords = keywords(for: options, now: now, calendar: calendar)
+        let input = PageInput(options: options, today: calendar.startOfDay(for: now))
+        if let page, page.input == input { return page.page }
+        let page = KeywordWorkspacePage(keywords, options: options, now: now)
+        self.page = (input, page)
+        return page
+    }
+
+    /// The keywords with their searches in the date range. Stay the same until
+    /// the oldest of these searches gets too old for it.
+    private func keywords(for options: KeywordWorkspaceOptions, now: Date, calendar: Calendar) -> RangedKeywords {
         let dateRange = options.state.selectedDateRange
         let cutoff = dateRange.cutoffDate(relativeTo: now, calendar: calendar)
-        let input = RangedInput(
-            rowsVersion: rowsVersion,
-            dateRange: dateRange,
-            oldestSearch: cutoff.flatMap { cutoff in rows.lazy.compactMap { $0.searches(since: cutoff).first?.searchedAt }.min() },
-            sortOrder: options.sortOrder
-        )
-        return page.value(for: PageInput(ranged: input, options: options, today: calendar.startOfDay(for: now))) {
-            let keywords = rangedKeywords.value(for: input) {
-                RangedKeywords(rows, since: cutoff, sortOrder: options.sortOrder)
-            }
-            return KeywordWorkspacePage(keywords, options: options, now: now)
-        }
+        let input = RangedInput(rowsVersion: rowsVersion, dateRange: dateRange, sortOrder: options.sortOrder)
+        if let ranged, ranged.input == input, ranged.keywords.holds(since: cutoff) { return ranged.keywords }
+        let keywords = RangedKeywords(rows ?? [], since: cutoff, sortOrder: options.sortOrder)
+        ranged = (input, keywords)
+        page = nil
+        return keywords
     }
 }
 
@@ -155,17 +163,5 @@ private extension KeywordWorkspaceModel.Edit {
         case .deletion(let keywordIDs):
             rows.filter { !keywordIDs.contains($0.id) }
         }
-    }
-}
-
-/// Keeps the result for the last input.
-private struct LastResult<Input: Equatable, Output> {
-    private var last: (input: Input, output: Output)?
-
-    mutating func value(for input: Input, make: () -> Output) -> Output {
-        if let last, last.input == input { return last.output }
-        let output = make()
-        last = (input, output)
-        return output
     }
 }

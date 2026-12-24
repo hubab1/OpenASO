@@ -186,6 +186,28 @@ struct KeywordCSVImportTests {
     }
 
     @Test
+    func numbersThatCannotBeRightAreLeftOut() throws {
+        let smallest = String(Int.min)
+        try importCSV("""
+        Keyword,Store Domain,Last Update,Ranking,Popularity,Difficulty,Apps in Ranking
+        negative,us,2026-05-04 10:00:00 +0000,\(smallest),\(smallest),-1,\(smallest)
+        zero,us,2026-05-04 10:00:00 +0000,0,0,0,0
+        largest,us,2026-05-04 10:00:00 +0000,\(Int.max),,,\(Int.max)
+        """)
+
+        let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>())
+        let counts = Dictionary(uniqueKeysWithValues: tracks.map { ($0.term, $0.rankingAppCount) })
+        #expect(counts == ["budget": nil, "negative": nil, "zero": 0, "largest": .max])
+        #expect(try modelContext.fetch(FetchDescriptor<TrackedKeywordDailyRanking>()).map(\.rank) == [nil, nil, nil])
+        #expect(try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>()).map(\.popularityScore) == [0])
+
+        // The page counts with them.
+        let rows = try KeywordWorkspaceLoader.load(appStoreID: 1, in: modelContext).rows
+        #expect(rows.first { $0.track.term == "largest" }?.remainingRankingAppCount == .max)
+        #expect(KeywordInsightsSummary.normalizedRank(nil, resultCount: .max) == SearchRankingCrawl.fullKeywordRankingLimit + 1)
+    }
+
+    @Test
     func newAppsGoToTheEndOfTheSidebarAndTheLastNameWins() throws {
         app.sidebarSortOrder = 4
         let result = try importCSV("""
@@ -257,6 +279,7 @@ struct KeywordCSVImportTests {
         #expect(try copy.fetch(FetchDescriptor<TrackedKeywordDailyRanking>()).map(\.rank) == [5])
     }
 
+    @discardableResult
     private func importCSV(_ csv: String, into modelContext: ModelContext? = nil) throws -> KeywordCSVImport.Result {
         let modelContext = modelContext ?? self.modelContext
         let result = try KeywordCSVImport(

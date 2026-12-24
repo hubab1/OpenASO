@@ -192,12 +192,14 @@ struct KeywordWorkspaceModelTests {
         }
         await save.waitUntilStarted()
         #expect(model.rows?.map(\.track.term) == ["savings"])
+        #expect(model.pendingDeletions == [rows[0].id])
 
         // This load began before the deletion was saved, so it still finds the keyword.
         let early = Task { await model.reload() }
         await loads.waitForRequests(2)
         await save.finish()
         await loads.waitForRequests(3)
+        #expect(model.pendingDeletions.isEmpty)
         await loads.finish(1, with: rows)
         _ = await early.value
         #expect(model.rows?.map(\.track.term) == ["savings"])
@@ -221,6 +223,25 @@ struct KeywordWorkspaceModelTests {
         await save.fail()
         await #expect(throws: LoadError.self) { try await change.value }
         #expect(model.rows?.first?.track.notes == "old")
+    }
+
+    /// Until then, windows keep it selected.
+    @Test
+    func aKeywordThatCannotBeDeletedComesBack() async throws {
+        let row = makeKeywordRow("budget")
+        await load([row])
+        let save = ControlledSave()
+        let deletion = Task {
+            try await model.save(.deletion([row.id])) { try await save.run() }
+        }
+        await save.waitUntilStarted()
+        #expect(model.rows == [])
+        #expect(model.pendingDeletions == [row.id])
+
+        await save.fail()
+        await #expect(throws: LoadError.self) { try await deletion.value }
+        #expect(model.rows == [row])
+        #expect(model.pendingDeletions.isEmpty)
     }
 
     @Test

@@ -965,7 +965,7 @@ final class RankingRefreshCoordinator: Sendable {
         if !tracks.isEmpty {
             await progress?(0, tracks.count, 0)
         }
-        var tracksByIdentityKey: [String: TrackedAppKeyword] = [:]
+        var tracksByIdentityKey: [ExactText: TrackedAppKeyword] = [:]
         for track in tracks where tracksByIdentityKey[track.identityKey] == nil {
             tracksByIdentityKey[track.identityKey] = track
         }

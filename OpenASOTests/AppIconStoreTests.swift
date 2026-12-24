@@ -1,16 +1,18 @@
 import AppKit
 import Foundation
+import os
 import Testing
 @testable import OpenASO
 
 struct AppIconStoreTests {
+    private let namespace: AppNamespace
     private let store: AppIconStore
     private let directory: URL
     private let url = "https://is1-ssl.mzstatic.com/image/thumb/Purple/icon.png/100x100bb.png"
     private let sizedURL = "https://is1-ssl.mzstatic.com/image/thumb/Purple/icon.png/48x48bb.png"
 
     init() throws {
-        let namespace = AppNamespace(bundleIdentifier: "com.thirdtech.openaso.tests.cleanup.icons.\(UUID().uuidString)")
+        namespace = AppNamespace(bundleIdentifier: "com.thirdtech.openaso.tests.cleanup.icons.\(UUID().uuidString)")
         store = AppIconStore(namespace: namespace, allowsNetworkFetches: false)
         directory = try namespace.cachesDirectoryURL().appendingPathComponent("AppIconCache", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -47,6 +49,30 @@ struct AppIconStoreTests {
     }
 
     @Test
+    func aDownloadOfAnInvalidatedIconIsNotKept() async throws {
+        defer { removeFiles() }
+        URLProtocol.registerClass(HeldDownload.self)
+        defer { URLProtocol.unregisterClass(HeldDownload.self) }
+        let store = AppIconStore(namespace: namespace)
+        let url = "https://\(HeldDownload.host)/icon.png"
+        func load(from store: AppIconStore) async throws -> CGImage? {
+            try await store.image(for: 7, iconURLString: url, pointSize: 24, displayScale: 2)
+        }
+
+        for isInvalidated in [true, false] {
+            let icon = Task { try await load(from: store) }
+            try await eventually { HeldDownload.waiting.withLock { !$0.isEmpty } }
+            if isInvalidated { await store.invalidate(appStoreID: 7) }
+            HeldDownload.finishAll(with: try makePNG(size: 48))
+            #expect(try await icon.value != nil)
+
+            let isKept = !isInvalidated
+            #expect((store.cachedImage(for: 7, iconURLString: url, pointSize: 24, displayScale: 2) != nil) == isKept)
+            #expect((try await load(from: self.store) != nil) == isKept)
+        }
+    }
+
+    @Test
     func iconsWithoutAddressAreMissing() async throws {
         defer { removeFiles() }
         #expect(store.cachedImage(for: 7, iconURLString: nil, pointSize: 24, displayScale: 2) == nil)
@@ -69,4 +95,30 @@ struct AppIconStoreTests {
         ))
         return try #require(bitmap.representation(using: .png, properties: [:]))
     }
+}
+
+/// Downloads from its host wait until the test finishes them.
+private final class HeldDownload: URLProtocol, @unchecked Sendable {
+    static let host = "held-icon.example.com"
+    static let waiting = OSAllocatedUnfairLock(initialState: [HeldDownload]())
+
+    static func finishAll(with data: Data) {
+        let downloads = waiting.withLock { downloads in
+            defer { downloads = [] }
+            return downloads
+        }
+        for download in downloads {
+            guard let client = download.client, let url = download.request.url,
+                  let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            else { continue }
+            client.urlProtocol(download, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client.urlProtocol(download, didLoad: data)
+            client.urlProtocolDidFinishLoading(download)
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host() == host }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.waiting.withLock { $0.append(self) } }
+    override func stopLoading() {}
 }

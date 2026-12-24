@@ -35,8 +35,13 @@ enum TrackedKeywordWriter {
         return tracks
     }
 
-    static func setNotes(_ notes: String, identityKey: String, in modelContext: ModelContext) throws {
-        var descriptor = FetchDescriptor<TrackedAppKeyword>(predicate: #Predicate { $0.identityKey == identityKey })
+    /// Fails when the keyword was removed, also when the same one was added
+    /// again, because that one has its own notes.
+    static func setNotes(_ notes: String, of keyword: KeywordTrackSnapshot, in modelContext: ModelContext) throws {
+        let (identityKey, createdAt) = (keyword.identityKey, keyword.createdAt)
+        var descriptor = FetchDescriptor<TrackedAppKeyword>(
+            predicate: #Predicate { $0.identityKey == identityKey && $0.createdAt == createdAt }
+        )
         descriptor.fetchLimit = 1
         guard let track = try modelContext.fetch(descriptor).first else {
             throw OpenASOError.providerUnavailable("The keyword was removed before its notes could be saved.")
@@ -46,16 +51,24 @@ enum TrackedKeywordWriter {
 
     /// Removes an app with all of its keywords and returns how many it had.
     static func deleteApp(_ appStoreID: Int64, in modelContext: ModelContext) throws -> Int {
-        let identityKeys = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+        let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
             predicate: #Predicate { $0.appStoreID == appStoreID }
-        )).map(\.identityKey)
-        try delete(identityKeys: Set(identityKeys), in: modelContext)
+        ))
+        try delete(tracks, in: modelContext)
         for app in try modelContext.fetch(FetchDescriptor<TrackedApp>(
             predicate: #Predicate { $0.appStoreID == appStoreID }
         )) {
             modelContext.delete(app)
         }
-        return identityKeys.count
+        return tracks.count
+    }
+
+    static func delete(identityKeys: Set<String>, in modelContext: ModelContext) throws {
+        try delete(ExactText.spellings(of: identityKeys).batches(of: 500).flatMap { identityKeys in
+            try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
+                predicate: #Predicate { identityKeys.contains($0.identityKey) }
+            ))
+        }, in: modelContext)
     }
 
     /// Removes the keywords with their daily ranks and refresh state. The
@@ -63,16 +76,11 @@ enum TrackedKeywordWriter {
     ///
     /// SwiftData deletes many rows at once immediately, and a later error does
     /// not bring them back. So this cannot be cancelled once it began.
-    static func delete(identityKeys: Set<String>, in modelContext: ModelContext) throws {
+    static func delete(_ tracks: [TrackedAppKeyword], in modelContext: ModelContext) throws {
         try Task.checkCancellation()
-        for identityKeys in Array(identityKeys).batches(of: 500) {
-            let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
-                predicate: #Predicate { identityKeys.contains($0.identityKey) }
-            ))
-            for track in tracks {
-                try deleteHistory(ofKeyword: track.identityKey, in: modelContext)
-                modelContext.delete(track)
-            }
+        for track in tracks {
+            try deleteHistory(ofKeyword: track.identityKey, in: modelContext)
+            modelContext.delete(track)
         }
     }
 

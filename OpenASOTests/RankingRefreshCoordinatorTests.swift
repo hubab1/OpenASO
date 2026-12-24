@@ -1177,7 +1177,7 @@ struct RankingRefreshCoordinatorTests {
     /// One refresh meets most apps in the results of many keywords. Writing the
     /// same page again for each of them was most of its work.
     @Test
-    func unchangedPagesKeepTheirDatesForHalfADayAndChangedPagesNever() throws {
+    func unchangedPagesKeepTheirDatesForAnHourAndChangedPagesNever() throws {
         let container = try makeInMemoryContainer()
         let modelContext = ModelContext(container)
         let catalogService = AppCatalogService(appResolver: StubAppResolver())
@@ -1208,7 +1208,7 @@ struct RankingRefreshCoordinatorTests {
         try observe(hour: 0)
         try expectHours(app: 0, page: 0, screenshots: 0)
 
-        try observe(hour: 1)
+        try observe(hour: 0.5)
         #expect(!modelContext.hasChanges)
         try expectHours(app: 0, page: 0, screenshots: 0)
 
@@ -1234,13 +1234,13 @@ struct RankingRefreshCoordinatorTests {
         let catalogService = AppCatalogService(appResolver: StubAppResolver())
         let start = Date(timeIntervalSince1970: 1_800_000_000)
 
-        for (text, hour) in [("current", 0), ("current", 2), ("stale", 1)] {
+        for (text, hour) in [("current", 0), ("current", 0.6), ("stale", 0.3)] {
             _ = try catalogService.upsertStoreApp(
                 from: SearchRankingItem(
                     position: 1, appStoreID: 300, bundleID: "com.example.app", name: text, sellerName: "Example",
                     descriptionText: text, screenshotURLs: ["https://example.com/\(text).png"], platform: .iphone
                 ),
-                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: start.addingTimeInterval(Double(hour) * 3_600),
+                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: start.addingTimeInterval(hour * 3_600),
                 requestedPlatform: .iphone, in: modelContext
             )
             try modelContext.save()
@@ -1253,6 +1253,41 @@ struct RankingRefreshCoordinatorTests {
         #expect(metadata.name == "current")
         #expect(listing.descriptionText == "current")
         #expect(listing.screenshots.map(\.urlString) == ["https://example.com/current.png"])
+    }
+
+    /// What a failed save found unchanged was never stored.
+    @Test
+    func aFailedSaveDoesNotKeepEarlierResponsesOut() throws {
+        let container = try makeInMemoryContainer()
+        let catalogService = AppCatalogService(appResolver: StubAppResolver())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func observe(_ text: String, minute: Double, in modelContext: ModelContext) throws {
+            _ = try catalogService.upsertStoreApp(
+                from: SearchRankingItem(
+                    position: 1, appStoreID: 300, bundleID: "com.example.app", name: text, sellerName: "Example",
+                    descriptionText: text, screenshotURLs: ["https://example.com/\(text).png"], platform: .iphone
+                ),
+                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: start.addingTimeInterval(minute * 60),
+                requestedPlatform: .iphone, in: modelContext
+            )
+        }
+
+        try ModelContainerFactory.withWriteTransaction(in: container) { try observe("first", minute: 0, in: $0) }
+        #expect(throws: CancellationError.self) {
+            try ModelContainerFactory.withWriteTransaction(in: container) { modelContext in
+                try observe("lost", minute: 20, in: modelContext)
+                try observe("lost", minute: 30, in: modelContext)
+                throw CancellationError()
+            }
+        }
+        try ModelContainerFactory.withWriteTransaction(in: container) { try observe("second", minute: 10, in: $0) }
+
+        let modelContext = ModelContext(container)
+        let listing = try #require(StorefrontListingStore.listings(appStoreID: 300, in: modelContext)["us"])
+        #expect(try modelContext.fetch(FetchDescriptor<StoreApp>()).map(\.name) == ["second"])
+        #expect(try modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).map(\.name) == ["second"])
+        #expect(listing.descriptionText == "second")
+        #expect(listing.screenshots.map(\.urlString) == ["https://example.com/second.png"])
     }
 
     @Test

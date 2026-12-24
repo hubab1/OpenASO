@@ -184,9 +184,10 @@ struct PackedRatingHistory: Equatable, Sendable {
     var identityKey: String { RatingHistoryChunk.key(appStoreID: appStoreID, storefront: storefront, year: year) }
 
     /// Row metadata is enough to page through archives, so reject values that
-    /// cannot be right before trusting a row's counts and dates.
+    /// cannot be right before trusting a row's counts and dates. In both
+    /// formats, the time of a record alone takes eight bytes.
     static func hasValidMetadata(recordCount: Int, formatVersion: Int, byteCount: Int) -> Bool {
-        recordCount > 0 && byteCount > 0 && (formatVersion == jsonFormat || formatVersion == columnFormat)
+        recordCount > 0 && recordCount <= byteCount / 8 && (formatVersion == jsonFormat || formatVersion == columnFormat)
     }
 }
 

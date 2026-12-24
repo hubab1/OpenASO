@@ -413,7 +413,7 @@ private extension KeywordResearchProjectCopyService {
         identityKeys: [String],
         in modelContext: ModelContext
     ) throws -> [TrackedAppKeyword] {
-        let boundedIdentityKeys = Array(Set(identityKeys))
+        let boundedIdentityKeys = ExactText.spellings(of: identityKeys)
         guard !boundedIdentityKeys.isEmpty else { return [] }
         let targetAppStoreID = target.appStoreID
         let descriptor = FetchDescriptor<TrackedAppKeyword>(
@@ -467,9 +467,7 @@ private extension KeywordResearchProjectCopyService {
         in modelContext: ModelContext
     ) throws -> Bool {
         let plannedItems = preview.items.filter { $0.disposition == .add }
-        let tracksByIdentity = Dictionary(
-            uniqueKeysWithValues: tracks.map { ($0.identityKey, $0) }
-        )
+        let tracksByIdentity = Dictionary(tracks.map { ($0.identityKey, $0) }) { first, _ in first }
         for item in plannedItems {
             guard let track = tracksByIdentity[item.trackIdentityKey],
                   track.notes == item.keyword.notes,

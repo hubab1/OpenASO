@@ -67,7 +67,7 @@ final class KeywordMetricsService: Sendable {
             }
         )
         let metrics = try modelContext.fetch(descriptor)
-        return Dictionary(uniqueKeysWithValues: metrics.map { ($0.queryKey, $0) })
+        return Dictionary(metrics.map { ($0.queryKey, $0) }) { first, _ in first }
     }
 
     /// Fetches Apple Ads popularity evidence for app-independent query scopes.
@@ -898,7 +898,7 @@ final class KeywordMetricsService: Sendable {
         outcomes: inout [KeywordMetricsRefreshOutcome]
     ) throws {
         let uniqueStatusTracks = Dictionary(
-            uniqueKeysWithValues: statusTracks.map { ($0.identityKey, $0) }
+            uniqueKeysWithValues: statusTracks.map { (ExactText($0.identityKey), $0) }
         ).values
         for statusTrack in uniqueStatusTracks {
             try TrackedKeywordRefreshStatusStore.set(
@@ -1024,9 +1024,7 @@ final class KeywordMetricsService: Sendable {
             }
         )
         let existingMetrics = try modelContext.fetch(descriptor)
-        var metricsByQueryKey = Dictionary(
-            uniqueKeysWithValues: existingMetrics.map { ($0.queryKey, $0) }
-        )
+        var metricsByQueryKey = Dictionary(existingMetrics.map { ($0.queryKey, $0) }) { first, _ in first }
         var outcomes: [KeywordPopularityMetricOutcome] = []
         outcomes.reserveCapacity(evidence.count)
 

@@ -51,9 +51,8 @@ struct KeywordTableView: View {
                 .background(.background)
             }
         }
-        .onChange(of: page.rows.map(\.id)) { _, visibleIDs in
-            table.selection.formIntersection(visibleIDs)
-        }
+        .onChange(of: page.rows.map(\.id)) { deselectMissingKeywords() }
+        .onChange(of: workspace.pendingDeletions) { deselectMissingKeywords() }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .rankedApps(let row):
@@ -218,7 +217,7 @@ struct KeywordTableView: View {
 
     private func saveNotes(_ notes: String, of keyword: KeywordWorkspaceRow) {
         run {
-            try await services.keywordWorkspaces.setNotes(notes, keywordID: keyword.id, ofApp: workspace.appStoreID)
+            try await services.keywordWorkspaces.setNotes(notes, of: keyword.track)
         }
     }
 
@@ -234,18 +233,19 @@ struct KeywordTableView: View {
         return "Delete \"\(keyword.track.term)\" for \(country) from OpenASO."
     }
 
+    private func deselectMissingKeywords() {
+        table.selection.formIntersection(workspace.pendingDeletions.union(page.rows.map(\.id)))
+    }
+
     private func delete(_ keywords: [KeywordWorkspaceRow]) {
         let keywordIDs = Set(keywords.map(\.id))
         let chartKeys = page.chartKeys
-        let selectedIDs = table.selection.intersection(keywordIDs)
         saveChartKeys(chartKeys.subtracting(keywordIDs))
-        table.selection.subtract(keywordIDs)
         run {
             do {
                 try await services.keywordWorkspaces.delete(keywordIDs, ofApp: workspace.appStoreID)
             } catch {
                 saveChartKeys(chartKeys)
-                table.selection.formUnion(selectedIDs)
                 throw error
             }
             services.analyticsService.capture(.keywordDeleted(deleteCount: keywords.count))

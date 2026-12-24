@@ -95,6 +95,21 @@ struct ExactText: Hashable, Comparable, Sendable {
         var value = value
         value.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
     }
+
+    /// The texts with every way to store their accents. Look a text from a
+    /// person up with these, because the database does not count them as equal.
+    static func spellings(of texts: some Sequence<String>) -> [String] {
+        Set(texts.flatMap { text in
+            [text, text.precomposedStringWithCanonicalMapping, text.decomposedStringWithCanonicalMapping].map(Self.init)
+        }).sorted().map(\.value)
+    }
+}
+
+extension Dictionary where Key == ExactText {
+    subscript(text: String) -> Value? {
+        get { self[ExactText(text)] }
+        set { self[ExactText(text)] = newValue }
+    }
 }
 
 /// A value that has to come back from its packed form with the same bytes.
