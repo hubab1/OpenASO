@@ -1,0 +1,132 @@
+import SwiftUI
+
+/// Tells what happened and offers what to do about it. All pages use this row
+/// for errors and hints. It stays until the person closes it or solves the problem.
+struct MessageRow: View {
+    enum Kind {
+        /// Something did not work.
+        case failed
+        /// Works again once a person does something.
+        case needsYou
+        case done
+        case info
+    }
+
+    struct Action {
+        let title: String
+        let perform: () -> Void
+
+        init(_ title: String, perform: @escaping () -> Void) {
+            self.title = title
+            self.perform = perform
+        }
+
+        static func tryAgain(_ perform: @escaping () -> Void) -> Action {
+            Action("Try Again", perform: perform)
+        }
+    }
+
+    private let kind: Kind
+    private let text: ErrorText
+    private let action: Action?
+    private let close: (() -> Void)?
+
+    @State private var showsDetails = false
+
+    init(_ kind: Kind, _ message: String, details: String? = nil, action: Action? = nil, close: (() -> Void)? = nil) {
+        self.kind = kind
+        text = ErrorText(message, details: details)
+        self.action = action
+        self.close = close
+    }
+
+    init(_ kind: Kind = .failed, error: ErrorText, action: Action? = nil, close: (() -> Void)? = nil) {
+        self.init(kind, error.message, details: error.details, action: action, close: close)
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: kind.systemImage)
+                .foregroundStyle(kind.style)
+                .frame(width: 16)
+                .accessibilityLabel(kind.accessibilityLabel)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text.message)
+                if showsDetails, let details = text.details {
+                    Text(details).captionText()
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+
+            Spacer(minLength: 0)
+
+            if text.details != nil {
+                Button(showsDetails ? "Hide Details" : "Details") { showsDetails.toggle() }
+                    .buttonStyle(.link)
+            }
+            if let action {
+                Button(action.title, action: action.perform)
+                    .controlSize(.small)
+            }
+            if let close {
+                Button("Close", systemImage: "xmark", action: close)
+                    .labelStyle(.iconOnly)
+                    .imageScale(.small)
+                    .foregroundStyle(.secondary)
+                    .iconHitArea()
+                    .buttonStyle(.plain)
+                    .help("Close")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .onChange(of: text, initial: true) {
+            if kind == .failed {
+                AccessibilityNotification.Announcement(text.message).post()
+            }
+        }
+    }
+}
+
+private extension MessageRow.Kind {
+    var systemImage: String {
+        switch self {
+        case .failed, .needsYou: "exclamationmark.triangle.fill"
+        case .done: "checkmark.circle.fill"
+        case .info: "info.circle"
+        }
+    }
+
+    var style: StatusStyle {
+        switch self {
+        case .failed: .negative
+        case .needsYou: .attention
+        case .done: .positive
+        case .info: .caption
+        }
+    }
+
+    var accessibilityLabel: String {
+        switch self {
+        case .failed: "Failed"
+        case .needsYou: "Needs attention"
+        case .done: "Done"
+        case .info: "Note"
+        }
+    }
+}
+
+#Preview("Message Row") {
+    VStack(spacing: 12) {
+        MessageRow(
+            .failed, "The App Store didn't send results.", details: "HTTP 503 from apps.apple.com",
+            action: .tryAgain {}, close: {}
+        )
+        MessageRow(.needsYou, "Your Apple Ads sign-in has expired.", action: .init("Sign In Again…") {})
+        MessageRow(.done, "38 screenshots saved", action: .init("Show in Finder") {}, close: {})
+        MessageRow(.info, "Connect Apple Ads to see popularity.", action: .init("Connect…") {}, close: {})
+    }
+    .padding()
+    .frame(width: 560)
+}

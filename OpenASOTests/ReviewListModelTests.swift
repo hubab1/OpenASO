@@ -36,7 +36,7 @@ struct ReviewListModelTests {
         #expect(firstTwo.totalCount == 3)
         #expect(try await load(filter, count: 3).reviews.map(\.reviewID) == ["2", "1", "0"])
 
-        #expect(try await load(ReviewFilter(appStoreID: 123, timeFrame: .last7Days)).totalCount == 0)
+        #expect(try await load(ReviewFilter(appStoreID: 123, period: .last7Days)).totalCount == 0)
         #expect(try await load(ReviewFilter(appStoreID: 12)) == .empty)
     }
 

@@ -2,25 +2,40 @@ import AppKit
 import SwiftUI
 
 struct RowTableColumn<Row> {
+    enum Alignment {
+        case leading
+        /// For numbers and dates.
+        case trailing
+    }
+
     let title: String
     /// Nil for a column without sorting.
     let comparator: KeyPathComparator<Row>?
     let minWidth: CGFloat
     let idealWidth: CGFloat
     let maxWidth: CGFloat
+    let alignment: Alignment
+    let help: String?
 
+    /// - Parameters:
+    ///   - alignment: Of the title and the cells.
+    ///   - help: The tooltip of the title.
     init(
         _ title: String,
         sortedBy comparator: KeyPathComparator<Row>? = nil,
         min minWidth: CGFloat,
         ideal idealWidth: CGFloat,
-        max maxWidth: CGFloat = .greatestFiniteMagnitude
+        max maxWidth: CGFloat = .greatestFiniteMagnitude,
+        alignment: Alignment = .leading,
+        help: String? = nil
     ) {
         self.title = title
         self.comparator = comparator
         self.minWidth = minWidth
         self.idealWidth = idealWidth
         self.maxWidth = maxWidth
+        self.alignment = alignment
+        self.help = help
     }
 }
 
@@ -31,7 +46,8 @@ extension EnvironmentValues {
 }
 
 indirect enum RowTableMenuItem {
-    case action(String, isEnabled: Bool = true, perform: () -> Void)
+    /// - Parameter isOn: Draws a tick in front of the title.
+    case action(String, isOn: Bool = false, isEnabled: Bool = true, perform: () -> Void)
     /// Its items are only made when the submenu opens.
     case submenu(String, items: () -> [RowTableMenuItem])
     case separator
@@ -61,6 +77,12 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     fileprivate let menu: (([Row]) -> [RowTableMenuItem])?
     fileprivate let perform: (Action) -> Void
     fileprivate let cells: (Row, @escaping (Action) -> Void) -> Cells
+    fileprivate var open: (([Row]) -> Void)?
+    fileprivate var delete: (([Row]) -> Void)?
+    fileprivate var copiedText: (([Row]) -> String)?
+    fileprivate var headerMenu: (() -> [RowTableMenuItem])?
+    fileprivate var rowLabel: ((Row) -> String)?
+    fileprivate var scrollTarget: Row.ID?
 
     /// - Parameters:
     ///   - selection: Nil when rows cannot be selected.
@@ -92,12 +114,55 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         comparators = sortOrder.wrappedValue
     }
 
+    /// What Return and a double-click do with the selected rows.
+    func onOpen(_ open: @escaping ([Row]) -> Void) -> Self {
+        var table = self
+        table.open = open
+        return table
+    }
+
+    /// What the Delete key does with the selected rows.
+    func onDelete(_ delete: @escaping ([Row]) -> Void) -> Self {
+        var table = self
+        table.delete = delete
+        return table
+    }
+
+    /// What ⌘C copies for the selected rows.
+    func copying(_ text: @escaping ([Row]) -> String) -> Self {
+        var table = self
+        table.copiedText = text
+        return table
+    }
+
+    /// The menu that opens with a right-click on the column titles.
+    func headerMenu(_ items: @escaping () -> [RowTableMenuItem]) -> Self {
+        var table = self
+        table.headerMenu = items
+        return table
+    }
+
+    /// What VoiceOver calls a row.
+    func rowLabel(_ label: @escaping (Row) -> String) -> Self {
+        var table = self
+        table.rowLabel = label
+        return table
+    }
+
+    /// Scrolls to this row when the table appears and whenever the ID changes.
+    func scrolls(to id: Row.ID?) -> Self {
+        var table = self
+        table.scrollTarget = id
+        return table
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let coordinator = context.coordinator
+        let scrollView = RowTableScrollView { [weak coordinator] in coordinator?.showScrollTarget() }
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
@@ -128,15 +193,17 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         private let source: Source
-        private let tableView = NSTableView()
+        private let tableView = RowTableView()
         private let cellFrames = RowTableCellFrames()
         private var scrollPositions: [AnyHashable: CGPoint] = [:]
+        private var pendingScrollTarget: Row.ID?
         private var isUpdating = false
 
         private var content: RowTable { source.content }
 
         init(_ content: RowTable) {
             source = Source(content)
+            pendingScrollTarget = content.scrollTarget
         }
 
         func makeTableView() -> NSTableView {
@@ -148,12 +215,11 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             tableView.allowsColumnReordering = false
             tableView.allowsMultipleSelection = true
             tableView.selectionHighlightStyle = content.selection == nil ? .none : .regular
-            if content.menu != nil {
-                let menu = NSMenu()
-                menu.autoenablesItems = false
-                menu.delegate = self
-                tableView.menu = menu
-            }
+            if content.menu != nil { tableView.menu = makeMenu() }
+            if content.headerMenu != nil { tableView.headerView?.menu = makeMenu() }
+            tableView.target = self
+            tableView.doubleAction = #selector(openClickedRow)
+            tableView.commands = { [weak self] command in self?.action(for: command) }
             isUpdating = true
             updateColumns()
             updateSortDescriptors()
@@ -162,6 +228,13 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             tableView.delegate = self
             updateCellFrames()
             return tableView
+        }
+
+        private func makeMenu() -> NSMenu {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            menu.delegate = self
+            return menu
         }
 
         func stop() {
@@ -183,6 +256,9 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                 updateColumns()
                 fitColumns()
             }
+            if oldContent.rowHeight != newContent.rowHeight {
+                tableView.rowHeight = newContent.rowHeight
+            }
             updateSortDescriptors()
             if oldContent.rows.count != newContent.rows.count {
                 tableView.noteNumberOfRowsChanged()
@@ -199,6 +275,25 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                 guard let rowView = rowView as? RowView, newContent.rows.indices.contains(index) else { return }
                 rowView.show(newContent.rows[index], always: changesCells)
             }
+            if oldContent.scrollTarget != newContent.scrollTarget {
+                pendingScrollTarget = newContent.scrollTarget
+            }
+            showScrollTarget()
+        }
+
+        /// Puts the row in the middle, as soon as the table has it and has a size.
+        func showScrollTarget() {
+            guard let pendingScrollTarget,
+                  let clipView = tableView.enclosingScrollView?.contentView, clipView.bounds.height > 0,
+                  let index = content.rows.firstIndex(where: { $0.id == pendingScrollTarget })
+            else { return }
+            self.pendingScrollTarget = nil
+            tableView.tile()
+            let insets = clipView.contentInsets
+            let rowsHeight = clipView.bounds.height - insets.top - insets.bottom
+            let y = tableView.rect(ofRow: index).midY - rowsHeight / 2 - insets.top
+            let end = tableView.frame.height - clipView.bounds.height + insets.bottom
+            tableView.scroll(CGPoint(x: clipView.bounds.minX, y: max(min(y, end), topPosition.y)))
         }
 
         /// The header lies above the rows, so the top is above the first row.
@@ -221,6 +316,8 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                 tableColumn.minWidth = column.minWidth
                 tableColumn.maxWidth = column.maxWidth
                 tableColumn.width = column.idealWidth
+                tableColumn.headerToolTip = column.help
+                tableColumn.headerCell.alignment = column.alignment == .trailing ? .right : .left
                 if column.comparator != nil {
                     tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: column.title, ascending: true)
                 }
@@ -243,7 +340,8 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             guard tableView.numberOfRows > 0 else { return }
             let frames = tableView.tableColumns.indices.map { index in
                 let frame = tableView.frameOfCell(atColumn: index, row: 0)
-                return RowTableCellFrames.Frame(x: frame.minX, width: frame.width)
+                let isTrailing = content.columns[index].alignment == .trailing
+                return RowTableCellFrames.Frame(x: frame.minX, width: frame.width, isTrailing: isTrailing)
             }
             if cellFrames.frames != frames { cellFrames.frames = frames }
         }
@@ -315,6 +413,32 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             return RowView(row, source: source, cellFrames: cellFrames)
         }
 
+        // MARK: Commands
+
+        @objc private func openClickedRow() {
+            guard tableView.clickedRow >= 0 else { return }
+            content.open?(rows(at: IndexSet(integer: tableView.clickedRow)))
+        }
+
+        /// Nil when the table can't do it now.
+        private func action(for command: RowTableView.Command) -> (() -> Void)? {
+            let rows = rows(at: tableView.selectedRowIndexes)
+            guard !rows.isEmpty else { return nil }
+            switch command {
+            case .open:
+                return content.open.map { open in { open(rows) } }
+            case .delete:
+                return content.delete.map { delete in { delete(rows) } }
+            case .copy:
+                return content.copiedText.map { text in
+                    {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text(rows), forType: .string)
+                    }
+                }
+            }
+        }
+
         func tableViewColumnDidResize(_ notification: Notification) {
             updateCellFrames()
         }
@@ -322,6 +446,10 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         // MARK: Context menu
 
         func menuNeedsUpdate(_ menu: NSMenu) {
+            if menu === tableView.headerView?.menu {
+                menu.items = content.headerMenu?().map(RowTableMenuBuilder.makeItem) ?? []
+                return
+            }
             let selected = tableView.selectedRowIndexes
             let clicked = tableView.clickedRow
             let targets = clicked >= 0 && !selected.contains(clicked) ? IndexSet(integer: clicked) : selected
@@ -369,6 +497,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             hostingView.autoresizingMask = [.width, .height]
             hostingView.frame = bounds
             addSubview(hostingView)
+            updateLabel()
         }
 
         @available(*, unavailable)
@@ -380,6 +509,11 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             guard always || row != self.row else { return }
             self.row = row
             updateContent()
+            updateLabel()
+        }
+
+        private func updateLabel() {
+            if let rowLabel = source.content.rowLabel { setAccessibilityLabel(rowLabel(row)) }
         }
 
         override var isSelected: Bool {
@@ -431,6 +565,7 @@ private final class RowTableCellFrames {
     struct Frame: Equatable {
         let x: CGFloat
         let width: CGFloat
+        let isTrailing: Bool
     }
 
     var frames: [Frame] = []
@@ -446,11 +581,104 @@ private struct RowTableCellLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for (subview, frame) in zip(subviews, frames) {
             subview.place(
-                at: CGPoint(x: bounds.minX + frame.x, y: bounds.midY),
-                anchor: .leading,
+                at: CGPoint(x: bounds.minX + frame.x + (frame.isTrailing ? frame.width : 0), y: bounds.midY),
+                anchor: frame.isTrailing ? .trailing : .leading,
                 proposal: ProposedViewSize(width: frame.width, height: bounds.height)
             )
         }
+    }
+}
+
+/// Columns of a table that people have switched off. `@AppStorage` keeps them.
+struct HiddenColumns: RawRepresentable, Equatable {
+    private var titles: Set<String>
+
+    init(_ titles: Set<String> = []) {
+        self.titles = titles
+    }
+
+    init(rawValue: String) {
+        titles = Set(rawValue.split(separator: "\n").map(String.init))
+    }
+
+    var rawValue: String {
+        titles.sorted().joined(separator: "\n")
+    }
+
+    func contains(_ title: String) -> Bool {
+        titles.contains(title)
+    }
+
+    mutating func toggle(_ title: String) {
+        titles.formSymmetricDifference([title])
+    }
+}
+
+extension Binding<HiddenColumns> {
+    /// Items for the menu of the column titles, with a tick for each column that is shown.
+    func menuItems(for titles: [String]) -> [RowTableMenuItem] {
+        titles.map { title in
+            .action(title, isOn: !wrappedValue.contains(title)) { wrappedValue.toggle(title) }
+        }
+    }
+}
+
+/// Adds Return, Delete and the commands of the Edit menu.
+private final class RowTableView: NSTableView {
+    enum Command {
+        case open, delete, copy
+    }
+
+    /// Gives what a command does right now.
+    var commands: ((Command) -> (() -> Void)?)?
+
+    override func keyDown(with event: NSEvent) {
+        let isPlain = event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+        let command: Command? = switch event.charactersIgnoringModifiers {
+        case "\r", "\u{3}": .open
+        case "\u{7f}", "\u{F728}": .delete
+        default: nil
+        }
+        if isPlain, let command, let run = commands?(command) {
+            run()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    @objc func copy(_ sender: Any?) {
+        commands?(.copy)?()
+    }
+
+    @objc func delete(_ sender: Any?) {
+        commands?(.delete)?()
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)): commands?(.copy) != nil
+        case #selector(delete(_:)): commands?(.delete) != nil
+        default: super.validateUserInterfaceItem(item)
+        }
+    }
+}
+
+private final class RowTableScrollView: NSScrollView {
+    private let didLayout: () -> Void
+
+    init(didLayout: @escaping () -> Void) {
+        self.didLayout = didLayout
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        didLayout()
     }
 }
 
@@ -458,9 +686,10 @@ private struct RowTableCellLayout: Layout {
 private enum RowTableMenuBuilder {
     static func makeItem(_ item: RowTableMenuItem) -> NSMenuItem {
         switch item {
-        case .action(let title, let isEnabled, let perform):
+        case .action(let title, let isOn, let isEnabled, let perform):
             let menuItem = ActionItem(title: title, perform: perform)
             menuItem.isEnabled = isEnabled
+            menuItem.state = isOn ? .on : .off
             return menuItem
         case .submenu(let title, let items):
             return SubmenuItem(title: title, items: items)

@@ -90,7 +90,7 @@ struct KeywordCSVExportTests {
             _ storefront: StorefrontFilter = .all, search: String = "", _ change: (inout KeywordWorkspaceState) -> Void = { _ in }
         ) throws -> [String] {
             var state = KeywordWorkspaceState()
-            state.selectedDateRange = .last30Days
+            state.period = .last30Days
             change(&state)
             let csv = try export(storefront: storefront, search: search, state: state).rankingHistory(in: modelContext)
             var names = historyRows(csv).map { "\($0["Keyword"] ?? "") \($0["Store Domain"] ?? "")" }
@@ -100,7 +100,7 @@ struct KeywordCSVExportTests {
         #expect(try keywords() == ["budget de", "budget us", "savings us"])
         #expect(try keywords(.storefront(code: "de", title: "Germany")) == ["budget de"])
         #expect(try keywords(search: " SAV ") == ["savings us"])
-        #expect(try keywords { $0.selectedDateRange = .allTime } == ["budget de", "budget us", "old us", "savings us"])
+        #expect(try keywords { $0.period = .allTime } == ["budget de", "budget us", "old us", "savings us"])
         #expect(try keywords { $0.showsOnlyChangedKeywords = true } == ["budget de", "budget us"])
         #expect(try keywords { $0.popularityFilterRange = 50...100 } == ["budget us"])
         #expect(try keywords { $0.positionFilterRange = 1...10 } == ["savings us"])

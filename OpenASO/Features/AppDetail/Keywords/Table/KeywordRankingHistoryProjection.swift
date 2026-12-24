@@ -28,11 +28,11 @@ struct KeywordRankingHistoryProjection: Equatable, Sendable {
 
     init(
         observations: [KeywordRankingCrawlSummary],
-        timeframe: TrendDateRange,
+        period: Period,
         now: Date,
         calendar: Calendar
     ) {
-        let cutoffDate = timeframe.cutoffDate(relativeTo: now, calendar: calendar)
+        let cutoffDate = period.start(endingAt: now, calendar: calendar)
         let filteredObservations = observations
             .filter { observation in
                 guard let cutoffDate else { return true }

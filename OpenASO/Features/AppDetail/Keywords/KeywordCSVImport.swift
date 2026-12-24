@@ -211,3 +211,24 @@ struct KeywordCSVImport: Sendable {
         }
     }
 }
+
+struct TrackedKeywordCSVImportSummary: Equatable {
+    var insertedCount = 0
+    var skippedDuplicateCount = 0
+    var skippedExistingCount = 0
+    var skippedInvalidCount = 0
+    var failedRowCount = 0
+    var createdAppCount = 0
+    var importedAppIDs: Set<Int64> = []
+
+    var skippedRowsMessage: String {
+        "Skipped \(skippedExistingCount) already tracked, \(skippedDuplicateCount) duplicate CSV, \(skippedInvalidCount) invalid row\(skippedInvalidCount == 1 ? "" : "s"), and \(failedRowCount) failed row\(failedRowCount == 1 ? "" : "s")."
+    }
+
+    var nothingImportedMessage: String {
+        if skippedExistingCount == 0, skippedDuplicateCount == 0, skippedInvalidCount == 0, failedRowCount == 0 {
+            return "No keyword rows were found in the CSV."
+        }
+        return "No new keyword tracks were imported. \(skippedRowsMessage)"
+    }
+}

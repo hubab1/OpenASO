@@ -19,84 +19,93 @@ struct KeywordAddRequest: Sendable {
 }
 
 /// Runs the refreshes that a person starts, and adds keywords to an app.
-/// Keywords that arrive during a refresh wait until it is done.
 @Observable
 @MainActor
 final class AppDetailRefreshModel {
     private(set) var isRefreshing = false
     private(set) var isStopping = false
-    private(set) var errorMessage: String?
+    /// What did not work, by app. It stays until a later refresh works or a person closes it.
+    private(set) var problems: [Int64: AppRefreshProblem] = [:]
+    /// The keywords whose ranks are being fetched, or wait for that.
+    private(set) var checkingKeywordIDs: Set<String> = []
     /// Counts the finished refreshes, so that the ratings page reads its data again.
     private(set) var finishedCount = 0
-    private var isAddingQueue = false
 
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    @ObservationIgnored private var queue: [KeywordAddRequest] = []
-    /// Keywords that were queued around a stop do not start another refresh.
-    @ObservationIgnored private var skipsRefreshOfQueue = false
 
     /// Whether any refresh runs, also one that was not started here.
     func isBusy(_ services: AppServices) -> Bool {
-        isRefreshing || isAddingQueue || services.refreshProgressStore.isRefreshRunning
+        isRefreshing || services.refreshProgressStore.isRefreshRunning
     }
 
     // MARK: - Refreshing
 
+    /// The page on screen is refreshed first.
     func start(
-        _ scope: AppDetailManualRefreshScope, appStoreID: Int64, options: AppDetailOptions, services: AppServices
+        _ scope: AppDetailManualRefreshScope, appStoreID: Int64, workspace: AppDetailWorkspaceView, services: AppServices
     ) {
         guard !isRefreshing else { return }
         isRefreshing = true
-        errorMessage = nil
-        let workspace = options.workspaceView
-        let storefront = options.storefront
-        let platform = options.keywordState.selectedPlatformFilter
 
         refreshTask = Task(priority: .userInitiated) {
-            var firstError: OpenASOError?
             do {
                 guard let refreshService = services.appDetailRefreshService,
                       let modelStore = services.backgroundModelStore
                 else { throw OpenASOError.providerUnavailable("The background model store is unavailable.") }
 
                 let plans = try await modelStore.read {
-                    try AppDetailManualRefreshPlan.load(
-                        scope: scope, appStoreID: appStoreID, storefront: storefront, platform: platform, in: $0
-                    )
+                    try AppDetailManualRefreshPlan.load(scope: scope, appStoreID: appStoreID, in: $0)
                 }
                 OpenASOLog.appDetail.info(
-                    "Refresh started trigger=\(scope.trigger, privacy: .public) appStoreID=\(appStoreID, privacy: .public) view=\(workspace.title, privacy: .public) selectedStorefront=\(storefront.title, privacy: .public) appCount=\(plans.count, privacy: .public)"
+                    "Refresh started trigger=\(scope.trigger, privacy: .public) appStoreID=\(appStoreID, privacy: .public) view=\(workspace.title, privacy: .public) appCount=\(plans.count, privacy: .public)"
                 )
                 for plan in plans {
-                    let result = await refreshService.refresh(services.refreshRequest(
+                    let result = await run(services.refreshRequest(
                         for: plan.app,
                         workspace: workspace == .ratings ? .ratings : .keywords,
                         storefronts: plan.storefrontSelection,
                         trackIdentityKeys: plan.trackIdentityKeys,
-                        trigger: scope.trigger
-                    ))
+                        trigger: scope.trigger,
+                        includesRatingsAndReviews: scope.includesRatingsAndReviews
+                    ), with: refreshService)
                     guard !result.wasCancelled, !Task.isCancelled else { break }
-                    firstError = firstError ?? result.firstError
                     if plan.app.appStoreID == appStoreID { finishedCount += 1 }
                     Self.log(result, of: plan)
                 }
             } catch {
-                firstError = OpenASOError.map(error)
+                if !Task.isCancelled { problems[appStoreID] = AppRefreshProblem(error) }
             }
 
-            if !Task.isCancelled { errorMessage = firstError?.localizedDescription }
             finishedCount += 1
             isRefreshing = false
             isStopping = false
             refreshTask = nil
-            addQueuedKeywords(services)
         }
+    }
+
+    /// Runs one refresh and keeps what did not work.
+    @discardableResult
+    private func run(
+        _ request: AppDetailRefreshRequest, with refreshService: AppDetailRefreshService
+    ) async -> AppDetailRefreshResult {
+        let appStoreID = request.app.appStoreID
+        checkingKeywordIDs.formUnion(request.trackIdentityKeys)
+        let result = await refreshService.refresh(request)
+        checkingKeywordIDs.subtract(request.trackIdentityKeys)
+        if !result.wasCancelled {
+            problems[appStoreID] = AppRefreshProblem(result, of: request, after: problems[appStoreID])
+        }
+        return result
+    }
+
+    /// Hides what did not work for an app until the next refresh.
+    func closeProblem(ofApp appStoreID: Int64) {
+        problems[appStoreID] = nil
     }
 
     func stop() {
         guard let refreshTask else { return }
         isStopping = true
-        if !queue.isEmpty { skipsRefreshOfQueue = true }
         refreshTask.cancel()
     }
 
@@ -111,71 +120,22 @@ final class AppDetailRefreshModel {
 
     // MARK: - Adding keywords
 
-    /// Adds the keywords and fetches their ranks in the background. Returns
-    /// false when the app tracks all of them already.
-    func add(_ request: KeywordAddRequest, services: AppServices) async throws -> Bool {
-        let tracks = try await track(request, services: services)
-        guard !tracks.isEmpty else { return false }
-        Task(priority: .utility) { await refresh(tracks, of: request.app, services: services) }
-        return true
-    }
-
-    /// Adds the keywords as soon as no refresh is running.
-    func queue(_ request: KeywordAddRequest, services: AppServices) {
-        if isStopping { skipsRefreshOfQueue = true }
-        queue.append(request)
-        services.refreshProgressStore.queuePendingKeywordAddition(
-            appStoreID: request.app.appStoreID,
-            trackCount: request.keywords.count * request.storefrontCodes.count
-        )
-        addQueuedKeywords(services)
-    }
-
-    /// Call this again whenever a refresh ends.
-    func addQueuedKeywords(_ services: AppServices) {
-        guard !queue.isEmpty, !isBusy(services) else { return }
-        let requests = queue
-        let skipsRefresh = skipsRefreshOfQueue
-        queue = []
-        skipsRefreshOfQueue = false
-        isAddingQueue = true
-        for request in requests {
-            services.refreshProgressStore.clearPendingKeywordAdditions(appStoreID: request.app.appStoreID)
-        }
-
-        Task(priority: .utility) {
-            var added: [(app: AppDetailRefreshAppSnapshot, tracks: [KeywordTrackSnapshot])] = []
-            for request in requests {
-                do {
-                    added.append((request.app, try await track(request, services: services)))
-                } catch {
-                    errorMessage = OpenASOError.map(error).localizedDescription
-                }
-            }
-            for (app, tracks) in added where !tracks.isEmpty && !skipsRefresh {
-                if let error = await refresh(tracks, of: app, services: services) {
-                    errorMessage = error.localizedDescription
-                }
-            }
-            isAddingQueue = false
-            addQueuedKeywords(services)
-        }
-    }
-
-    private func track(_ request: KeywordAddRequest, services: AppServices) async throws -> [KeywordTrackSnapshot] {
+    /// Saves the keywords at once and returns those that the app did not track
+    /// yet. Their ranks are fetched in the background. If a refresh is running,
+    /// that waits for its end.
+    func add(_ request: KeywordAddRequest, services: AppServices) async throws -> [KeywordTrackSnapshot] {
         let tracks = try await services.keywordWorkspaces.add(request.candidates, toApp: request.app.appStoreID)
-        if !tracks.isEmpty {
-            services.analyticsService.capture(.keywordAdded(
-                keywordCount: request.keywords.count, storefrontCount: request.storefrontCodes.count
-            ))
-        }
+        guard !tracks.isEmpty else { return [] }
+        services.analyticsService.capture(.keywordAdded(
+            keywordCount: request.keywords.count, storefrontCount: request.storefrontCodes.count
+        ))
+        check(tracks, of: request.app, services: services)
         return tracks
     }
 
-    @discardableResult
-    private func refresh(
-        _ tracks: [KeywordTrackSnapshot], of app: AppDetailRefreshAppSnapshot, services: AppServices
-    ) async -> OpenASOError? {
+    /// Fetches the ranks of new keywords in the background.
+    func check(_ tracks: [KeywordTrackSnapshot], of app: AppDetailRefreshAppSnapshot, services: AppServices) {
+        guard !tracks.isEmpty, let refreshService = services.appDetailRefreshService else { return }
         let request = services.refreshRequest(
             for: app,
             workspace: .keywords,
@@ -184,7 +144,7 @@ final class AppDetailRefreshModel {
             trigger: "after_add_keyword",
             includesRatingsAndReviews: false
         )
-        return await services.appDetailRefreshService?.refresh(request).firstError
+        Task(priority: .utility) { await run(request, with: refreshService) }
     }
 
     /// Fetches the ranks of keywords from a CSV file, `appStoreID` first.
@@ -206,7 +166,7 @@ final class AppDetailRefreshModel {
             // The service runs them one after another and shows how many wait.
             await withTaskGroup(of: Void.self) { group in
                 for request in requests {
-                    group.addTask { _ = await refreshService.refresh(request) }
+                    group.addTask { await self.run(request, with: refreshService) }
                 }
             }
             finishedCount += 1
@@ -230,6 +190,8 @@ extension AppServices {
             storefrontSelection: storefronts,
             trackIdentityKeys: trackIdentityKeys,
             trigger: trigger,
+            // Without Apple Ads there is no popularity to fetch, which is no failure.
+            refreshMetrics: hasAppleAdsPopularityConnection,
             refreshRatings: includesRatingsAndReviews,
             refreshReviews: includesRatingsAndReviews,
             recordsRatingsReviewsRefresh: includesRatingsAndReviews,

@@ -18,6 +18,8 @@ final class KeywordWorkspaceModel {
     let appStoreID: Int64
     /// All keywords, best rank first. Nil until they were read.
     private(set) var rows: [KeywordWorkspaceRow]?
+    /// The newest check of any keyword.
+    private(set) var lastCheckedAt: Date?
     private(set) var loadError: String?
 
     @ObservationIgnored private let load: Load
@@ -93,6 +95,7 @@ final class KeywordWorkspaceModel {
         guard newRows != rows else { return }
         rowsVersion += 1
         rows = newRows
+        lastCheckedAt = newRows?.compactMap(\.latestSnapshot?.searchedAt).max()
     }
 
     // MARK: - Editing
@@ -119,7 +122,7 @@ final class KeywordWorkspaceModel {
 
     private struct RangedInput: Equatable {
         let rowsVersion: Int
-        let dateRange: TrendDateRange
+        let period: Period
         let sortOrder: [KeyPathComparator<KeywordTablePresentationRow>]
     }
 
@@ -141,12 +144,12 @@ final class KeywordWorkspaceModel {
         return page
     }
 
-    /// The keywords with their searches in the date range. Stay the same until
-    /// the oldest of these searches gets too old for it.
+    /// The keywords with their checks in the period. Stay the same until the
+    /// oldest of these checks gets too old for it.
     private func keywords(for options: KeywordWorkspaceOptions, now: Date, calendar: Calendar) -> RangedKeywords {
-        let dateRange = options.state.selectedDateRange
-        let cutoff = dateRange.cutoffDate(relativeTo: now, calendar: calendar)
-        let input = RangedInput(rowsVersion: rowsVersion, dateRange: dateRange, sortOrder: options.sortOrder)
+        let period = options.state.period
+        let cutoff = period.start(endingAt: now, calendar: calendar)
+        let input = RangedInput(rowsVersion: rowsVersion, period: period, sortOrder: options.sortOrder)
         if let ranged, ranged.input == input, ranged.keywords.holds(since: cutoff) { return ranged.keywords }
         let keywords = RangedKeywords(rows ?? [], since: cutoff, sortOrder: options.sortOrder)
         ranged = (input, keywords)

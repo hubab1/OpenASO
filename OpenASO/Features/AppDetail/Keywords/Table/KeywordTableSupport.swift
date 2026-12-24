@@ -330,6 +330,10 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
     private(set) var trendSnapshots: [KeywordRankingCrawlSummary]
     private(set) var trendPoints: [Int]
     private(set) var trendDelta: Int?
+    /// What happened over all checks in `trendSnapshots`.
+    private(set) var movement: KeywordMovement?
+    /// What happened since the check before the last one.
+    let lastMovement: KeywordMovement?
     let rankingApps: [KeywordRankingAppSummary]
 
     var currentRank: Int? { latestSnapshot?.rank }
@@ -351,6 +355,8 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
         self.rankingApps = rankingApps
         trendSnapshots = history
         (trendPoints, trendDelta) = Self.trend(of: history)
+        movement = KeywordMovement(history)
+        lastMovement = KeywordMovement(history.suffix(2))
     }
 
     init(
@@ -376,6 +382,8 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
         }
         self.trendSnapshots = history
         (trendPoints, trendDelta) = Self.trend(of: history)
+        movement = KeywordMovement(history)
+        lastMovement = KeywordMovement(history.suffix(2))
     }
 
     private static func trend(of history: [KeywordRankingCrawlSummary]) -> (points: [Int], delta: Int?) {
@@ -393,6 +401,7 @@ struct KeywordWorkspaceRow: Identifiable, Equatable, Sendable {
         var row = self
         row.trendSnapshots = Array(trendSnapshots[(newestLeftOut + 1)...])
         (row.trendPoints, row.trendDelta) = Self.trend(of: row.trendSnapshots)
+        row.movement = KeywordMovement(row.trendSnapshots)
         return row
     }
 

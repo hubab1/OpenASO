@@ -1,114 +1,8 @@
 import Foundation
-import Observation
 import SwiftData
 
-/// What the person chose on the detail page of one window. Each view reads
-/// only what it shows, so that typing in the search field leaves the rest alone.
-@Observable
-@MainActor
-final class AppDetailOptions {
-    var workspaceView = AppDetailWorkspaceView.keywords
-    var storefront = StorefrontFilter.all
-    var searchText = ""
-    var keywordState = KeywordWorkspaceState()
-    @ObservationIgnored private var keywordTables: [Int64: KeywordTableState] = [:]
-
-    /// The table of an app stays as it is while other apps are open.
-    func keywordTable(for appStoreID: Int64) -> KeywordTableState {
-        if let table = keywordTables[appStoreID] { return table }
-        let table = KeywordTableState()
-        keywordTables[appStoreID] = table
-        return table
-    }
-}
-
-@Observable
-@MainActor
-final class KeywordTableState {
-    var sortOrder = KeywordWorkspaceOptions().sortOrder
-    /// The IDs of the selected keywords.
-    var selection: Set<String> = []
-}
-
-enum TrendDateRange: CaseIterable, Identifiable, Sendable {
-    case last7Days
-    case last30Days
-    case last90Days
-    case allTime
-
-    var id: String { title }
-
-    var title: String {
-        switch self {
-        case .last7Days:
-            return "Last 7 Days"
-        case .last30Days:
-            return "Last 30 Days"
-        case .last90Days:
-            return "Last 90 Days"
-        case .allTime:
-            return "All Time"
-        }
-    }
-
-    var compactTitle: String {
-        switch self {
-        case .last7Days:
-            "7D"
-        case .last30Days:
-            "30D"
-        case .last90Days:
-            "90D"
-        case .allTime:
-            "All"
-        }
-    }
-
-    var cutoffDate: Date? {
-        cutoffDate(relativeTo: .now, calendar: .current)
-    }
-
-    func cutoffDate(relativeTo now: Date, calendar: Calendar) -> Date? {
-        switch self {
-        case .last7Days:
-            calendar.date(byAdding: .day, value: -7, to: now)
-        case .last30Days:
-            calendar.date(byAdding: .day, value: -30, to: now)
-        case .last90Days:
-            calendar.date(byAdding: .day, value: -90, to: now)
-        case .allTime:
-            nil
-        }
-    }
-}
-
-enum AppDetailWorkspaceView: String, CaseIterable, Identifiable {
-    case keywords
-    case ratings
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .keywords:
-            return "Keywords"
-        case .ratings:
-            return "Ratings"
-        }
-    }
-
-    var searchPlaceholder: String {
-        switch self {
-        case .keywords:
-            return "Search keywords"
-        case .ratings:
-            return "Search"
-        }
-    }
-}
-
 struct KeywordWorkspaceState: Equatable {
-    var selectedDateRange = TrendDateRange.last7Days
+    var period = Period.last7Days
     var selectedPlatformFilter = PlatformFilter.all
     var popularityFilterRange = MetricFilterRange.popularity.defaultRange
     var difficultyFilterRange = MetricFilterRange.difficulty.defaultRange
@@ -165,12 +59,8 @@ enum PlatformFilter: Identifiable, Equatable, Hashable, CaseIterable {
         switch self {
         case .all:
             return "rectangle.stack"
-        case .platform(.iphone):
-            return "iphone"
-        case .platform(.ipad):
-            return "ipad"
-        case .platform(.mac):
-            return "macbook"
+        case .platform(let platform):
+            return platform.systemImage
         }
     }
 
@@ -182,16 +72,6 @@ enum PlatformFilter: Identifiable, Equatable, Hashable, CaseIterable {
             return selectedPlatform == platform
         }
     }
-}
-
-struct StorefrontPickerOption: Identifiable {
-    let filter: StorefrontFilter
-    let code: String
-    let icon: String
-    let title: String
-    let keywordCount: Int
-
-    var id: String { filter.id }
 }
 
 enum MetricFilterRange {

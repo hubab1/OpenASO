@@ -42,7 +42,8 @@ final class AppMetadataRefreshProgressStore {
 
     enum PresentationScope: Sendable, Equatable {
         case trackedApp
-        case competitors(ownerAppStoreID: Int64)
+        /// The owner is missing when the apps rank for a keyword that no app tracks.
+        case competitors(ownerAppStoreID: Int64?)
     }
 
     struct ProviderRow: Sendable, Equatable, Identifiable {

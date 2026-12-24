@@ -4737,7 +4737,7 @@ struct RespelledKeywordPairTests {
             ], rankingApps: [])
         }
         var options = KeywordWorkspaceOptions()
-        options.chartKeys = [ExactText(rows[0].id)]
+        options.chartSelection = KeywordChartSelection(places: [rows[0].id])
         let page = KeywordWorkspacePage(RangedKeywords(rows, since: nil, sortOrder: options.sortOrder), options: options)
         #expect(page.chart.lines.count == 1)
         #expect(page.summary.chartedCount == 1)

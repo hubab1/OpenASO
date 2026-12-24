@@ -2,21 +2,32 @@ import SwiftUI
 
 enum AppleAdsSettingsFocusSection {
     case dailyRefresh
+    case appleAds
     case platformAPI
     case webSession
     case appStoreConnect
+    case mcpServer
     case analytics
+
+    /// The section of today's Settings page. Apple Ads starts with the Platform API.
+    var scrollTarget: Self {
+        self == .appleAds ? .platformAPI : self
+    }
 
     var analyticsValue: String {
         switch self {
         case .dailyRefresh:
             return "daily_refresh"
+        case .appleAds:
+            return "apple_ads_page"
         case .platformAPI:
             return "apple_ads_platform_api"
         case .webSession:
             return "apple_ads"
         case .appStoreConnect:
             return "app_store_connect"
+        case .mcpServer:
+            return "mcp_server"
         case .analytics:
             return "analytics"
         }

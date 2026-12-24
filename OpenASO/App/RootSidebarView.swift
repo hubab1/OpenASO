@@ -5,8 +5,7 @@ import SwiftUI
 struct RootSidebarView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AppServices.self) private var services
-
-    @Binding var selectedApp: TrackedApp?
+    @Environment(MainNavigation.self) private var navigation
 
     @Query(sort: [
         SortDescriptor(\TrackedApp.sidebarSortOrder, order: .forward),
@@ -76,15 +75,11 @@ struct RootSidebarView: View {
                 folderName = ""
             }
         }
-        .task {
-            if selectedApp == nil {
-                selectedApp = trackedApps.first
-            }
+        .onChange(of: trackedApps.map(\.appStoreID), initial: true) {
+            updateNavigation()
         }
-        .task(id: trackedApps.count) {
-            if selectedApp == nil || !trackedApps.contains(where: { $0.persistentModelID == selectedApp?.persistentModelID }) {
-                selectedApp = trackedApps.first
-            }
+        .onChange(of: navigation.requestedAppStoreID) {
+            updateNavigation()
         }
         .alert(item: $currentAlert) { alert in
             Alert(
@@ -160,44 +155,38 @@ struct RootSidebarView: View {
                     description: Text("Add your first App Store app to begin tracking keywords across countries.")
                 )
             } else {
-                List(selection: $selectedApp) {
-                    ForEach(appFolders) { folder in
-                        DisclosureGroup(
-                            isExpanded: Binding(
-                                get: { folder.isExpanded },
-                                set: { isExpanded in
-                                    folder.isExpanded = isExpanded
-                                    saveSidebarChanges()
+                ScrollViewReader { scrollView in
+                    List(selection: listSelection) {
+                        ForEach(appFolders) { folder in
+                            DisclosureGroup(
+                                isExpanded: Binding(
+                                    get: { folder.isExpanded },
+                                    set: { isExpanded in
+                                        folder.isExpanded = isExpanded
+                                        saveSidebarChanges()
+                                    }
+                                )
+                            ) {
+                                ForEach(sortedApps(in: folder)) { trackedApp in
+                                    appRow(for: trackedApp)
                                 }
-                            )
-                        ) {
-                            ForEach(sortedApps(in: folder)) { trackedApp in
-                                appRow(for: trackedApp)
+                            } label: {
+                                folderLabel(for: folder)
                             }
-                        } label: {
-                            folderLabel(for: folder)
-                        }
-                        .dropDestination(for: String.self) { items, _ in
-                            moveDraggedApps(items, to: folder, before: nil)
-                        }
-                        .contextMenu {
-                            Button("Rename") {
-                                folderPendingRename = folder
-                                folderName = folder.name
-                                isPresentingRenameFolder = true
+                            .dropDestination(for: String.self) { items, _ in
+                                moveDraggedApps(items, to: folder, before: nil)
                             }
+                        }
 
-                            Button("Delete Folder", role: .destructive) {
-                                folderPendingDeletion = folder
-                            }
+                        ForEach(unfiledApps) { trackedApp in
+                            appRow(for: trackedApp)
                         }
                     }
-
-                    ForEach(unfiledApps) { trackedApp in
-                        appRow(for: trackedApp)
+                    .listStyle(.sidebar)
+                    .onChange(of: navigation.selectedApp?.persistentModelID) { _, id in
+                        if let id { scrollView.scrollTo(id) }
                     }
                 }
-                .listStyle(.sidebar)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -211,6 +200,27 @@ struct RootSidebarView: View {
             Text(folder.name)
                 .font(.headline)
                 .lineLimit(1)
+        }
+        .contextMenu {
+            Button("Rename") {
+                folderPendingRename = folder
+                folderName = folder.name
+                isPresentingRenameFolder = true
+            }
+
+            Button("Delete Folder", role: .destructive) {
+                folderPendingDeletion = folder
+            }
+        }
+    }
+
+    private var listSelection: Binding<TrackedApp?> {
+        Binding {
+            navigation.listSelection
+        } set: { app in
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { navigation.listSelection = app }
         }
     }
 
@@ -444,14 +454,16 @@ struct RootSidebarView: View {
         saveSidebarChanges()
     }
 
+    private func updateNavigation() {
+        navigation.update(apps: trackedApps.filter { !deletedAppIDs.contains($0.persistentModelID) })
+    }
+
     /// This happens in the background, because an app can have tens of
     /// thousands of daily ranks.
     private func deleteApp(_ trackedApp: TrackedApp) {
         let (appID, appStoreID) = (trackedApp.persistentModelID, trackedApp.appStoreID)
         deletedAppIDs.insert(appID)
-        if selectedApp?.persistentModelID == appID {
-            selectedApp = trackedApps.first { !deletedAppIDs.contains($0.persistentModelID) }
-        }
+        updateNavigation()
 
         Task {
             do {
@@ -549,8 +561,16 @@ private struct SidebarFooter: View {
                     .stroke(Color.secondary.opacity(0.15))
             )
 
-            SidebarMCPServerButton(action: openMCPServer)
-            SidebarSettingsLink()
+            VStack(spacing: 2) {
+                SidebarPageButton(title: "Keyword Research", systemImage: "lightbulb", page: .keywordResearch)
+                SidebarPageButton(title: "Apple Ads", systemImage: "megaphone", page: .appleAds)
+                SidebarMCPServerButton(action: openMCPServer)
+
+                SettingsLink {
+                    SidebarRow(title: "Settings", systemImage: "gearshape")
+                }
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
@@ -567,7 +587,7 @@ private struct SidebarMetadataRefreshActivityView: View {
 
     var body: some View {
         if let batch = services.appMetadataRefreshProgressStore.batch {
-            let (appStoreID, activity): (Int64, SidebarMetadataRefreshActivity) = switch batch.presentationScope {
+            let (appStoreID, activity): (Int64?, SidebarMetadataRefreshActivity) = switch batch.presentationScope {
             case .trackedApp: (batch.request.appStoreID, .appStoreInformation)
             case .competitors(let ownerAppStoreID): (ownerAppStoreID, .competitors)
             }
@@ -606,26 +626,36 @@ private struct SidebarScreenshotActivityView: View {
     }
 }
 
+private struct SidebarPageButton: View {
+    @Environment(MainNavigation.self) private var navigation
+
+    let title: String
+    let systemImage: String
+    let page: MainNavigation.Page
+
+    var body: some View {
+        let isOpen = navigation.page == page
+
+        Button {
+            navigation.open(page)
+        } label: {
+            SidebarRow(title: title, systemImage: systemImage, isOpen: isOpen)
+        }
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+    }
+}
+
 private struct SidebarMCPServerButton: View {
     @Environment(AppServices.self) private var services
 
     let action: () -> Void
 
-    @State private var isHovered = false
-
     var body: some View {
         Button(action: action) {
-            SidebarUtilityRow(
-                title: "MCP Server",
-                systemImage: "point.3.connected.trianglepath.dotted",
-                state: services.mcpServerController.state,
-                isHovered: isHovered
-            )
+            SidebarRow(title: "MCP Server", systemImage: "point.3.connected.trianglepath.dotted") {
+                MCPServerStateAccessory(state: services.mcpServerController.state)
+            }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .onHover { isHovered = $0 }
-        .animation(.easeInOut(duration: 0.12), value: isHovered)
         .help(helpText)
     }
 
@@ -645,61 +675,34 @@ private struct SidebarMCPServerButton: View {
     }
 }
 
-private struct SidebarSettingsLink: View {
+/// A page or window that opens from the bottom of the sidebar.
+private struct SidebarRow<Accessory: View>: View {
+    let title: String
+    let systemImage: String
+    var isOpen = false
+    @ViewBuilder var accessory: Accessory
+
     @State private var isHovered = false
 
     var body: some View {
-        SettingsLink {
-            HStack {
-                Label("Settings", systemImage: "gearshape")
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
-            }
-            .contentShape(.rect)
+        HStack {
+            Label(title, systemImage: systemImage)
+            Spacer()
+            accessory
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .foregroundStyle(isOpen ? .primary : .secondary)
+        .background(.primary.opacity(isOpen ? 0.1 : isHovered ? 0.06 : 0), in: .rect(cornerRadius: 8))
+        .contentShape(.rect)
         .onHover { isHovered = $0 }
         .animation(.easeInOut(duration: 0.12), value: isHovered)
-        .help("Settings")
     }
 }
 
-private struct SidebarUtilityRow: View {
-    let title: String
-    let systemImage: String
-    let state: OpenASOMCPServerController.State?
-    let isHovered: Bool
-
-    var body: some View {
-        HStack {
-            Label {
-                Text(title)
-            } icon: {
-                Image(systemName: systemImage)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            if let state {
-                MCPServerStateAccessory(state: state)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
-        }
-        .contentShape(.rect)
+extension SidebarRow where Accessory == EmptyView {
+    init(title: String, systemImage: String, isOpen: Bool = false) {
+        self.init(title: title, systemImage: systemImage, isOpen: isOpen) { EmptyView() }
     }
 }
 

@@ -11,7 +11,7 @@ struct KeywordRankingHistoryChartView: View {
                 ContentUnavailableView(
                     "No Ranking History",
                     systemImage: "chart.xyaxis.line",
-                    description: Text("No ranking observations were captured in this timeframe.")
+                    description: Text("No ranking observations were captured in this period.")
                 )
             } else if projection.rankedObservationCount == 0 {
                 ContentUnavailableView(

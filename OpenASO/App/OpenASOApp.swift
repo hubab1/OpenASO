@@ -123,13 +123,13 @@ struct OpenASOApp: App {
             switch startupState {
             case .preparing:
                 StoragePreparationView(progress: preparationProgress)
-                    .frame(idealWidth: 1000, idealHeight: 760)
+                    .frame(idealWidth: 1440, idealHeight: 900)
                     .task { await prepareStartupIfNeeded() }
             case .ready(let modelContainer, let services):
                 RootView()
                     .environment(services)
                     .modelContainer(modelContainer)
-                    .frame(idealWidth: 1000, idealHeight: 760)
+                    .frame(idealWidth: 1440, idealHeight: 900)
                     .task {
                         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
                             await services.backgroundRefreshAgentController.reconcile(

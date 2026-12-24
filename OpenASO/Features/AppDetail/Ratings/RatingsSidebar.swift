@@ -4,15 +4,15 @@ struct RatingsSidebar: View {
     /// Nil until they were read.
     let ratings: AppRatings?
     let storefront: StorefrontFilter
-    let searchText: String
+    let period: Period
 
     var body: some View {
         let ratings = ratings ?? .empty
-        let dashboard = RatingsDashboardModel(ratings, storefront: storefront, searchText: searchText)
+        let dashboard = RatingsDashboardModel(ratings, storefront: storefront, searchText: "")
 
         VStack(spacing: 0) {
             RatingsSummaryMetrics(dashboard: dashboard)
-            RatingsHistoryPanel(ratings: ratings, storefront: storefront)
+            RatingsHistoryPanel(ratings: ratings, storefront: storefront, period: period)
 
             Divider()
 
@@ -39,34 +39,17 @@ struct RatingsSidebar: View {
 private struct RatingsHistoryPanel: View {
     let ratings: AppRatings
     let storefront: StorefrontFilter
+    let period: Period
 
     @State private var metric = RatingsMetric.ratingCount
-    @State private var timeFrame = RatingsTimeFrame.lastYear
 
     var body: some View {
         let history = ratings.history(of: metric, in: storefront)
 
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                RatingsMetricPicker(metric: $metric)
+            RatingsMetricPicker(metric: $metric)
 
-                Spacer()
-
-                Text("Time Frame")
-                    .font(.callout.weight(.semibold))
-
-                Picker("Time Frame", selection: $timeFrame) {
-                    ForEach(RatingsTimeFrame.allCases) { option in
-                        Text(option.title)
-                            .tag(option)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 150)
-            }
-
-            if let chart = RatingsHistoryChart(history, metric: metric, timeFrame: timeFrame) {
+            if let chart = RatingsHistoryChart(history, metric: metric, period: period) {
                 RatingsHistoryChartView(chart: chart)
                     .equatable()
                     .frame(height: 300)

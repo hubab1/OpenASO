@@ -100,27 +100,27 @@ struct KeywordWorkspaceProjectionTests {
     }
 }
 
-/// What the keyword page shows for the chosen date range, filters and order.
+/// What the keyword page shows for the chosen period, filters and order.
 @MainActor
 struct KeywordWorkspacePageTests {
     private let now = Date.now
 
     @Test
-    func dateRangeLimitsTheTrendButKeepsTheNewestRank() throws {
+    func thePeriodLimitsTheTrendButKeepsTheNewestRank() throws {
         let calendar = Calendar.current
         let daily = makeKeywordRow("daily", ranks: (1...100).reversed().map { $0 }, latestSearch: now)
         let archived = makeKeywordRow(
             "archived", ranks: [9, 4], latestSearch: try #require(calendar.date(byAdding: .day, value: -60, to: now))
         )
 
-        for range in TrendDateRange.allCases {
-            let cutoff = range.cutoffDate(relativeTo: now, calendar: calendar)
+        for period in Period.allCases {
+            let cutoff = period.start(endingAt: now, calendar: calendar)
             let keywords = RangedKeywords([daily, archived], since: cutoff, sortOrder: [])
             #expect(keywords.rows[0].trendSnapshots == daily.trendSnapshots.filter { $0.searchedAt >= cutoff ?? .distantPast })
             #expect(keywords.rows[0].currentRank == 1)
             #expect(keywords.rows[1].currentRank == 4)
             #expect(keywords.rows[1].latestSnapshot == archived.latestSnapshot)
-            #expect(keywords.rows[1].trendDelta == (cutoff == nil || range == .last90Days ? 5 : nil))
+            #expect(keywords.rows[1].trendDelta == ([.last7Days, .last30Days].contains(period) ? nil : 5))
         }
     }
 
@@ -166,17 +166,19 @@ struct KeywordWorkspacePageTests {
             makeKeywordRow("keyword \(index)", ranks: index == 14 ? [] : [40, 1 + index / 2], popularity: index)
         }
         let best = makePage(rows)
-        #expect(best.chartKeys.count == 10)
+        #expect(best.chartSelection.placesByKeyword.count == 10)
         #expect(best.chart.lines.count == 10)
         // Two keywords share rank 6 and only one of them fits: the popular one.
-        #expect(best.chartKeys == Set((rows[0...8] + [rows[10]]).map { ExactText($0.id) }))
+        #expect(Set(best.chartSelection.placesByKeyword.keys) == Set((rows[0...8] + [rows[10]]).map { ExactText($0.id) }))
 
         var options = KeywordWorkspaceOptions()
-        options.chartKeys = [ExactText(rows[12].id), ExactText(rows[2].id)]
+        options.chartSelection = KeywordChartSelection(places: [rows[12].id, "", rows[2].id])
         let chosen = makePage(rows, options: options)
         #expect(chosen.chart.lines.map(\.keyword) == ["keyword 3", "keyword 13"])
-        #expect(chosen.rows.filter(\.isSelectedForChart).count == 2)
-        options.chartKeys = []
+        // The colour stays, whatever the order of the lines is.
+        #expect(chosen.chart.lines.map(\.place) == [2, 0])
+        #expect(chosen.rows.compactMap(\.chartPlace).sorted() == [0, 2])
+        options.chartSelection = KeywordChartSelection()
         #expect(makePage(rows, options: options).chart.lines.isEmpty)
     }
 
@@ -185,7 +187,7 @@ struct KeywordWorkspacePageTests {
     func extremePopularityOnlyDecidesTheOrder() {
         let popularities = [Int.min, .max] + Array(1...9)
         let rows = popularities.map { makeKeywordRow("keyword \($0)", ranks: [1], popularity: $0) }
-        #expect(makePage(rows).chartKeys == Set(rows.dropFirst().map { ExactText($0.id) }))
+        #expect(Set(makePage(rows).chartSelection.placesByKeyword.keys) == Set(rows.dropFirst().map { ExactText($0.id) }))
     }
 
     @Test
@@ -195,15 +197,16 @@ struct KeywordWorkspacePageTests {
             makeKeywordRow("a", ranks: [2], popularity: 30),
             makeKeywordRow("c", ranks: [3], popularity: 20)
         ]
-        func terms(_ order: KeyPathComparator<KeywordTablePresentationRow>, chartKeys: Set<ExactText>? = nil) -> [String] {
-            makePage(rows, options: .init(chartKeys: chartKeys, sortOrder: [order])).rows.map(\.row.track.term)
+        func terms(_ order: KeyPathComparator<KeywordTablePresentationRow>, inChart places: [String]? = nil) -> [String] {
+            let selection = places.map(KeywordChartSelection.init)
+            return makePage(rows, options: .init(chartSelection: selection, sortOrder: [order])).rows.map(\.row.track.term)
         }
 
         #expect(terms(.init(\.positionSortValue)) == ["b", "a", "c"])
         #expect(terms(.init(\.keywordSortValue, comparator: .localizedStandard)) == ["a", "b", "c"])
         #expect(terms(.init(\.popularitySortValue, order: .reverse)) == ["a", "c", "b"])
-        #expect(terms(.init(\.chartSelectionSortValue), chartKeys: [ExactText(rows[2].id)]) == ["c", "b", "a"])
-        #expect(terms(.init(\.chartSelectionSortValue, order: .reverse), chartKeys: [ExactText(rows[0].id)]) == ["a", "c", "b"])
+        #expect(terms(.init(\.chartSelectionSortValue), inChart: [rows[2].id]) == ["c", "b", "a"])
+        #expect(terms(.init(\.chartSelectionSortValue, order: .reverse), inChart: [rows[0].id]) == ["a", "c", "b"])
     }
 
     @Test

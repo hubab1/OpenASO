@@ -4,29 +4,16 @@ import SwiftUI
 struct RatingsReviewsView: View {
     @Environment(AppServices.self) private var services
 
-    let appStoreID: Int64
-    let storefront: StorefrontFilter
+    let list: ReviewListModel
+    let filter: ReviewFilter
     let appStoreConnectStatus: RatingsAppStoreConnectStatus
+    /// False when the row at the top of the page has the filters.
+    let showsFilters: Bool
 
-    @State private var list: ReviewListModel
-    @State private var timeFrame = ReviewTimeFrame.all
-    @State private var ratingFilter = ReviewRatingFilter.all
     @State private var translations: [AppStoreReviewValue.ID: ReviewTranslationState] = [:]
     @State private var replyDraft: ReviewReplyDraft?
     @State private var replyErrorMessage: String?
     @State private var isSendingReply = false
-
-    init(
-        appStoreID: Int64,
-        storefront: StorefrontFilter,
-        appStoreConnectStatus: RatingsAppStoreConnectStatus,
-        modelStore: BackgroundModelStore?
-    ) {
-        self.appStoreID = appStoreID
-        self.storefront = storefront
-        self.appStoreConnectStatus = appStoreConnectStatus
-        _list = State(initialValue: ReviewListModel(modelStore: modelStore))
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -34,43 +21,14 @@ struct RatingsReviewsView: View {
                 .padding(.top, 14)
                 .padding(.horizontal, 18)
 
-            HStack(spacing: 10) {
-                Text("Time Period")
-                    .font(.callout.weight(.semibold))
-
-                Picker("Time Period", selection: $timeFrame) {
-                    ForEach(ReviewTimeFrame.allCases) { option in
-                        Text(option.title)
-                            .tag(option)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 150)
-
-                Text("Rating")
-                    .font(.callout.weight(.semibold))
-
-                Picker("Rating", selection: $ratingFilter) {
-                    ForEach(ReviewRatingFilter.allCases) { option in
-                        Text(option.title)
-                            .tag(option)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 130)
-
-                Spacer()
-
-                ReviewCountLabel(list: list)
+            if showsFilters {
+                ReviewFilterBar(list: list)
+                    .padding(.horizontal, 18)
             }
-            .padding(.top, 14)
-            .padding(.horizontal, 18)
 
             ReviewList(
                 list: list,
-                emptyState: timeFrame == .all && ratingFilter == .all ? .noReviews : .noMatchingReviews,
+                emptyState: filter.isLimited ? .noMatchingReviews : .noReviews,
                 canReply: appStoreConnectStatus.usesAppStoreConnectReviews,
                 translations: translations,
                 translate: translate,
@@ -80,13 +38,7 @@ struct RatingsReviewsView: View {
                 }
             )
         }
-        .followDatabase(ReviewFilter(
-            appStoreID: appStoreID,
-            storefrontCode: storefront.storefrontCode,
-            timeFrame: timeFrame,
-            rating: ratingFilter,
-            source: appStoreConnectStatus.usesAppStoreConnectReviews ? .appStoreConnect : nil
-        )) { filter in
+        .followDatabase(filter) { filter in
             await list.show(filter)
         }
         .sheet(item: $replyDraft) { draft in
@@ -148,16 +100,6 @@ struct RatingsReviewsView: View {
 enum ReviewTranslationState: Equatable {
     case running
     case failed(String)
-}
-
-private struct ReviewCountLabel: View {
-    let list: ReviewListModel
-
-    var body: some View {
-        Text("\(list.reviews.count.formatted())/\(list.totalCount.formatted()) Reviews")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-    }
 }
 
 private struct ReviewList: View {
@@ -321,11 +263,12 @@ private struct RatingsReviewsPreview: View {
 
     var body: some View {
         RatingsReviewsView(
-            appStoreID: 6448311069,
-            storefront: .all,
+            list: ReviewListModel(modelStore: services.backgroundModelStore),
+            filter: ReviewFilter(appStoreID: 6448311069),
             appStoreConnectStatus: .owned,
-            modelStore: services.backgroundModelStore
+            showsFilters: true
         )
+        .environment(AppDetailOptions())
         .modelContainer(previewContainer.modelContainer)
         .environment(services)
         .frame(width: 760, height: 640)

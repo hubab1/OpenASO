@@ -11,6 +11,8 @@ struct KeywordRankingChartSeries: Identifiable, Equatable {
     let keyword: String
     let contextLabel: String?
     let platform: AppPlatform
+    /// Decides the colour of the line.
+    let place: Int
     let points: [Point]
 
     init(
@@ -18,13 +20,35 @@ struct KeywordRankingChartSeries: Identifiable, Equatable {
         keyword: String,
         contextLabel: String? = nil,
         platform: AppPlatform = .iphone,
+        place: Int = 0,
         points: [Point]
     ) {
         self.id = id ?? keyword
         self.keyword = keyword
         self.contextLabel = contextLabel
         self.platform = platform
+        self.place = place
         self.points = points
+    }
+}
+
+extension KeywordRankingChartSeries {
+    /// Searches without a rank keep the last known one. Nil without any rank.
+    init?(_ row: KeywordWorkspaceRow, place: Int) {
+        var lastRank: Int?
+        let points = row.trendSnapshots.compactMap { search in
+            lastRank = search.rank ?? lastRank
+            return lastRank.map { Point(date: search.searchedAt, rank: $0) }
+        }
+        guard !points.isEmpty else { return nil }
+        self.init(
+            id: row.id,
+            keyword: row.track.term,
+            contextLabel: row.storefront?.flagEmoji ?? row.track.storefront.uppercased(),
+            platform: row.track.platform,
+            place: place,
+            points: points
+        )
     }
 }
 
@@ -38,6 +62,8 @@ struct KeywordRankingChart: Equatable {
         let contextLabel: String?
         /// Nil when all lines belong to the same platform.
         let platform: AppPlatform?
+        /// Decides the colour.
+        let place: Int
         /// One rank for each day with data, and one for today.
         let points: [KeywordRankingChartSeries.Point]
     }
@@ -63,6 +89,7 @@ struct KeywordRankingChart: Equatable {
                 keyword: keyword.keyword,
                 contextLabel: keyword.contextLabel,
                 platform: showsPlatform ? keyword.platform : nil,
+                place: keyword.place,
                 points: Self.dailyPoints(keyword.points, days: days)
             )
         }
@@ -155,8 +182,8 @@ struct KeywordRankingChart: Equatable {
         return result
     }
 
-    static func color(ofLine index: Int) -> Color {
-        palette[index % palette.count]
+    static func color(ofPlace place: Int) -> Color {
+        palette[place % palette.count]
     }
 
     private static let palette: [Color] = [
@@ -217,35 +244,6 @@ extension KeywordRankingChartView {
     init(series: [KeywordRankingChartSeries]) {
         self.init(chart: KeywordRankingChart(series: series))
     }
-
-    init(insightSeries: [KeywordInsightSeries]) {
-        self.init(
-            series: insightSeries.map { keywordSeries in
-                var lastRank: Int?
-                let points = keywordSeries.points
-                    .sorted { $0.date < $1.date }
-                    .compactMap { point -> KeywordRankingChartSeries.Point? in
-                        if let rank = point.rank {
-                            lastRank = rank
-                        }
-
-                        guard let lastRank else {
-                            return nil
-                        }
-
-                        return KeywordRankingChartSeries.Point(date: point.date, rank: lastRank)
-                    }
-
-                return KeywordRankingChartSeries(
-                    id: keywordSeries.queryKey,
-                    keyword: keywordSeries.keyword,
-                    contextLabel: keywordSeries.storefront.uppercased(),
-                    platform: keywordSeries.platform,
-                    points: points
-                )
-            }
-        )
-    }
 }
 
 private struct KeywordRankingChartPlot: View, Equatable {
@@ -278,8 +276,8 @@ private struct KeywordRankingChartPlot: View, Equatable {
             }
 
             context.clip(to: shape)
-            for (index, line) in chart.lines.enumerated() {
-                draw(line, color: KeywordRankingChart.color(ofLine: index), context, plot: plot)
+            for line in chart.lines {
+                draw(line, color: KeywordRankingChart.color(ofPlace: line.place), context, plot: plot)
             }
         }
         .padding(.vertical, -Self.overflow)
@@ -399,12 +397,11 @@ private struct KeywordRankingChartLegend: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 8) {
-                // Rows belong to a position and colour, not to a keyword, so
-                // another app's keywords reuse them.
+                // Rows belong to a position, not to a keyword, so another
+                // app's keywords reuse them.
                 ForEach(lines.indices, id: \.self) { index in
                     KeywordRankingChartLegendRow(
                         line: lines[index],
-                        index: index,
                         isFocused: lines[index].id == focusedLineID,
                         isDimmed: focusedLineID != nil && lines[index].id != focusedLineID
                     ) {
@@ -431,7 +428,6 @@ private struct KeywordRankingChartLegend: View {
 
 private struct KeywordRankingChartLegendRow: View {
     let line: KeywordRankingChart.Line
-    let index: Int
     let isFocused: Bool
     let isDimmed: Bool
     let action: () -> Void
@@ -442,7 +438,7 @@ private struct KeywordRankingChartLegendRow: View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Circle()
-                    .fill(KeywordRankingChart.color(ofLine: index))
+                    .fill(KeywordRankingChart.color(ofPlace: line.place))
                     .frame(width: 8, height: 8)
 
                 Text(line.keyword)
@@ -489,7 +485,7 @@ private struct KeywordRankingChartLegendRow: View {
     private var accessibilityText: String {
         var parts = [line.keyword, line.contextLabel, line.platform?.displayName].compactMap(\.self)
         if let rank = line.points.last?.rank { parts.append("rank \(rank)") }
-        return (parts + ["series \(index + 1)"]).joined(separator: ", ")
+        return parts.joined(separator: ", ")
     }
 }
 

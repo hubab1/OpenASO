@@ -65,6 +65,7 @@ extension View {
         allowsIconNetworkFetches: Bool = false
     ) -> some View {
         self
+            .environment(MainNavigation())
             .modelContainer(previewContainer.modelContainer)
             .previewAppDependencies(
                 httpClient: httpClient,

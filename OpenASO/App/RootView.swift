@@ -3,45 +3,33 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppServices.self) private var services
 
-    @State private var selectedApp: TrackedApp?
-    @State private var isPresentingKeywordResearch = false
-    @State private var isPresentingAppleAds = false
+    @State private var navigation = MainNavigation()
+    @State private var undoOffer = UndoOffer()
     @State private var keywordResearchDetailModelCache =
         KeywordResearchProjectDetailModelCache()
 
     var body: some View {
         NavigationSplitView {
-            RootSidebarView(selectedApp: appSelection)
+            RootSidebarView()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320)
         } detail: {
-            RootDetailView(selectedApp: selectedApp)
+            Group {
+                switch navigation.page {
+                case .app:
+                    RootDetailView(selectedApp: navigation.selectedApp)
+                case .keywordResearch:
+                    KeywordResearchWorkspaceLauncher(
+                        detailModelCache: keywordResearchDetailModelCache
+                    )
+                case .appleAds:
+                    AppleAdsPlatformWorkspaceView()
+                }
+            }
+            .undoBar(undoOffer)
         }
         .navigationTitle("OpenASO")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    isPresentingAppleAds = true
-                } label: {
-                    Label("Apple Ads", systemImage: "megaphone")
-                }
-                .help("Open the Apple Ads Platform API workspace")
-
-                Button {
-                    isPresentingKeywordResearch = true
-                } label: {
-                    Label("Keyword Research", systemImage: "magnifyingglass")
-                }
-                .help("Open the pre-live keyword research workspace")
-            }
-        }
-        .sheet(isPresented: $isPresentingKeywordResearch) {
-            KeywordResearchWorkspaceLauncher(
-                detailModelCache: keywordResearchDetailModelCache
-            )
-        }
-        .sheet(isPresented: $isPresentingAppleAds) {
-            AppleAdsPlatformWorkspaceView()
-        }
+        .environment(navigation)
+        .environment(undoOffer)
         .task {
             guard !Self.isRunningUnderTests else {
                 return
@@ -57,17 +45,6 @@ struct RootView: View {
             }
             await services.dailyRefreshScheduler?.run()
         }
-    }
-
-    private var appSelection: Binding<TrackedApp?> {
-        Binding(
-            get: { selectedApp },
-            set: { app in
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { selectedApp = app }
-            }
-        )
     }
 
     private static var isRunningUnderTests: Bool {
@@ -87,7 +64,7 @@ private struct RootDetailView: View {
             } else {
                 ContentUnavailableView(
                     label: {
-                        Label("Select an App", systemImage: "magnifyingglass")
+                        Label("Select an App", systemImage: "app.dashed")
                     },
                     description: {
                         Text("Choose an app from the sidebar or add a new one to start rank tracking.")

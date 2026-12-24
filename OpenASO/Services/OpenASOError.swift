@@ -61,3 +61,18 @@ enum OpenASOError: LocalizedError, Equatable, Sendable {
         return .providerUnavailable(error.localizedDescription)
     }
 }
+
+/// What went wrong in one plain sentence, and the technical text behind it.
+struct ErrorText: Equatable, Sendable {
+    let message: String
+    let details: String?
+
+    init(_ message: String, details: String? = nil) {
+        self.message = message
+        self.details = details
+    }
+
+    init(_ error: any Error) {
+        self.init(OpenASOError.map(error).localizedDescription)
+    }
+}

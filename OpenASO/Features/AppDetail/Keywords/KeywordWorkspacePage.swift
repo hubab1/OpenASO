@@ -6,7 +6,7 @@ struct KeywordWorkspaceOptions: Equatable {
     var searchText = ""
     var state = KeywordWorkspaceState()
     /// The keywords in the chart. Nil stands for the ten best ones.
-    var chartKeys: Set<ExactText>?
+    var chartSelection: KeywordChartSelection?
     var sortOrder = [KeyPathComparator(\KeywordTablePresentationRow.positionSortValue)]
 
     fileprivate var filters: KeywordWorkspaceProjection.Filters {
@@ -21,35 +21,7 @@ struct KeywordWorkspaceOptions: Equatable {
     }
 }
 
-struct KeywordTablePresentationRow: Identifiable, Equatable {
-    let row: KeywordWorkspaceRow
-    var isSelectedForChart = false
-
-    var id: String { row.id }
-    var keywordSortValue: String { row.keywordSortValue }
-    var lastUpdatedSortValue: Date { row.lastUpdatedSortValue }
-    var storefrontSortValue: String { row.storefrontSortValue }
-    var platformSortValue: Int { row.track.platform.tableSortValue }
-    var popularitySortValue: Int { row.popularitySortValue }
-    var positionSortValue: Int { row.positionSortValue }
-    var trendSortValue: Int { row.trendSortValue }
-    var chartSelectionSortValue: Int { isSelectedForChart ? 0 : 1 }
-}
-
-private extension AppPlatform {
-    var tableSortValue: Int {
-        switch self {
-        case .iphone:
-            return 0
-        case .ipad:
-            return 1
-        case .mac:
-            return 2
-        }
-    }
-}
-
-/// The keywords of one app with the searches of a date range as their trend.
+/// The keywords of one app with the checks of the chosen period.
 struct RangedKeywords {
     /// Best rank first.
     let rows: [KeywordWorkspaceRow]
@@ -82,7 +54,7 @@ struct KeywordWorkspacePage {
     let hasKeywords: Bool
     let rows: [KeywordTablePresentationRow]
     let showsPlatforms: Bool
-    let chartKeys: Set<ExactText>
+    let chartSelection: KeywordChartSelection
     let chart: KeywordRankingChart
     let summary: KeywordWorkspaceSummary
 
@@ -92,56 +64,29 @@ struct KeywordWorkspacePage {
             storefrontRows.filter { options.state.selectedPlatformFilter.matches($0.track.platform) },
             filters: options.filters
         )
-        let chartKeys = options.chartKeys ?? Self.bestKeywords(in: rows)
-        let series = rows.filter { chartKeys.contains(ExactText($0.id)) }.compactMap(KeywordRankingChartSeries.init)
+        let chartSelection = options.chartSelection ?? KeywordChartSelection(initialFor: rows)
+        let series = rows.compactMap { row in
+            chartSelection.place(of: row.id).flatMap { KeywordRankingChartSeries(row, place: $0) }
+        }
 
         hasKeywords = !storefrontRows.isEmpty
         showsPlatforms = Set(rows.map(\.track.platform)).count > 1
-        self.chartKeys = chartKeys
+        self.chartSelection = chartSelection
         chart = KeywordRankingChart(series: series, now: now)
         summary = KeywordWorkspaceSummary(rows: rows, charted: series)
 
         if options.sortOrder.contains(where: { $0.keyPath == \KeywordTablePresentationRow.chartSelectionSortValue }) {
             self.rows = rows
-                .map { KeywordTablePresentationRow(row: $0, isSelectedForChart: chartKeys.contains(ExactText($0.id))) }
+                .map { KeywordTablePresentationRow(row: $0, chartPlace: chartSelection.place(of: $0.id)) }
                 .sorted(using: options.sortOrder)
         } else {
             let ids = Set(rows.map { ExactText($0.id) })
             self.rows = keywords.tableRows.filter { ids.contains(ExactText($0.id)) }.map { row in
                 var row = row
-                row.isSelectedForChart = chartKeys.contains(ExactText(row.id))
+                row.chartPlace = chartSelection.place(of: row.id)
                 return row
             }
         }
-    }
-
-    /// The ten best ranked keywords. Equal ranks go by popularity and then
-    /// keep the order of `rows`, which is alphabetical.
-    private static func bestKeywords(in rows: [KeywordWorkspaceRow]) -> Set<ExactText> {
-        let candidates = rows.indices.filter { !rows[$0].trendPoints.isEmpty }.map { index in
-            (rank: rows[index].positionSortValue, popularity: rows[index].popularitySortValue, index: index)
-        }
-        let best = candidates.sorted { ($0.rank, $1.popularity, $0.index) < ($1.rank, $0.popularity, $1.index) }
-        return Set(best.prefix(10).map { ExactText(rows[$0.index].id) })
-    }
-}
-
-private extension KeywordRankingChartSeries {
-    /// Searches without a rank keep the last known one. Nil without any rank.
-    init?(_ row: KeywordWorkspaceRow) {
-        var lastRank: Int?
-        let points = row.trendSnapshots.compactMap { search in
-            lastRank = search.rank ?? lastRank
-            return lastRank.map { Point(date: search.searchedAt, rank: $0) }
-        }
-        guard !points.isEmpty else { return nil }
-        self.init(
-            id: row.id,
-            keyword: row.track.term,
-            contextLabel: row.storefront?.flagEmoji ?? row.track.storefront.uppercased(),
-            platform: row.track.platform,
-            points: points
-        )
     }
 }
 

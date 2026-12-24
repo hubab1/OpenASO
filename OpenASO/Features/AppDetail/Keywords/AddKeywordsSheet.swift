@@ -7,8 +7,9 @@ struct AddKeywordsSheet: View {
     let app: AppDetailRefreshAppSnapshot
     let workspace: KeywordWorkspaceModel
     let refresh: AppDetailRefreshModel
+    let didAdd: () -> Void
 
-    @State private var keywordInput = ""
+    @State private var keywordInput: String
     @State private var selectedPlatform: AppPlatform
     @State private var selectedStorefrontCodes: Set<String>
     @State private var errorMessage: String?
@@ -18,13 +19,17 @@ struct AddKeywordsSheet: View {
         app: AppDetailRefreshAppSnapshot,
         workspace: KeywordWorkspaceModel,
         refresh: AppDetailRefreshModel,
-        initialStorefront: StorefrontFilter = .all
+        initialKeywords: [String] = [],
+        initialStorefrontCode: String? = nil,
+        didAdd: @escaping () -> Void = {}
     ) {
         self.app = app
         self.workspace = workspace
         self.refresh = refresh
+        self.didAdd = didAdd
+        _keywordInput = State(initialValue: initialKeywords.joined(separator: "\n"))
         _selectedPlatform = State(initialValue: app.defaultPlatform)
-        _selectedStorefrontCodes = State(initialValue: [Self.storefrontCode(for: initialStorefront)])
+        _selectedStorefrontCodes = State(initialValue: [initialStorefrontCode ?? "us"])
     }
 
     var body: some View {
@@ -68,7 +73,7 @@ struct AddKeywordsSheet: View {
                 Text(errorMessage)
                     .foregroundStyle(.red)
             } else if isRefreshInProgress {
-                Text("A refresh is running. Add Tracks will queue this change in the background and close this sheet.")
+                Text("A refresh is running. The ranks of new keywords are checked after it.")
                     .foregroundStyle(.secondary)
             }
 
@@ -78,7 +83,7 @@ struct AddKeywordsSheet: View {
                     dismiss()
                 }
                 .disabled(isSubmitting)
-                Button(isRefreshInProgress ? "Queue Add Tracks" : "Add Tracks", action: addTracks)
+                Button("Add Keywords", action: addKeywords)
                     .disabled(isSubmitting)
                     .keyboardShortcut(.defaultAction)
             }
@@ -90,7 +95,7 @@ struct AddKeywordsSheet: View {
         .interactiveDismissDisabled(isSubmitting)
     }
 
-    private func addTracks() {
+    private func addKeywords() {
         guard !isSubmitting else { return }
         let keywords = parsedKeywords
         guard !keywords.isEmpty else {
@@ -105,17 +110,14 @@ struct AddKeywordsSheet: View {
         let request = KeywordAddRequest(
             app: app, keywords: keywords, storefrontCodes: selectedStorefrontCodes, platform: selectedPlatform
         )
-        guard !refresh.isBusy(services) else {
-            refresh.queue(request, services: services)
-            dismiss()
-            return
-        }
-
         isSubmitting = true
         errorMessage = nil
         Task {
             do {
-                if try await refresh.add(request, services: services) { return dismiss() }
+                if try await !refresh.add(request, services: services).isEmpty {
+                    didAdd()
+                    return dismiss()
+                }
                 errorMessage = "All of those keyword and country combinations already exist."
             } catch {
                 errorMessage = OpenASOError.map(error).localizedDescription
@@ -137,12 +139,6 @@ struct AddKeywordsSheet: View {
             let inserted = seen.insert(normalized).inserted
             return inserted
         }
-    }
-
-    private static func storefrontCode(for filter: StorefrontFilter) -> String {
-        guard case .storefront(let code, _) = filter else { return "us" }
-        let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized.isEmpty ? "us" : normalized
     }
 }
 
@@ -186,19 +182,6 @@ private struct AddKeywordsStorefrontRow: View {
                 Text(storefront.keywordCount.formatted())
                     .font(.body.monospacedDigit())
                     .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-private extension Set {
-    subscript(contains element: Element) -> Bool {
-        get { contains(element) }
-        set {
-            if newValue {
-                insert(element)
-            } else {
-                remove(element)
             }
         }
     }

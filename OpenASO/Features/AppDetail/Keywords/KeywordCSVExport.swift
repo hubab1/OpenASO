@@ -64,7 +64,7 @@ struct KeywordCSVExport: Sendable {
               MetricFilterRange.difficulty.matches(metrics?.difficultyScore, in: state.difficultyFilterRange)
         else { return [] }
 
-        let cutoff = state.selectedDateRange.cutoffDate ?? .distantPast
+        let cutoff = state.period.start() ?? .distantPast
         let ranks = Array(try fetchRanks(of: keyword, since: cutoff, in: modelContext).reversed())
         guard ranks.count > 1,
               let firstRank = ranks.first?.validRank,

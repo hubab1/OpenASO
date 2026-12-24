@@ -153,6 +153,10 @@ final class KeywordResearchProjectCopyModel {
         KeywordResearchPostCopyRefreshSummary
     > = .idle
 
+    /// The keywords to copy. Nil means all keywords of the project.
+    @ObservationIgnored let keywordIDs: Set<UUID>?
+    /// The tracked app that is selected first.
+    @ObservationIgnored let preferredAppStoreID: Int64?
     @ObservationIgnored private let pageSize: Int
     @ObservationIgnored private let dependencies: KeywordResearchProjectCopyDependencies
     @ObservationIgnored private var targetLoadGeneration = 0
@@ -162,11 +166,15 @@ final class KeywordResearchProjectCopyModel {
 
     init(
         project: KeywordResearchProjectSnapshot,
+        keywordIDs: Set<UUID>? = nil,
+        preferredAppStoreID: Int64? = nil,
         pageSize: Int = 50,
         dependencies: KeywordResearchProjectCopyDependencies
     ) {
         precondition(pageSize > 0)
         self.project = project
+        self.keywordIDs = keywordIDs
+        self.preferredAppStoreID = preferredAppStoreID
         self.pageSize = pageSize
         self.dependencies = dependencies
     }

@@ -5,6 +5,7 @@ import SwiftUI
 
 struct KeywordRankingListSheet: View {
     @Environment(AppServices.self) private var services
+    @Environment(\.modelContext) private var modelContext
 
     let keyword: String
     let storefrontCode: String
@@ -12,10 +13,7 @@ struct KeywordRankingListSheet: View {
     let searchedAt: Date?
     let resultCount: Int?
     let crawlKey: String?
-    let trackedAppStoreID: Int64
-    let modelContext: ModelContext
-    let appCatalogService: AppCatalogService
-    let appIconStore: AppIconStore
+    let trackedAppStoreID: Int64?
     private let fallbackItems: [KeywordRankingListItem]
 
     @State private var rankingModel = KeywordRankingListModel()
@@ -32,13 +30,7 @@ struct KeywordRankingListSheet: View {
         KeyPathComparator(\KeywordRankingCatalogRow.positionSortValue)
     ]
 
-    init(
-        row: KeywordWorkspaceRow,
-        trackedAppStoreID: Int64,
-        modelContext: ModelContext,
-        appCatalogService: AppCatalogService,
-        appIconStore: AppIconStore
-    ) {
+    init(row: KeywordWorkspaceRow, trackedAppStoreID: Int64) {
         self.keyword = row.track.term
         self.storefrontCode = row.track.storefront
         self.platform = row.track.platform
@@ -46,10 +38,26 @@ struct KeywordRankingListSheet: View {
         self.resultCount = row.latestSnapshot?.resultCount
         self.crawlKey = row.latestSnapshot?.id
         self.trackedAppStoreID = trackedAppStoreID
-        self.modelContext = modelContext
-        self.appCatalogService = appCatalogService
-        self.appIconStore = appIconStore
         self.fallbackItems = row.rankingApps.map(KeywordRankingListItem.init)
+    }
+
+    /// Shows the apps for a keyword that no app has to track.
+    init(
+        keyword: String,
+        storefrontCode: String,
+        platform: AppPlatform,
+        searchedAt: Date? = nil,
+        resultCount: Int? = nil,
+        crawlKey: String? = nil
+    ) {
+        self.keyword = keyword
+        self.storefrontCode = storefrontCode
+        self.platform = platform
+        self.searchedAt = searchedAt
+        self.resultCount = resultCount
+        self.crawlKey = crawlKey
+        self.trackedAppStoreID = nil
+        self.fallbackItems = []
     }
 
     private var sortedRows: [KeywordRankingCatalogRow] {
@@ -128,8 +136,8 @@ struct KeywordRankingListSheet: View {
                             platform: platform,
                             trackedAppStoreID: trackedAppStoreID,
                             modelContext: modelContext,
-                            appCatalogService: appCatalogService,
-                            appIconStore: appIconStore,
+                            appCatalogService: services.appCatalogService,
+                            appIconStore: services.appIconStore,
                             metadataProgressStore: services.appMetadataRefreshProgressStore,
                             priceResultsByAppStoreID: priceResultsByAppStoreID,
                             pricingIsLoading: pricingIsLoading,
@@ -161,8 +169,8 @@ struct KeywordRankingListSheet: View {
                                     storefrontCode: storefrontCode,
                                     trackedAppStoreID: trackedAppStoreID,
                                     modelContext: modelContext,
-                                    appCatalogService: appCatalogService,
-                                    appIconStore: appIconStore,
+                                    appCatalogService: services.appCatalogService,
+                                    appIconStore: services.appIconStore,
                                     reloadToken: services.appMetadataRefreshProgressStore
                                         .revision(for: row.appStoreID)
                                 )
@@ -410,32 +418,18 @@ struct KeywordRankingListSheet: View {
 
 #Preview("Ranking Sheet") {
     let previewContainer = OpenASOPreviewContainer(seed: KeywordRankingListPreviewFixtures.seed)
-    let services = AppServices.mocked(
-        httpClient: PreviewHTTPClient(),
-        modelContainer: previewContainer.modelContainer
-    )
     KeywordRankingListSheet(
         row: previewContainer.seedData.row,
-        trackedAppStoreID: previewContainer.seedData.trackedAppStoreID,
-        modelContext: previewContainer.modelContainer.mainContext,
-        appCatalogService: services.appCatalogService,
-        appIconStore: services.appIconStore
+        trackedAppStoreID: previewContainer.seedData.trackedAppStoreID
     )
     .openASOPreviewEnvironment(previewContainer, allowsIconNetworkFetches: true)
 }
 
 #Preview("Ranking Sheet - Empty") {
     let previewContainer = OpenASOPreviewContainer(seed: KeywordRankingListPreviewFixtures.seedEmptyRanking)
-    let services = AppServices.mocked(
-        httpClient: PreviewHTTPClient(),
-        modelContainer: previewContainer.modelContainer
-    )
     KeywordRankingListSheet(
         row: previewContainer.seedData.row,
-        trackedAppStoreID: previewContainer.seedData.trackedAppStoreID,
-        modelContext: previewContainer.modelContainer.mainContext,
-        appCatalogService: services.appCatalogService,
-        appIconStore: services.appIconStore
+        trackedAppStoreID: previewContainer.seedData.trackedAppStoreID
     )
     .openASOPreviewEnvironment(previewContainer)
 }
@@ -978,7 +972,7 @@ private struct KeywordRankingAppCell: View {
     let row: KeywordRankingCatalogRow
     let keyword: String
     let storefrontCode: String
-    let trackedAppStoreID: Int64
+    let trackedAppStoreID: Int64?
     let modelContext: ModelContext
     let appCatalogService: AppCatalogService
     let appIconStore: AppIconStore
@@ -1173,7 +1167,7 @@ private struct KeywordRankingScreenshotList: View {
     let storefrontCode: String
     let storefrontLanguageCode: String?
     let platform: AppPlatform
-    let trackedAppStoreID: Int64
+    let trackedAppStoreID: Int64?
     let modelContext: ModelContext
     let appCatalogService: AppCatalogService
     let appIconStore: AppIconStore
@@ -1258,7 +1252,7 @@ private struct KeywordRankingScreenshotRow: View {
     let storefrontCode: String
     let storefrontLanguageCode: String?
     let platform: AppPlatform
-    let trackedAppStoreID: Int64
+    let trackedAppStoreID: Int64?
     let modelContext: ModelContext
     let appCatalogService: AppCatalogService
     let appIconStore: AppIconStore

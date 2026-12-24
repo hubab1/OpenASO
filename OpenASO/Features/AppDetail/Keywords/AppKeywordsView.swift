@@ -5,8 +5,9 @@ import SwiftUI
 struct AppKeywordsView: View {
     @Environment(AppServices.self) private var services
     @CodableAppStorage("keywordRankingChartSelectionByApp", defaultValue: [:], store: .openASOShared)
-    private var chartSelections: [String: [String]]
+    private var chartPlaces: [String: [String]]
 
+    let app: AppDetailRefreshAppSnapshot
     let workspace: KeywordWorkspaceModel
     let table: KeywordTableState
     let storefront: StorefrontFilter
@@ -24,37 +25,37 @@ struct AppKeywordsView: View {
             storefront: storefront,
             searchText: searchText,
             state: state,
-            chartKeys: chartSelections[chartSelectionKey].map { Set($0.map(ExactText.init)) },
+            chartSelection: chartPlaces[chartSelectionKey].map(KeywordChartSelection.init),
             sortOrder: table.sortOrder
         ))
         let isReady = workspace.rows != nil && page.hasKeywords
 
-        ZStack {
-            VStack(spacing: 0) {
-                KeywordWorkspaceHeader(
-                    chart: page.chart,
-                    summary: page.summary,
-                    screenshotDownloadProgressStore: services.screenshotDownloadProgressStore
-                )
-                KeywordTableView(workspace: workspace, page: page, table: table) { keywordIDs in
-                    chartSelections[chartSelectionKey] = keywordIDs.sorted().map(\.value)
-                }
-            }
-            .frame(minHeight: 300)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .overlay {
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(.quaternary)
-            }
-            .accessibilityHidden(!isReady)
+        VStack(spacing: 0) {
+            KeywordFilterBar(workspace: workspace)
+            Divider()
 
-            if !isReady {
-                // It covers the page, which stays for the next app.
-                KeywordWorkspacePlaceholder(isLoaded: workspace.rows != nil, loadError: workspace.loadError) {
-                    services.keywordWorkspaces.show(workspace.appStoreID, in: windowID)
+            ZStack {
+                VStack(spacing: 0) {
+                    KeywordWorkspaceHeader(
+                        chart: page.chart,
+                        summary: page.summary,
+                        screenshotDownloadProgressStore: services.screenshotDownloadProgressStore
+                    )
+                    KeywordTableView(app: app, workspace: workspace, page: page, table: table) { chartSelection in
+                        chartPlaces[chartSelectionKey] = chartSelection.places.map(\.value)
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.background)
+                .frame(minHeight: 300)
+                .accessibilityHidden(!isReady)
+
+                if !isReady {
+                    // It covers the page, which stays for the next app.
+                    KeywordWorkspacePlaceholder(isLoaded: workspace.rows != nil, loadError: workspace.loadError) {
+                        services.keywordWorkspaces.show(workspace.appStoreID, in: windowID)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.background)
+                }
             }
         }
         .background(.background)

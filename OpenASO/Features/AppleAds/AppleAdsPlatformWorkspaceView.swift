@@ -160,7 +160,6 @@ final class AppleAdsPlatformWorkspaceModel {
 }
 
 struct AppleAdsPlatformWorkspaceView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(AppServices.self) private var services
 
     var body: some View {
@@ -170,11 +169,6 @@ struct AppleAdsPlatformWorkspaceView: View {
                 credentialStore: services.appleAdsCredentialStore
             )
         )
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") { dismiss() }
-            }
-        }
     }
 }
 
@@ -193,7 +187,6 @@ private struct AppleAdsPlatformWorkspaceContent: View {
                 pageContent
             }
             .navigationTitle("Apple Ads")
-            .frame(minWidth: 820, minHeight: 620)
             .task { await model.load() }
             .onChange(of: model.page) { _, _ in
                 Task { await model.pageDidChange() }
