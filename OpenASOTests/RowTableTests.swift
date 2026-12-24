@@ -22,6 +22,8 @@ struct RowTableTests {
         var hiddenColumns = HiddenColumns()
         var opened: [Int] = []
         var deleted: [Int] = []
+        var ticked: [Int] = []
+        var rowHeight: CGFloat = 20
         var hasThirdColumn = false
     }
 
@@ -39,7 +41,7 @@ struct RowTableTests {
                     + [RowTableColumn("Text", min: 50, ideal: 100)],
                 selection: allowsSelection ? $content.selection : nil,
                 sortOrder: $content.sortOrder,
-                rowHeight: 20,
+                rowHeight: content.rowHeight,
                 listID: content.listID,
                 cellState: content.hasThirdColumn,
                 perform: { (_: Never) in }
@@ -50,6 +52,7 @@ struct RowTableTests {
             }
             .onOpen { content.opened = $0.map(\.id) }
             .onDelete { content.deleted = $0.map(\.id) }
+            .onSpace { content.ticked = $0.map(\.id) }
             .copying { $0.map { "Row \($0.id)" }.joined(separator: "\n") }
             .headerMenu { $content.hiddenColumns.menuItems(for: ["Number", "Text"]) }
             .rowLabel { "Row \($0.id)" }
@@ -79,6 +82,11 @@ struct RowTableTests {
     /// How far the first row is below the lower edge of the header.
     private func offset(of table: NSTableView, in scrollView: NSScrollView) -> CGFloat {
         scrollView.contentView.bounds.minY + scrollView.contentView.contentInsets.top
+    }
+
+    /// How far a row is below the lower edge of the header.
+    private func distance(ofRow row: Int, in table: NSTableView, _ scrollView: NSScrollView) -> CGFloat {
+        table.rect(ofRow: row).minY - offset(of: table, in: scrollView)
     }
 
     @Test
@@ -195,6 +203,28 @@ struct RowTableTests {
     }
 
     @Test
+    func otherRowHeightsKeepTheSelectedRowInItsPlace() async throws {
+        let (table, scrollView) = try show()
+        content.selection = [40]
+        try await eventually { table.selectedRowIndexes == [40] }
+        table.scrollRowToVisible(45)
+        let distance = distance(ofRow: 40, in: table, scrollView)
+        #expect(distance > 0)
+
+        content.rowHeight = 50
+        try await eventually { table.rowHeight == 50 }
+        #expect(self.distance(ofRow: 40, in: table, scrollView) == distance)
+
+        // The first visible row stays when the selected one is out of sight.
+        content.rowHeight = 20
+        try await eventually { table.rowHeight == 20 }
+        table.scroll(NSPoint(x: 0, y: table.rect(ofRow: 70).minY - scrollView.contentView.contentInsets.top))
+        content.rowHeight = 50
+        try await eventually { table.rowHeight == 50 }
+        #expect(self.distance(ofRow: 70, in: table, scrollView) == 0)
+    }
+
+    @Test
     func keysAndMenuCommandsUseTheSelectedRows() async throws {
         let (table, _) = try show()
         let copy = NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
@@ -208,6 +238,8 @@ struct RowTableTests {
         #expect(content.opened == [3, 5])
         try table.keyDown(with: key("\u{7f}"))
         #expect(content.deleted == [3, 5])
+        try table.keyDown(with: key(" "))
+        #expect(content.ticked == [3, 5])
         #expect(table.validateUserInterfaceItem(copy))
     }
 

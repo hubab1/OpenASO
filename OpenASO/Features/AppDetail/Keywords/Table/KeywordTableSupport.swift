@@ -1,66 +1,6 @@
 import SwiftData
 import SwiftUI
 
-struct ScreenshotDownloadStatusView: View {
-    enum Placement {
-        case sidebar
-        case sheet
-    }
-
-    let progressStore: ScreenshotDownloadProgressStore
-    let placement: Placement
-
-    var body: some View {
-        if let download = progressStore.activeDownload {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 8) {
-                    if download.phase == .running {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: download.phase == .failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                            .foregroundStyle(download.phase == .failed ? .orange : .green)
-                    }
-
-                    Text(download.phase.title)
-                        .font(.caption.weight(.semibold))
-
-                    Spacer(minLength: 8)
-
-                    Text(download.summaryText)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-
-                ProgressView(value: download.progressValue, total: download.progressTotal)
-                    .controlSize(.small)
-
-                if let message = download.message?.nilIfEmptyForStatus {
-                    Text(message)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, placement == .sidebar ? 12 : 10)
-            .padding(.vertical, placement == .sidebar ? 10 : 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background, in: RoundedRectangle(cornerRadius: 7))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(.quaternary)
-            }
-        }
-    }
-}
-
-private extension String {
-    var nilIfEmptyForStatus: String? {
-        let trimmedValue = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedValue.isEmpty ? nil : trimmedValue
-    }
-}
-
 extension String {
     func highlightingMatches(of keyword: String) -> AttributedString {
         var attributed = AttributedString(self)

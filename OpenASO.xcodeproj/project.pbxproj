@@ -127,7 +127,6 @@
 		A19000000000000000000003 /* AppStoreWebRankingProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19000000000000000000013 /* AppStoreWebRankingProviderTests.swift */; };
 		E24000000000000000000001 /* SearchRanking/RankedAppPricingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E24000000000000000000011 /* SearchRanking/RankedAppPricingService.swift */; };
 		E24000000000000000000003 /* RankedAppPricingServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E24000000000000000000013 /* RankedAppPricingServiceTests.swift */; };
-		E24100000000000000000001 /* KeywordRankingPricingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E24100000000000000000011 /* KeywordRankingPricingViews.swift */; };
 		E25000000000000000000001 /* SearchRanking/VisibleProductPricingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25000000000000000000011 /* SearchRanking/VisibleProductPricingService.swift */; };
 		E25000000000000000000003 /* VisibleProductPricingServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25000000000000000000013 /* VisibleProductPricingServiceTests.swift */; };
 		A10000000000000000000002 /* OpenASOSchemaV1.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* OpenASOSchemaV1.swift */; };
@@ -251,7 +250,6 @@
 		A20000000000000000000003 /* KeywordRankingListSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* KeywordRankingListSheet.swift */; };
 		A20000000000000000000004 /* KeywordTableSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* KeywordTableSupport.swift */; };
 		A20000000000000000000005 /* KeywordTablePreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* KeywordTablePreviews.swift */; };
-		A20000000000000000000006 /* KeywordRankingResultRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* KeywordRankingResultRow.swift */; };
 		A20000000000000000000007 /* KeywordRankingHistorySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* KeywordRankingHistorySheet.swift */; };
 		A20000000000000000000008 /* KeywordRankingHistoryProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* KeywordRankingHistoryProjection.swift */; };
 		A2000000000000000000000A /* KeywordRankingHistoryChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001A /* KeywordRankingHistoryChartView.swift */; };
@@ -266,7 +264,6 @@
 		656916623F174FAE9A53E31F /* KeywordCSVImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61091A2565B4192B634FE68 /* KeywordCSVImport.swift */; };
 		BFFB10BD50BB4B35AA1173C9 /* KeywordCSVExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E24320C51DEE462B80B41A9D /* KeywordCSVExport.swift */; };
 		B70000000000000000000008 /* KeywordRankingListModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000018 /* KeywordRankingListModel.swift */; };
-		B70000000000000000000009 /* KeywordRankingListLoadStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000019 /* KeywordRankingListLoadStatusView.swift */; };
 		B7000000000000000000000A /* AddKeywordsStorefrontProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000001A /* AddKeywordsStorefrontProjectionTests.swift */; };
 		B71000000000000000000001 /* AddKeywordsQueryResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B71000000000000000000011 /* AddKeywordsQueryResolver.swift */; };
 		A93D2F3A25DB4BCABD1B9E18 /* AddKeywordsQueryResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B71000000000000000000011 /* AddKeywordsQueryResolver.swift */; };
@@ -314,7 +311,6 @@
 		C0DEC0DE0000000000000004 /* PinIconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000003 /* PinIconButton.swift */; };
 		C0DEC0DE0000000000000006 /* IconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000005 /* IconButton.swift */; };
 		C0DEC0DE0000000000000008 /* Tooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000007 /* Tooltip.swift */; };
-		C0DEC0DE000000000000000A /* TertiaryActionButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000009 /* TertiaryActionButton.swift */; };
 		C0DEC0DE0000000000000012 /* MCPServerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000011 /* MCPServerSheet.swift */; };
 		C0DEFACE0000000000000102 /* MCP/OpenASOMCPDTOs.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEFACE0000000000000101 /* MCP/OpenASOMCPDTOs.swift */; };
 		C0DEFACE0000000000000104 /* MCP/OpenASOMCPService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEFACE0000000000000103 /* MCP/OpenASOMCPService.swift */; };
@@ -438,16 +434,60 @@
 		7635C0F903F9E02AF5464946 /* AppRefreshProblem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DE6DA907CDC94D2B7DB9B22 /* AppRefreshProblem.swift */; };
 		8FBE3F72BD66E57C7038592A /* AppRefreshProblemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E03EB1C603E7B4E1C7F304EE /* AppRefreshProblemTests.swift */; };
 		B3AED1A13527A8416C85187A /* KeywordTablePresentationRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D9AF833812269F6C10D061 /* KeywordTablePresentationRow.swift */; };
+		785C44B766FB79F1DD54AA41 /* AppStoreScreenshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5243057F4657E51D70C7F7B9 /* AppStoreScreenshotStore.swift */; };
+		EBDBAB6C8116BE1F832A575A /* AppStoreScreenshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95CC1F10A542B7CC07EEEF20 /* AppStoreScreenshots.swift */; };
+		1DDB103562826B263F734483 /* CountryLanguageAnswer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D414A155F80A523DD2F1E4F0 /* CountryLanguageAnswer.swift */; };
+		61CFCB20D5526FAE3FF9960A /* KeywordRankingAppsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90D35A4EA0BA8D9B62416337 /* KeywordRankingAppsModel.swift */; };
+		8540A8ACDAD6EBD95DDBBE34 /* KeywordRankingCatalogRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8C10E5241A7BA112F24A00E /* KeywordRankingCatalogRow.swift */; };
+		CEBC1F5155CB9D02D67E053A /* KeywordRankingCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C15A1AA81230A5D0E90C68F /* KeywordRankingCell.swift */; };
+		B986B430210AA0B4093E1738 /* KeywordRankingCheckControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F9834B01EDE433CCB284BA8 /* KeywordRankingCheckControl.swift */; };
+		A88BA143B98AD807ABE2F759 /* KeywordRankingCheckService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 014F0D9070302790CFBE6C97 /* KeywordRankingCheckService.swift */; };
+		08A37394063F0D198E2C55DA /* KeywordRankingChecksModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0902BDA25370CD68C832D1EE /* KeywordRankingChecksModel.swift */; };
+		D795042F322ED6603214F3C4 /* KeywordRankingColumn.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA141713EBA18B64C680D9B7 /* KeywordRankingColumn.swift */; };
+		DB2E2C2B0C44A287C3F059E5 /* KeywordRankingEmptyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B78004DD2894064953A9C94 /* KeywordRankingEmptyState.swift */; };
+		8F8085AAD886FE7780817DFA /* KeywordRankingFooter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F38917ABFC358523D635C2 /* KeywordRankingFooter.swift */; };
+		B95BA706117A57DD1136564A /* KeywordRankingHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F924E4C1D080FBBD77F837A7 /* KeywordRankingHeader.swift */; };
+		6DB19BA73B76419A36CA7CE0 /* KeywordRankingInfoRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C6F7C8D79253DDE066C0E12 /* KeywordRankingInfoRefresh.swift */; };
+		B6E13CA658E812E35905F9CB /* KeywordRankingMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 246737A23B0022E34C2949BA /* KeywordRankingMessages.swift */; };
+		F71C0E31725458B0F749540C /* KeywordRankingPriceCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 850702AEC383ADD8709016FC /* KeywordRankingPriceCell.swift */; };
+		181981E3B172A5F4E685949F /* KeywordRankingPricingModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8571D4B31823902DCF3E3394 /* KeywordRankingPricingModel.swift */; };
+		EAFF1D7C45265FC8F91F8CA5 /* KeywordRankingRankText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1698264295098A8ABCA6BA26 /* KeywordRankingRankText.swift */; };
+		C1027024EA86246A8F3118ED /* KeywordRankingScreenshotDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E3B4B28ACCD1B29DEBCE0CB /* KeywordRankingScreenshotDownload.swift */; };
+		8D24525D456683FC246B05FB /* KeywordRankingScreenshotExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A591D008109B1342424A51E0 /* KeywordRankingScreenshotExport.swift */; };
+		30AE257E86399CFECFCFA138 /* KeywordRankingScreenshotPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE100EBF2832A5D9320CADE /* KeywordRankingScreenshotPreview.swift */; };
+		F1CD9E0EF19FE76266693AAD /* KeywordRankingScreenshotsCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAE4F7243BACB17BB30985E4 /* KeywordRankingScreenshotsCell.swift */; };
+		5BAEE48FD6E775D69A4A1F67 /* KeywordRankingSheetModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 479C31A1FAFB266E84D89AAA /* KeywordRankingSheetModel.swift */; };
+		A269A9A32A94457DE8F28FCC /* KeywordRankingTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04D43689AD16E13BBF82417F /* KeywordRankingTable.swift */; };
+		A772A0A8E79B562C2DB18DFD /* KeywordRankingTableRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD5084133121628F07574DFF /* KeywordRankingTableRow.swift */; };
+		75F2DD566FCC4ABF7AA2D2F1 /* NewRatings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EACBDDDA8682977581F5D75B /* NewRatings.swift */; };
+		F256DAF53228F9A56F232F02 /* RankedAppTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9051BADB4FC04894F24D2152 /* RankedAppTracker.swift */; };
+		0BEE4AC9650AEB6CA3979101 /* RankedKeyword.swift in Sources */ = {isa = PBXBuildFile; fileRef = 798E374637E35F9DC3F7E670 /* RankedKeyword.swift */; };
 		54FABFE398E6403CAB994FF5 /* PublicReviewFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF8E865B0095468481E3BC6C /* PublicReviewFeed.swift */; };
 		22576D206844A1764494978C /* AppStoreSearchPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBF5F45429FD38220BE0C1E /* AppStoreSearchPage.swift */; };
 		80E1652131D42E01B2FC3836 /* CountryNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B603DF44E7BA5CD3DF52BDA /* CountryNames.swift */; };
+		4EC95577F077A48284D9A212 /* ScreenshotDownloadSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD733E523B24632F16F94557 /* ScreenshotDownloadSummary.swift */; };
+		D1F15CF0C0F8B4B1C8475AD3 /* EnglishList.swift in Sources */ = {isa = PBXBuildFile; fileRef = D406F24FE00957928309B332 /* EnglishList.swift */; };
 		8E33BF0586975273233B7D6C /* KeywordFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E9643594110C0C2C205389A /* KeywordFile.swift */; };
 		762286C3325BCB8BC1630D35 /* TextFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 362B052964308EF2678D4E50 /* TextFile.swift */; };
+		2D83BAEB275026C9785ECE37 /* ScreenshotDownloadStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F1B216806DB9F47396A1E9 /* ScreenshotDownloadStatusView.swift */; };
 		7A3CA955D5C03F4E05B89587 /* AppStoreFirstAppsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D2600552AFA82315FA10B1A /* AppStoreFirstAppsTests.swift */; };
+		8DF615F4ED3B7CB2378D4DC5 /* AppStoreScreenshotStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 798ED18E824F7E9F0AA5EA70 /* AppStoreScreenshotStoreTests.swift */; };
+		14324977927B3E2A590A8A5B /* CountryLanguageAnswerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28E15159E84240EC488D4E6F /* CountryLanguageAnswerTests.swift */; };
 		1AD5A0C8F48A8DE6D2635F66 /* CountryNamesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77243615EFE88A7E0B89FC69 /* CountryNamesTests.swift */; };
 		70066B5CD26B864FF9673910 /* ExactAverageRatingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17F99FD79BCEB4A9E243D4D9 /* ExactAverageRatingTests.swift */; };
 		6D19EFDC4EA29FE5D9342F67 /* JoinedRankingStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF908E2C054F7B01495B8F80 /* JoinedRankingStorageTests.swift */; };
 		6EE2AF6E8D5D40E95B335A8F /* KeywordFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB33AC5C0824D1D3D71A69F6 /* KeywordFileTests.swift */; };
+		32FD26671058872C93250804 /* KeywordRankingAppsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4765A1F51142660C1BAE02 /* KeywordRankingAppsModelTests.swift */; };
+		F9B8F7F3B5F9E3EF37FAB92D /* KeywordRankingCheckServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836B8A33369749FB2080221B /* KeywordRankingCheckServiceTests.swift */; };
+		71A242D4D25DFCC63B2DFA14 /* KeywordRankingChecksModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1997C3154EF645CEC7A65AB7 /* KeywordRankingChecksModelTests.swift */; };
+		FF66E84EF1C1E98373AC471F /* KeywordRankingColumnTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E201F9B9CA1D596CCC38168E /* KeywordRankingColumnTests.swift */; };
+		E3BD20616A2B03999B9038C8 /* KeywordRankingInfoRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E97E8E070A57EC474710363 /* KeywordRankingInfoRefreshTests.swift */; };
+		569C379440B2846D797D9067 /* RankedAppTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FF59A8BDC164492E52861CA /* RankedAppTrackerTests.swift */; };
+		10BA19D6EAFC28B91B99B66C /* KeywordRankingScreenshotDownloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C07BF953FB58B9A12A0AAD3 /* KeywordRankingScreenshotDownloadTests.swift */; };
+		F2CA9B345B0ABA5A2873A63D /* KeywordRankingScreenshotPreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F873643A785E0BC6908B54C3 /* KeywordRankingScreenshotPreviewTests.swift */; };
+		88C7B22F0504E3437FE51A10 /* KeywordRankingTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E655AAB7107490C5323B3D1 /* KeywordRankingTestSupport.swift */; };
+		E5211ACEB0006D78D1FDD500 /* KeywordRankingTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D6C0DEA0F7BEC9A107E850A /* KeywordRankingTextTests.swift */; };
+		1B661D272671097C8D0497F6 /* NewRatingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D94AC19A42AB3C50E6426236 /* NewRatingsTests.swift */; };
 		83471AD482FB090F02FAED47 /* OpenASOErrorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4857E2D5C28772E23E58F84 /* OpenASOErrorTests.swift */; };
 		304D4071930A98584147FF13 /* PublicReviewFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */; };
 		AD8EF91489A447F618098624 /* RankChangeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E28A99F97B4755362AFD3B7 /* RankChangeTests.swift */; };
@@ -556,7 +596,6 @@
 		A19000000000000000000012 /* SearchRanking/PrimaryFallbackSearchRankingProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchRanking/PrimaryFallbackSearchRankingProvider.swift; sourceTree = "<group>"; };
 		E24000000000000000000011 /* SearchRanking/RankedAppPricingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchRanking/RankedAppPricingService.swift; sourceTree = "<group>"; };
 		E24000000000000000000013 /* RankedAppPricingServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankedAppPricingServiceTests.swift; sourceTree = "<group>"; };
-		E24100000000000000000011 /* KeywordRankingPricingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingPricingViews.swift; sourceTree = "<group>"; };
 		E25000000000000000000011 /* SearchRanking/VisibleProductPricingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchRanking/VisibleProductPricingService.swift; sourceTree = "<group>"; };
 		E25000000000000000000013 /* VisibleProductPricingServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisibleProductPricingServiceTests.swift; sourceTree = "<group>"; };
 		A19000000000000000000013 /* AppStoreWebRankingProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreWebRankingProviderTests.swift; sourceTree = "<group>"; };
@@ -662,7 +701,6 @@
 		A20000000000000000000013 /* KeywordRankingListSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingListSheet.swift; sourceTree = "<group>"; };
 		A20000000000000000000014 /* KeywordTableSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordTableSupport.swift; sourceTree = "<group>"; };
 		A20000000000000000000015 /* KeywordTablePreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordTablePreviews.swift; sourceTree = "<group>"; };
-		A20000000000000000000016 /* KeywordRankingResultRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingResultRow.swift; sourceTree = "<group>"; };
 		A20000000000000000000017 /* KeywordRankingHistorySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHistorySheet.swift; sourceTree = "<group>"; };
 		A20000000000000000000018 /* KeywordRankingHistoryProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHistoryProjection.swift; sourceTree = "<group>"; };
 		A2000000000000000000001A /* KeywordRankingHistoryChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHistoryChartView.swift; sourceTree = "<group>"; };
@@ -677,7 +715,6 @@
 		A61091A2565B4192B634FE68 /* KeywordCSVImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordCSVImport.swift; sourceTree = "<group>"; };
 		E24320C51DEE462B80B41A9D /* KeywordCSVExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordCSVExport.swift; sourceTree = "<group>"; };
 		B70000000000000000000018 /* KeywordRankingListModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingListModel.swift; sourceTree = "<group>"; };
-		B70000000000000000000019 /* KeywordRankingListLoadStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingListLoadStatusView.swift; sourceTree = "<group>"; };
 		B7000000000000000000001A /* AddKeywordsStorefrontProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddKeywordsStorefrontProjectionTests.swift; sourceTree = "<group>"; };
 		B71000000000000000000011 /* AddKeywordsQueryResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddKeywordsQueryResolver.swift; sourceTree = "<group>"; };
 		B7100000000000000000001A /* AddKeywordsQueryResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddKeywordsQueryResolverTests.swift; sourceTree = "<group>"; };
@@ -731,7 +768,6 @@
 		C0DEC0DE0000000000000003 /* PinIconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinIconButton.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000005 /* IconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconButton.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000007 /* Tooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tooltip.swift; sourceTree = "<group>"; };
-		C0DEC0DE0000000000000009 /* TertiaryActionButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TertiaryActionButton.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000011 /* MCPServerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServerSheet.swift; sourceTree = "<group>"; };
 		C0DEFACE0000000000000101 /* MCP/OpenASOMCPDTOs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCP/OpenASOMCPDTOs.swift; sourceTree = "<group>"; };
 		C0DEFACE0000000000000103 /* MCP/OpenASOMCPService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCP/OpenASOMCPService.swift; sourceTree = "<group>"; };
@@ -809,16 +845,60 @@
 		7DE6DA907CDC94D2B7DB9B22 /* AppRefreshProblem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRefreshProblem.swift; sourceTree = "<group>"; };
 		E03EB1C603E7B4E1C7F304EE /* AppRefreshProblemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRefreshProblemTests.swift; sourceTree = "<group>"; };
 		A8D9AF833812269F6C10D061 /* KeywordTablePresentationRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordTablePresentationRow.swift; sourceTree = "<group>"; };
+		5243057F4657E51D70C7F7B9 /* AppStoreScreenshotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreScreenshotStore.swift; sourceTree = "<group>"; };
+		95CC1F10A542B7CC07EEEF20 /* AppStoreScreenshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreScreenshots.swift; sourceTree = "<group>"; };
+		D414A155F80A523DD2F1E4F0 /* CountryLanguageAnswer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CountryLanguageAnswer.swift; sourceTree = "<group>"; };
+		90D35A4EA0BA8D9B62416337 /* KeywordRankingAppsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingAppsModel.swift; sourceTree = "<group>"; };
+		B8C10E5241A7BA112F24A00E /* KeywordRankingCatalogRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingCatalogRow.swift; sourceTree = "<group>"; };
+		5C15A1AA81230A5D0E90C68F /* KeywordRankingCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingCell.swift; sourceTree = "<group>"; };
+		9F9834B01EDE433CCB284BA8 /* KeywordRankingCheckControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingCheckControl.swift; sourceTree = "<group>"; };
+		014F0D9070302790CFBE6C97 /* KeywordRankingCheckService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingCheckService.swift; sourceTree = "<group>"; };
+		0902BDA25370CD68C832D1EE /* KeywordRankingChecksModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChecksModel.swift; sourceTree = "<group>"; };
+		FA141713EBA18B64C680D9B7 /* KeywordRankingColumn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingColumn.swift; sourceTree = "<group>"; };
+		7B78004DD2894064953A9C94 /* KeywordRankingEmptyState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingEmptyState.swift; sourceTree = "<group>"; };
+		45F38917ABFC358523D635C2 /* KeywordRankingFooter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingFooter.swift; sourceTree = "<group>"; };
+		F924E4C1D080FBBD77F837A7 /* KeywordRankingHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingHeader.swift; sourceTree = "<group>"; };
+		3C6F7C8D79253DDE066C0E12 /* KeywordRankingInfoRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingInfoRefresh.swift; sourceTree = "<group>"; };
+		246737A23B0022E34C2949BA /* KeywordRankingMessages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingMessages.swift; sourceTree = "<group>"; };
+		850702AEC383ADD8709016FC /* KeywordRankingPriceCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingPriceCell.swift; sourceTree = "<group>"; };
+		8571D4B31823902DCF3E3394 /* KeywordRankingPricingModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingPricingModel.swift; sourceTree = "<group>"; };
+		1698264295098A8ABCA6BA26 /* KeywordRankingRankText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingRankText.swift; sourceTree = "<group>"; };
+		0E3B4B28ACCD1B29DEBCE0CB /* KeywordRankingScreenshotDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingScreenshotDownload.swift; sourceTree = "<group>"; };
+		A591D008109B1342424A51E0 /* KeywordRankingScreenshotExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingScreenshotExport.swift; sourceTree = "<group>"; };
+		ACE100EBF2832A5D9320CADE /* KeywordRankingScreenshotPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingScreenshotPreview.swift; sourceTree = "<group>"; };
+		BAE4F7243BACB17BB30985E4 /* KeywordRankingScreenshotsCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingScreenshotsCell.swift; sourceTree = "<group>"; };
+		479C31A1FAFB266E84D89AAA /* KeywordRankingSheetModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingSheetModel.swift; sourceTree = "<group>"; };
+		04D43689AD16E13BBF82417F /* KeywordRankingTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingTable.swift; sourceTree = "<group>"; };
+		BD5084133121628F07574DFF /* KeywordRankingTableRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingTableRow.swift; sourceTree = "<group>"; };
+		EACBDDDA8682977581F5D75B /* NewRatings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewRatings.swift; sourceTree = "<group>"; };
+		9051BADB4FC04894F24D2152 /* RankedAppTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankedAppTracker.swift; sourceTree = "<group>"; };
+		798E374637E35F9DC3F7E670 /* RankedKeyword.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankedKeyword.swift; sourceTree = "<group>"; };
 		AF8E865B0095468481E3BC6C /* PublicReviewFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicReviewFeed.swift; sourceTree = "<group>"; };
 		BBBF5F45429FD38220BE0C1E /* AppStoreSearchPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreSearchPage.swift; sourceTree = "<group>"; };
 		5B603DF44E7BA5CD3DF52BDA /* CountryNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CountryNames.swift; sourceTree = "<group>"; };
+		BD733E523B24632F16F94557 /* ScreenshotDownloadSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotDownloadSummary.swift; sourceTree = "<group>"; };
+		D406F24FE00957928309B332 /* EnglishList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnglishList.swift; sourceTree = "<group>"; };
 		3E9643594110C0C2C205389A /* KeywordFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordFile.swift; sourceTree = "<group>"; };
 		362B052964308EF2678D4E50 /* TextFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextFile.swift; sourceTree = "<group>"; };
+		E0F1B216806DB9F47396A1E9 /* ScreenshotDownloadStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotDownloadStatusView.swift; sourceTree = "<group>"; };
 		6D2600552AFA82315FA10B1A /* AppStoreFirstAppsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreFirstAppsTests.swift; sourceTree = "<group>"; };
+		798ED18E824F7E9F0AA5EA70 /* AppStoreScreenshotStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreScreenshotStoreTests.swift; sourceTree = "<group>"; };
+		28E15159E84240EC488D4E6F /* CountryLanguageAnswerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CountryLanguageAnswerTests.swift; sourceTree = "<group>"; };
 		77243615EFE88A7E0B89FC69 /* CountryNamesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CountryNamesTests.swift; sourceTree = "<group>"; };
 		17F99FD79BCEB4A9E243D4D9 /* ExactAverageRatingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExactAverageRatingTests.swift; sourceTree = "<group>"; };
 		CF908E2C054F7B01495B8F80 /* JoinedRankingStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JoinedRankingStorageTests.swift; sourceTree = "<group>"; };
 		EB33AC5C0824D1D3D71A69F6 /* KeywordFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordFileTests.swift; sourceTree = "<group>"; };
+		DC4765A1F51142660C1BAE02 /* KeywordRankingAppsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingAppsModelTests.swift; sourceTree = "<group>"; };
+		836B8A33369749FB2080221B /* KeywordRankingCheckServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingCheckServiceTests.swift; sourceTree = "<group>"; };
+		1997C3154EF645CEC7A65AB7 /* KeywordRankingChecksModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingChecksModelTests.swift; sourceTree = "<group>"; };
+		E201F9B9CA1D596CCC38168E /* KeywordRankingColumnTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingColumnTests.swift; sourceTree = "<group>"; };
+		5E97E8E070A57EC474710363 /* KeywordRankingInfoRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingInfoRefreshTests.swift; sourceTree = "<group>"; };
+		6FF59A8BDC164492E52861CA /* RankedAppTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankedAppTrackerTests.swift; sourceTree = "<group>"; };
+		5C07BF953FB58B9A12A0AAD3 /* KeywordRankingScreenshotDownloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingScreenshotDownloadTests.swift; sourceTree = "<group>"; };
+		F873643A785E0BC6908B54C3 /* KeywordRankingScreenshotPreviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingScreenshotPreviewTests.swift; sourceTree = "<group>"; };
+		9E655AAB7107490C5323B3D1 /* KeywordRankingTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingTestSupport.swift; sourceTree = "<group>"; };
+		0D6C0DEA0F7BEC9A107E850A /* KeywordRankingTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordRankingTextTests.swift; sourceTree = "<group>"; };
+		D94AC19A42AB3C50E6426236 /* NewRatingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewRatingsTests.swift; sourceTree = "<group>"; };
 		E4857E2D5C28772E23E58F84 /* OpenASOErrorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenASOErrorTests.swift; sourceTree = "<group>"; };
 		1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicReviewFeedTests.swift; sourceTree = "<group>"; };
 		6E28A99F97B4755362AFD3B7 /* RankChangeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankChangeTests.swift; sourceTree = "<group>"; };
@@ -869,6 +949,8 @@
 				A60000000000000000000002 /* AIServiceTests.swift */,
 				A80000000000000000000004 /* AnalyticsServiceTests.swift */,
 				0CC1A541B8A64AB1A36B50E5 /* AppServicesDependencyTests.swift */,
+				798ED18E824F7E9F0AA5EA70 /* AppStoreScreenshotStoreTests.swift */,
+				28E15159E84240EC488D4E6F /* CountryLanguageAnswerTests.swift */,
 				77243615EFE88A7E0B89FC69 /* CountryNamesTests.swift */,
 				62DB14EA5A27688F01ED7BC8 /* Eventually.swift */,
 				17F99FD79BCEB4A9E243D4D9 /* ExactAverageRatingTests.swift */,
@@ -876,12 +958,23 @@
 				503A5FE66C2B312243EAF2AB /* KeywordChartSelectionTests.swift */,
 				EB33AC5C0824D1D3D71A69F6 /* KeywordFileTests.swift */,
 				BFEE034C20E7CA7651A9DF9A /* KeywordMovementTests.swift */,
+				DC4765A1F51142660C1BAE02 /* KeywordRankingAppsModelTests.swift */,
+				836B8A33369749FB2080221B /* KeywordRankingCheckServiceTests.swift */,
+				1997C3154EF645CEC7A65AB7 /* KeywordRankingChecksModelTests.swift */,
+				E201F9B9CA1D596CCC38168E /* KeywordRankingColumnTests.swift */,
+				5E97E8E070A57EC474710363 /* KeywordRankingInfoRefreshTests.swift */,
+				5C07BF953FB58B9A12A0AAD3 /* KeywordRankingScreenshotDownloadTests.swift */,
+				F873643A785E0BC6908B54C3 /* KeywordRankingScreenshotPreviewTests.swift */,
+				9E655AAB7107490C5323B3D1 /* KeywordRankingTestSupport.swift */,
+				0D6C0DEA0F7BEC9A107E850A /* KeywordRankingTextTests.swift */,
 				9E0DB4FF4AD3931F7D8BEE0C /* MissingLastComparatorTests.swift */,
+				D94AC19A42AB3C50E6426236 /* NewRatingsTests.swift */,
 				E4857E2D5C28772E23E58F84 /* OpenASOErrorTests.swift */,
 				D02000000000000000000003 /* PersistenceMigrationTests.swift */,
 				1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */,
 				6E28A99F97B4755362AFD3B7 /* RankChangeTests.swift */,
 				C245430D45212703DC8151B2 /* RankingSourceTests.swift */,
+				6FF59A8BDC164492E52861CA /* RankedAppTrackerTests.swift */,
 				D02000000000000000000007 /* ReleasedV1StoreFixture.swift */,
 				D77BC4C40000000000000011 /* ExactV4StoreFixtureTests.swift */,
 				D60000000000000000000019 /* RankingSchemaV6MigrationTests.swift */,
@@ -1136,6 +1229,31 @@
 			isa = PBXGroup;
 			children = (
 				CE702EE08584D1149D862509 /* AppPricesView.swift */,
+				95CC1F10A542B7CC07EEEF20 /* AppStoreScreenshots.swift */,
+				5243057F4657E51D70C7F7B9 /* AppStoreScreenshotStore.swift */,
+				D414A155F80A523DD2F1E4F0 /* CountryLanguageAnswer.swift */,
+				90D35A4EA0BA8D9B62416337 /* KeywordRankingAppsModel.swift */,
+				B8C10E5241A7BA112F24A00E /* KeywordRankingCatalogRow.swift */,
+				5C15A1AA81230A5D0E90C68F /* KeywordRankingCell.swift */,
+				9F9834B01EDE433CCB284BA8 /* KeywordRankingCheckControl.swift */,
+				014F0D9070302790CFBE6C97 /* KeywordRankingCheckService.swift */,
+				0902BDA25370CD68C832D1EE /* KeywordRankingChecksModel.swift */,
+				FA141713EBA18B64C680D9B7 /* KeywordRankingColumn.swift */,
+				7B78004DD2894064953A9C94 /* KeywordRankingEmptyState.swift */,
+				45F38917ABFC358523D635C2 /* KeywordRankingFooter.swift */,
+				F924E4C1D080FBBD77F837A7 /* KeywordRankingHeader.swift */,
+				3C6F7C8D79253DDE066C0E12 /* KeywordRankingInfoRefresh.swift */,
+				246737A23B0022E34C2949BA /* KeywordRankingMessages.swift */,
+				850702AEC383ADD8709016FC /* KeywordRankingPriceCell.swift */,
+				8571D4B31823902DCF3E3394 /* KeywordRankingPricingModel.swift */,
+				1698264295098A8ABCA6BA26 /* KeywordRankingRankText.swift */,
+				0E3B4B28ACCD1B29DEBCE0CB /* KeywordRankingScreenshotDownload.swift */,
+				A591D008109B1342424A51E0 /* KeywordRankingScreenshotExport.swift */,
+				ACE100EBF2832A5D9320CADE /* KeywordRankingScreenshotPreview.swift */,
+				BAE4F7243BACB17BB30985E4 /* KeywordRankingScreenshotsCell.swift */,
+				479C31A1FAFB266E84D89AAA /* KeywordRankingSheetModel.swift */,
+				04D43689AD16E13BBF82417F /* KeywordRankingTable.swift */,
+				BD5084133121628F07574DFF /* KeywordRankingTableRow.swift */,
 				7E564C613BC84E13B31CB08D /* KeywordTableView.swift */,
 				A20000000000000000000011 /* KeywordTableCells.swift */,
 				A20000000000000000000012 /* KeywordNotesSheet.swift */,
@@ -1143,14 +1261,14 @@
 				A2000000000000000000001A /* KeywordRankingHistoryChartView.swift */,
 				A20000000000000000000018 /* KeywordRankingHistoryProjection.swift */,
 				B70000000000000000000014 /* KeywordRankingListDataSource.swift */,
-				B70000000000000000000019 /* KeywordRankingListLoadStatusView.swift */,
 				B70000000000000000000013 /* KeywordRankingListLoader.swift */,
 				B70000000000000000000018 /* KeywordRankingListModel.swift */,
 				A20000000000000000000013 /* KeywordRankingListSheet.swift */,
-				E24100000000000000000011 /* KeywordRankingPricingViews.swift */,
-				A20000000000000000000016 /* KeywordRankingResultRow.swift */,
 				A20000000000000000000014 /* KeywordTableSupport.swift */,
 				A20000000000000000000015 /* KeywordTablePreviews.swift */,
+				EACBDDDA8682977581F5D75B /* NewRatings.swift */,
+				9051BADB4FC04894F24D2152 /* RankedAppTracker.swift */,
+				798E374637E35F9DC3F7E670 /* RankedKeyword.swift */,
 			);
 			path = Table;
 			sourceTree = "<group>";
@@ -1193,11 +1311,11 @@
 				AD683FE3F22694777A31C3CA /* PeriodPicker.swift */,
 				252BC756B454287463152F39 /* PopularityBar.swift */,
 				009DEAB60432819B3C3F2384 /* RowTable.swift */,
+				E0F1B216806DB9F47396A1E9 /* ScreenshotDownloadStatusView.swift */,
 				F5904B5EBC8D68B3F4533B44 /* SearchField.swift */,
 				1470DD77A077CC5EFCED09D5 /* SheetLayout.swift */,
 				02EA20DB8E597423217084F2 /* StatusStyle.swift */,
 				C0DEC0DE0000000000000007 /* Tooltip.swift */,
-				C0DEC0DE0000000000000009 /* TertiaryActionButton.swift */,
 				C0DEC0DE0000000000000005 /* IconButton.swift */,
 				C0DEC0DE0000000000000003 /* PinIconButton.swift */,
 				5AB127EBE754BCFAAE8DB822 /* UndoBar.swift */,
@@ -1299,6 +1417,7 @@
 				C5A400000000000000000002 /* CSVFormats.swift */,
 				04E8C4E18F1A4D519C0A1137 /* CodableAppStorage.swift */,
 				8F5421251A1ED3B392579FD5 /* DisplayText.swift */,
+				D406F24FE00957928309B332 /* EnglishList.swift */,
 				3E9643594110C0C2C205389A /* KeywordFile.swift */,
 				7A547BD7652C71AA5D170403 /* MissingLastComparator.swift */,
 				EBD08233EBE698896AB4FA66 /* Period.swift */,
@@ -1393,6 +1512,7 @@
 			isa = PBXGroup;
 			children = (
 				5B603DF44E7BA5CD3DF52BDA /* CountryNames.swift */,
+				BD733E523B24632F16F94557 /* ScreenshotDownloadSummary.swift */,
 			);
 			path = Storefront;
 			sourceTree = "<group>";
@@ -1552,11 +1672,42 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2D83BAEB275026C9785ECE37 /* ScreenshotDownloadStatusView.swift in Sources */,
 				762286C3325BCB8BC1630D35 /* TextFile.swift in Sources */,
 				8E33BF0586975273233B7D6C /* KeywordFile.swift in Sources */,
+				D1F15CF0C0F8B4B1C8475AD3 /* EnglishList.swift in Sources */,
+				4EC95577F077A48284D9A212 /* ScreenshotDownloadSummary.swift in Sources */,
 				80E1652131D42E01B2FC3836 /* CountryNames.swift in Sources */,
 				22576D206844A1764494978C /* AppStoreSearchPage.swift in Sources */,
 				54FABFE398E6403CAB994FF5 /* PublicReviewFeed.swift in Sources */,
+				0BEE4AC9650AEB6CA3979101 /* RankedKeyword.swift in Sources */,
+				F256DAF53228F9A56F232F02 /* RankedAppTracker.swift in Sources */,
+				75F2DD566FCC4ABF7AA2D2F1 /* NewRatings.swift in Sources */,
+				A772A0A8E79B562C2DB18DFD /* KeywordRankingTableRow.swift in Sources */,
+				A269A9A32A94457DE8F28FCC /* KeywordRankingTable.swift in Sources */,
+				5BAEE48FD6E775D69A4A1F67 /* KeywordRankingSheetModel.swift in Sources */,
+				F1CD9E0EF19FE76266693AAD /* KeywordRankingScreenshotsCell.swift in Sources */,
+				30AE257E86399CFECFCFA138 /* KeywordRankingScreenshotPreview.swift in Sources */,
+				8D24525D456683FC246B05FB /* KeywordRankingScreenshotExport.swift in Sources */,
+				C1027024EA86246A8F3118ED /* KeywordRankingScreenshotDownload.swift in Sources */,
+				EAFF1D7C45265FC8F91F8CA5 /* KeywordRankingRankText.swift in Sources */,
+				181981E3B172A5F4E685949F /* KeywordRankingPricingModel.swift in Sources */,
+				F71C0E31725458B0F749540C /* KeywordRankingPriceCell.swift in Sources */,
+				B6E13CA658E812E35905F9CB /* KeywordRankingMessages.swift in Sources */,
+				6DB19BA73B76419A36CA7CE0 /* KeywordRankingInfoRefresh.swift in Sources */,
+				B95BA706117A57DD1136564A /* KeywordRankingHeader.swift in Sources */,
+				8F8085AAD886FE7780817DFA /* KeywordRankingFooter.swift in Sources */,
+				DB2E2C2B0C44A287C3F059E5 /* KeywordRankingEmptyState.swift in Sources */,
+				D795042F322ED6603214F3C4 /* KeywordRankingColumn.swift in Sources */,
+				08A37394063F0D198E2C55DA /* KeywordRankingChecksModel.swift in Sources */,
+				A88BA143B98AD807ABE2F759 /* KeywordRankingCheckService.swift in Sources */,
+				B986B430210AA0B4093E1738 /* KeywordRankingCheckControl.swift in Sources */,
+				CEBC1F5155CB9D02D67E053A /* KeywordRankingCell.swift in Sources */,
+				8540A8ACDAD6EBD95DDBBE34 /* KeywordRankingCatalogRow.swift in Sources */,
+				61CFCB20D5526FAE3FF9960A /* KeywordRankingAppsModel.swift in Sources */,
+				1DDB103562826B263F734483 /* CountryLanguageAnswer.swift in Sources */,
+				EBDBAB6C8116BE1F832A575A /* AppStoreScreenshots.swift in Sources */,
+				785C44B766FB79F1DD54AA41 /* AppStoreScreenshotStore.swift in Sources */,
 				B3AED1A13527A8416C85187A /* KeywordTablePresentationRow.swift in Sources */,
 				7635C0F903F9E02AF5464946 /* AppRefreshProblem.swift in Sources */,
 				F3FA0875B14209E581B1E596 /* ReviewFilterBar.swift in Sources */,
@@ -1719,12 +1870,9 @@
 				A2000000000000000000000A /* KeywordRankingHistoryChartView.swift in Sources */,
 				A20000000000000000000008 /* KeywordRankingHistoryProjection.swift in Sources */,
 				B70000000000000000000004 /* KeywordRankingListDataSource.swift in Sources */,
-				B70000000000000000000009 /* KeywordRankingListLoadStatusView.swift in Sources */,
 				B70000000000000000000003 /* KeywordRankingListLoader.swift in Sources */,
 				B70000000000000000000008 /* KeywordRankingListModel.swift in Sources */,
 				A20000000000000000000003 /* KeywordRankingListSheet.swift in Sources */,
-				E24100000000000000000001 /* KeywordRankingPricingViews.swift in Sources */,
-				A20000000000000000000006 /* KeywordRankingResultRow.swift in Sources */,
 				A20000000000000000000004 /* KeywordTableSupport.swift in Sources */,
 				A20000000000000000000005 /* KeywordTablePreviews.swift in Sources */,
 				A0D71B4C0000000000000017 /* KeywordRankingChartView.swift in Sources */,
@@ -1739,7 +1887,6 @@
 				B70000000000000000000002 /* KeywordWorkspaceProjection.swift in Sources */,
 				C0DEC0DE0000000000000002 /* CustomSegmentedPicker.swift in Sources */,
 				C0DEC0DE0000000000000008 /* Tooltip.swift in Sources */,
-				C0DEC0DE000000000000000A /* TertiaryActionButton.swift in Sources */,
 				FEAE526BDAAC6C7B67A731ED /* OpenASOApp.swift in Sources */,
 				DA7A00000000000000000002 /* PersistentStoreRecoveryView.swift in Sources */,
 				A30000000000000000000003 /* Persistence/ModelContainerFactory.swift in Sources */,
@@ -1818,10 +1965,23 @@
 				AD8EF91489A447F618098624 /* RankChangeTests.swift in Sources */,
 				304D4071930A98584147FF13 /* PublicReviewFeedTests.swift in Sources */,
 				83471AD482FB090F02FAED47 /* OpenASOErrorTests.swift in Sources */,
+				1B661D272671097C8D0497F6 /* NewRatingsTests.swift in Sources */,
+				E5211ACEB0006D78D1FDD500 /* KeywordRankingTextTests.swift in Sources */,
+				88C7B22F0504E3437FE51A10 /* KeywordRankingTestSupport.swift in Sources */,
+				F2CA9B345B0ABA5A2873A63D /* KeywordRankingScreenshotPreviewTests.swift in Sources */,
+				10BA19D6EAFC28B91B99B66C /* KeywordRankingScreenshotDownloadTests.swift in Sources */,
+				E3BD20616A2B03999B9038C8 /* KeywordRankingInfoRefreshTests.swift in Sources */,
+				FF66E84EF1C1E98373AC471F /* KeywordRankingColumnTests.swift in Sources */,
+				71A242D4D25DFCC63B2DFA14 /* KeywordRankingChecksModelTests.swift in Sources */,
+				F9B8F7F3B5F9E3EF37FAB92D /* KeywordRankingCheckServiceTests.swift in Sources */,
+				32FD26671058872C93250804 /* KeywordRankingAppsModelTests.swift in Sources */,
 				6EE2AF6E8D5D40E95B335A8F /* KeywordFileTests.swift in Sources */,
 				6D19EFDC4EA29FE5D9342F67 /* JoinedRankingStorageTests.swift in Sources */,
 				70066B5CD26B864FF9673910 /* ExactAverageRatingTests.swift in Sources */,
 				1AD5A0C8F48A8DE6D2635F66 /* CountryNamesTests.swift in Sources */,
+				14324977927B3E2A590A8A5B /* CountryLanguageAnswerTests.swift in Sources */,
+				8DF615F4ED3B7CB2378D4DC5 /* AppStoreScreenshotStoreTests.swift in Sources */,
+				569C379440B2846D797D9067 /* RankedAppTrackerTests.swift in Sources */,
 				7A3CA955D5C03F4E05B89587 /* AppStoreFirstAppsTests.swift in Sources */,
 				8FBE3F72BD66E57C7038592A /* AppRefreshProblemTests.swift in Sources */,
 				908521EAFF565B6D86C297F6 /* KeywordMovementTests.swift in Sources */,

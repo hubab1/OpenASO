@@ -5,22 +5,24 @@ enum KeywordRankingListLoader {
     static let ratingSnapshotLimit = 31
 
     struct LoadID: Hashable, Sendable {
-        let crawlKey: String?
+        let crawlKey: String
+        /// A second check on the same day replaces the first one under the same key.
+        let checkedAt: Date
         let storefrontCode: String
         let includesScreenshots: Bool
     }
 
     struct Snapshot: Sendable {
+        let crawlKey: String
         let items: [KeywordRankingListItem]
         let rows: [KeywordRankingCatalogRow]
-        let storefrontLanguageCode: String?
-        let storefrontFlagEmoji: String?
+        /// The apps of the list that are in the sidebar.
+        let trackedAppStoreIDs: Set<Int64>
         let includesScreenshots: Bool
     }
 
     static func load(
-        crawlKey: String?,
-        fallbackItems: [KeywordRankingListItem],
+        crawlKey: String,
         storefrontCode: String,
         includesScreenshots: Bool,
         in modelContext: ModelContext,
@@ -29,7 +31,6 @@ enum KeywordRankingListLoader {
         try checkCancellation()
         let items = try rankingItems(
             crawlKey: crawlKey,
-            fallbackItems: fallbackItems,
             in: modelContext,
             checkCancellation: checkCancellation
         )
@@ -37,10 +38,10 @@ enum KeywordRankingListLoader {
 
         guard !items.isEmpty else {
             return Snapshot(
+                crawlKey: crawlKey,
                 items: [],
                 rows: [],
-                storefrontLanguageCode: nil,
-                storefrontFlagEmoji: nil,
+                trackedAppStoreIDs: [],
                 includesScreenshots: includesScreenshots
             )
         }
@@ -48,8 +49,8 @@ enum KeywordRankingListLoader {
         let normalizedStorefront = normalized(storefrontCode)
         let appStoreIDs = items.map(\.appStoreID)
         let appStoreIDSet = Set(appStoreIDs)
-        let storefront = try storefrontDisplay(
-            for: normalizedStorefront,
+        let countryLanguageCode = try countryLanguageCode(
+            of: normalizedStorefront,
             in: modelContext,
             checkCancellation: checkCancellation
         )
@@ -89,14 +90,17 @@ enum KeywordRankingListLoader {
             checkCancellation: checkCancellation
         )
         try checkCancellation()
-        let ratingSnapshotsByID = try ratingSnapshotsByID(
+        let ratingChecksByID = try ratingChecksByID(
             storefront: normalizedStorefront,
             appStoreIDs: appStoreIDs,
             in: modelContext,
             checkCancellation: checkCancellation
         )
         try checkCancellation()
+        let trackedAppStoreIDs = try trackedAppStoreIDs(among: appStoreIDs, in: modelContext)
+        try checkCancellation()
 
+        let ratingCalendar = RatingCalendar()
         let rows = items.map { item in
             KeywordRankingCatalogRow(
                 item: item,
@@ -104,30 +108,29 @@ enum KeywordRankingListLoader {
                 storefrontMetadata: storefrontMetadataByID[item.appStoreID],
                 usMetadata: usMetadataByID[item.appStoreID],
                 latestRating: latestRatingsByID[item.appStoreID],
-                ratingSnapshots: ratingSnapshotsByID[item.appStoreID] ?? []
+                newRatings: NewRatings(
+                    checks: ratingChecksByID[item.appStoreID] ?? [],
+                    calendar: ratingCalendar
+                ),
+                countryLanguageCode: countryLanguageCode
             )
         }
         try checkCancellation()
 
         return Snapshot(
+            crawlKey: crawlKey,
             items: items,
             rows: rows,
-            storefrontLanguageCode: storefront?.languageCode,
-            storefrontFlagEmoji: storefront?.flagEmoji,
+            trackedAppStoreIDs: trackedAppStoreIDs,
             includesScreenshots: includesScreenshots
         )
     }
 
     private static func rankingItems(
-        crawlKey: String?,
-        fallbackItems: [KeywordRankingListItem],
+        crawlKey: String,
         in modelContext: ModelContext,
         checkCancellation: () throws -> Void
     ) throws -> [KeywordRankingListItem] {
-        guard let crawlKey else {
-            return fallbackItems
-        }
-
         var descriptor = FetchDescriptor<RankingCrawlRecord>(
             predicate: #Predicate { crawl in
                 crawl.observationKey == crawlKey
@@ -140,11 +143,11 @@ enum KeywordRankingListLoader {
         return list.apps.map { KeywordRankingListItem(result: KeywordRankingAppSummary($0)) }
     }
 
-    private static func storefrontDisplay(
-        for storefront: String,
+    private static func countryLanguageCode(
+        of storefront: String,
         in modelContext: ModelContext,
         checkCancellation: () throws -> Void
-    ) throws -> StorefrontDisplayValue? {
+    ) throws -> String? {
         let targetStorefront = storefront
         let descriptor = FetchDescriptor<Storefront>(
             predicate: #Predicate { storefront in
@@ -153,7 +156,19 @@ enum KeywordRankingListLoader {
         )
         let storefronts = try modelContext.fetch(descriptor)
         try checkCancellation()
-        return storefronts.first.map(StorefrontDisplayValue.init)
+        return storefronts.first?.languageCode
+    }
+
+    private static func trackedAppStoreIDs(
+        among appStoreIDs: [Int64],
+        in modelContext: ModelContext
+    ) throws -> Set<Int64> {
+        let descriptor = FetchDescriptor<TrackedApp>(
+            predicate: #Predicate { app in
+                appStoreIDs.contains(app.appStoreID)
+            }
+        )
+        return Set(try modelContext.fetch(descriptor).map(\.appStoreID))
     }
 
     private static func storeAppsByID(
@@ -229,19 +244,20 @@ enum KeywordRankingListLoader {
         )
     }
 
-    static func ratingSnapshotsByID(
+    /// The newest rating checks of each app, the oldest of them first.
+    static func ratingChecksByID(
         storefront: String,
         appStoreIDs: [Int64],
         in modelContext: ModelContext,
         checkCancellation: () throws -> Void = { try Task.checkCancellation() }
-    ) throws -> [Int64: [RatingSnapshotDisplayValue]] {
+    ) throws -> [Int64: [NewRatings.Check]] {
         let targetStorefront = storefront
-        var snapshotsByID: [Int64: [RatingSnapshotDisplayValue]] = [:]
+        var checksByID: [Int64: [NewRatings.Check]] = [:]
         let uniqueAppStoreIDs = Array(Set(appStoreIDs)).sorted()
-        snapshotsByID.reserveCapacity(uniqueAppStoreIDs.count)
+        checksByID.reserveCapacity(uniqueAppStoreIDs.count)
 
         guard !uniqueAppStoreIDs.isEmpty else { return [:] }
-        let snapshots = try RatingHistoryStore.recent(
+        let records = try RatingHistoryStore.recent(
             appStoreIDs: uniqueAppStoreIDs, storefronts: [targetStorefront], limitPerApp: ratingSnapshotLimit,
             order: .ratingDate, requiresRatingCount: true, in: modelContext
         ).sorted {
@@ -249,21 +265,22 @@ enum KeywordRankingListLoader {
             if $0.ratingDate != $1.ratingDate { return $0.ratingDate > $1.ratingDate }
             return $0.observedAt > $1.observedAt
         }
-        for (index, snapshot) in snapshots.enumerated() {
-            if snapshotsByID[snapshot.appStoreID, default: []].count < ratingSnapshotLimit {
-                snapshotsByID[snapshot.appStoreID, default: []].append(
-                    RatingSnapshotDisplayValue(snapshot)
+        for (index, record) in records.enumerated() {
+            if let ratingCount = record.ratingCount,
+               checksByID[record.appStoreID, default: []].count < ratingSnapshotLimit {
+                checksByID[record.appStoreID, default: []].append(
+                    NewRatings.Check(day: record.ratingDate, ratingCount: ratingCount)
                 )
             }
             if index.isMultiple(of: 256) {
                 try checkCancellation()
             }
         }
-        for appStoreID in snapshotsByID.keys {
-            snapshotsByID[appStoreID]?.reverse()
+        for appStoreID in checksByID.keys {
+            checksByID[appStoreID]?.reverse()
         }
 
-        return snapshotsByID
+        return checksByID
     }
 
     private static func normalized(_ storefrontCode: String) -> String {

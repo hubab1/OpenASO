@@ -1,131 +1,83 @@
 import Foundation
 import Observation
 
-enum ScreenshotDownloadPhase: Sendable {
-    case running
-    case completed
-    case failed
-
-    var title: String {
-        switch self {
-        case .running:
-            return "Downloading screenshots"
-        case .completed:
-            return "Screenshot download complete"
-        case .failed:
-            return "Screenshot download failed"
-        }
+/// A download of App Store screenshots, as the sheet that started it and the sidebar show it.
+struct ScreenshotDownloadProgress: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case running(ScreenshotDownloadStep)
+        case finished(ScreenshotDownloadSummary)
     }
-}
 
-struct ScreenshotDownloadProgress: Identifiable, Sendable {
-    let id: UUID
+    /// Whose screenshots these are, such as "ai notetaker, United States".
     let title: String
-    let destinationURL: URL
-    let startedAt: Date
-    var phase: ScreenshotDownloadPhase
-    var completed: Int
-    var total: Int
-    var failureCount: Int
-    var completedAt: Date?
-    var message: String?
+    var phase: Phase
+}
 
-    var progressValue: Double {
-        Double(completed)
+enum ScreenshotDownloadStep: Equatable, Sendable {
+    case preparing
+    case loadingPage(appName: String, number: Int, total: Int)
+    case saving(Int, of: Int)
+
+    var text: String {
+        switch self {
+        case .preparing: "Looking for the screenshots"
+        case .loadingPage(let appName, let number, let total):
+            "Loading the App Store page of \(appName)" + (total > 1 ? " (\(number) of \(total))" : "")
+        case .saving(let count, let total): "\(count) of \(DisplayText.count(total, "screenshot")) saved"
+        }
     }
 
-    var progressTotal: Double {
-        Double(max(total, 1))
-    }
-
-    var summaryText: String {
-        if total <= 0 {
-            return phase == .running ? "Preparing" : "No screenshots"
-        }
-        if failureCount > 0 {
-            return "\(completed)/\(total), \(failureCount) failed"
-        }
-        return "\(completed)/\(total)"
+    /// Nil while nobody knows how much there is to do.
+    var fraction: Double? {
+        if case .saving(let count, let total) = self, total > 0 { Double(count) / Double(total) } else { nil }
     }
 }
 
+/// Runs one download of screenshots at a time. It goes on when the sheet closes that started it, and its result stays
+/// until a person closes it.
 @MainActor
 @Observable
 final class ScreenshotDownloadProgressStore {
+    typealias Operation = @MainActor (
+        _ report: @escaping @Sendable (ScreenshotDownloadStep) async -> Void
+    ) async -> ScreenshotDownloadSummary
+
     private(set) var activeDownload: ScreenshotDownloadProgress?
 
-    @ObservationIgnored
-    private var clearTask: Task<Void, Never>?
+    @ObservationIgnored private var operation: Operation?
+    @ObservationIgnored private var task: Task<Void, Never>?
 
     var isDownloading: Bool {
-        activeDownload?.phase == .running
+        if case .running = activeDownload?.phase { true } else { false }
     }
 
-    func begin(title: String, destinationURL: URL, total: Int) -> UUID {
-        clearTask?.cancel()
-        clearTask = nil
-
-        let id = UUID()
-        activeDownload = ScreenshotDownloadProgress(
-            id: id,
-            title: title,
-            destinationURL: destinationURL,
-            startedAt: .now,
-            phase: .running,
-            completed: 0,
-            total: max(0, total),
-            failureCount: 0,
-            completedAt: nil,
-            message: nil
-        )
-        return id
-    }
-
-    func update(id: UUID, completed: Int, total: Int, failureCount: Int) {
-        guard var download = activeDownload, download.id == id else { return }
-        download.completed = max(0, min(completed, max(0, total)))
-        download.total = max(0, total)
-        download.failureCount = max(0, failureCount)
-        activeDownload = download
-    }
-
-    func finish(id: UUID, downloadedCount: Int, failureCount: Int, skippedAppCount: Int) {
-        guard var download = activeDownload, download.id == id else { return }
-        download.phase = failureCount > 0 ? .failed : .completed
-        download.completed = download.total
-        download.failureCount = max(0, failureCount)
-        download.completedAt = .now
-
-        var messageParts = ["\(downloadedCount) downloaded"]
-        if skippedAppCount > 0 {
-            messageParts.append("\(skippedAppCount) apps had no screenshots")
+    func start(title: String, operation: @escaping Operation) {
+        guard !isDownloading else { return }
+        self.operation = operation
+        activeDownload = ScreenshotDownloadProgress(title: title, phase: .running(.preparing))
+        task = Task {
+            let summary = await operation { step in await self.show(step) }
+            activeDownload?.phase = .finished(summary)
         }
-        if failureCount > 0 {
-            messageParts.append("\(failureCount) failed")
-        }
-        download.message = messageParts.joined(separator: ", ")
-        activeDownload = download
-        scheduleClear(downloadID: id)
     }
 
-    func fail(id: UUID, message: String) {
-        guard var download = activeDownload, download.id == id else { return }
-        download.phase = .failed
-        download.completedAt = .now
-        download.message = message
-        activeDownload = download
-        scheduleClear(downloadID: id)
+    func stop() {
+        task?.cancel()
     }
 
-    private func scheduleClear(downloadID: UUID) {
-        clearTask?.cancel()
-        clearTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            await MainActor.run {
-                guard self?.activeDownload?.id == downloadID else { return }
-                self?.activeDownload = nil
-                self?.clearTask = nil
-            }
-        }
+    func tryAgain() {
+        guard let activeDownload, let operation else { return }
+        start(title: activeDownload.title, operation: operation)
+    }
+
+    func close() {
+        guard !isDownloading else { return }
+        activeDownload = nil
+        operation = nil
+    }
+
+    private func show(_ step: ScreenshotDownloadStep) {
+        guard isDownloading else { return }
+        activeDownload?.phase = .running(step)
     }
 }

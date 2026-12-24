@@ -7,13 +7,14 @@ final class KeywordRankingListModel {
         case idle
         case loading(previous: KeywordRankingListLoader.Snapshot?)
         case loaded(KeywordRankingListLoader.Snapshot)
-        case failed(message: String, previous: KeywordRankingListLoader.Snapshot?)
+        case failed(ErrorText, previous: KeywordRankingListLoader.Snapshot?)
     }
 
     struct RequestID: Hashable, Sendable {
         let loadID: KeywordRankingListLoader.LoadID
-        let retryToken: Int
-        let metadataRevisionSignature: String
+        let tryCount: Int
+        /// Grows when the App Store info of an app was refreshed.
+        let infoRefreshCount: UInt64
     }
 
     private(set) var state: State = .idle
@@ -30,9 +31,9 @@ final class KeywordRankingListModel {
         }
     }
 
-    var errorMessage: String? {
-        guard case let .failed(message, _) = state else { return nil }
-        return message
+    var error: ErrorText? {
+        guard case let .failed(error, _) = state else { return nil }
+        return error
     }
 
     var isLoading: Bool {
@@ -44,17 +45,8 @@ final class KeywordRankingListModel {
         snapshot?.includesScreenshots == true
     }
 
-    func metadataRevisionAppStoreIDs(
-        fallbackItems: [KeywordRankingListItem]
-    ) -> [Int64] {
-        let fallbackAppStoreIDs = fallbackItems.map(\.appStoreID)
-        let loadedAppStoreIDs = snapshot?.rows.map(\.appStoreID) ?? []
-        return Array(Set(fallbackAppStoreIDs + loadedAppStoreIDs)).sorted()
-    }
-
     func load(
         request: KeywordRankingListLoader.LoadID,
-        fallbackItems: [KeywordRankingListItem],
         using dataSource: KeywordRankingListDataSource
     ) async {
         guard !Task.isCancelled else { return }
@@ -67,7 +59,6 @@ final class KeywordRankingListModel {
         do {
             let snapshot = try await dataSource.load(
                 crawlKey: request.crawlKey,
-                fallbackItems: fallbackItems,
                 storefrontCode: request.storefrontCode,
                 includesScreenshots: request.includesScreenshots
             )
@@ -83,10 +74,8 @@ final class KeywordRankingListModel {
                 restore(previous)
                 return
             }
-            state = .failed(
-                message: OpenASOError.map(error).localizedDescription,
-                previous: previous
-            )
+            // The apps of another check would be wrong under the date of this one.
+            state = .failed(ErrorText(error), previous: previous?.crawlKey == request.crawlKey ? previous : nil)
         }
     }
 

@@ -529,6 +529,8 @@ private struct SidebarAppRow: View {
 }
 
 private struct SidebarFooter: View {
+    @Environment(AppServices.self) private var services
+
     let trackedApps: [TrackedApp]
     let addApp: () -> Void
     let openMCPServer: () -> Void
@@ -537,7 +539,7 @@ private struct SidebarFooter: View {
         VStack(spacing: 8) {
             SidebarMetadataRefreshActivityView(trackedApps: trackedApps)
             SidebarRefreshActivityView()
-            SidebarScreenshotActivityView()
+            ScreenshotDownloadStatusView(progressStore: services.screenshotDownloadProgressStore, placement: .sidebar)
 
             Button(action: addApp) {
                 HStack {
@@ -612,16 +614,6 @@ private struct SidebarRefreshActivityView: View {
                 pendingAppRefreshCount: services.refreshProgressStore.pendingAppRefreshCount,
                 pendingKeywordTrackCount: services.refreshProgressStore.pendingKeywordTrackCount
             )
-        }
-    }
-}
-
-private struct SidebarScreenshotActivityView: View {
-    @Environment(AppServices.self) private var services
-
-    var body: some View {
-        if let activeDownload = services.screenshotDownloadProgressStore.activeDownload {
-            SidebarScreenshotDownloadProgressView(download: activeDownload)
         }
     }
 }
@@ -1373,72 +1365,6 @@ private struct SidebarRefreshProgressRow: View {
         case .failed:
             return .orange
         }
-    }
-}
-
-private struct SidebarScreenshotDownloadProgressView: View {
-    let download: ScreenshotDownloadProgress
-
-    private var tint: Color {
-        switch download.phase {
-        case .running:
-            return .accentColor
-        case .completed:
-            return .green
-        case .failed:
-            return .orange
-        }
-    }
-
-    private var systemImage: String {
-        switch download.phase {
-        case .running:
-            return "arrow.down.circle"
-        case .completed:
-            return "checkmark.circle.fill"
-        case .failed:
-            return "exclamationmark.triangle.fill"
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(tint)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(download.phase.title)
-                        .font(.caption.weight(.semibold))
-                    Text(download.title)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-            }
-
-            ProgressView(value: download.progressValue, total: download.progressTotal)
-                .tint(tint)
-
-            Text(download.message ?? download.summaryText)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(tint.opacity(0.18))
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(download.phase.title), \(download.title), \(download.summaryText)")
     }
 }
 

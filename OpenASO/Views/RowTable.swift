@@ -79,6 +79,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     fileprivate let cells: (Row, @escaping (Action) -> Void) -> Cells
     fileprivate var open: (([Row]) -> Void)?
     fileprivate var delete: (([Row]) -> Void)?
+    fileprivate var space: (([Row]) -> Void)?
     fileprivate var copiedText: (([Row]) -> String)?
     fileprivate var headerMenu: (() -> [RowTableMenuItem])?
     fileprivate var rowLabel: ((Row) -> String)?
@@ -125,6 +126,13 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     func onDelete(_ delete: @escaping ([Row]) -> Void) -> Self {
         var table = self
         table.delete = delete
+        return table
+    }
+
+    /// What the space bar does with the selected rows, such as ticking them.
+    func onSpace(_ action: @escaping ([Row]) -> Void) -> Self {
+        var table = self
+        table.space = action
         return table
     }
 
@@ -257,7 +265,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                 fitColumns()
             }
             if oldContent.rowHeight != newContent.rowHeight {
-                tableView.rowHeight = newContent.rowHeight
+                changeRowHeight(to: newContent.rowHeight)
             }
             updateSortDescriptors()
             if oldContent.rows.count != newContent.rows.count {
@@ -289,9 +297,31 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             else { return }
             self.pendingScrollTarget = nil
             tableView.tile()
+            let rowsHeight = clipView.bounds.inset(by: clipView.contentInsets).height
+            scroll(toRow: index, below: (rowsHeight - tableView.rect(ofRow: index).height) / 2)
+        }
+
+        /// Keeps the selected row in its place, or else the first visible one.
+        private func changeRowHeight(to height: CGFloat) {
+            let clipView = tableView.enclosingScrollView?.contentView
+            let visibleArea = clipView.map { $0.bounds.inset(by: $0.contentInsets) } ?? .zero
+            let visibleRows = tableView.rows(in: visibleArea)
+            guard visibleRows.length > 0 else {
+                tableView.rowHeight = height
+                return
+            }
+            let row = tableView.selectedRowIndexes.first(where: visibleRows.contains) ?? visibleRows.location
+            let distance = tableView.rect(ofRow: row).minY - visibleArea.minY
+            tableView.rowHeight = height
+            tableView.tile()
+            scroll(toRow: row, below: max(0, min(distance, visibleArea.height - height)))
+        }
+
+        /// - Parameter distance: From the column titles to the row.
+        private func scroll(toRow row: Int, below distance: CGFloat) {
+            guard let clipView = tableView.enclosingScrollView?.contentView else { return }
             let insets = clipView.contentInsets
-            let rowsHeight = clipView.bounds.height - insets.top - insets.bottom
-            let y = tableView.rect(ofRow: index).midY - rowsHeight / 2 - insets.top
+            let y = tableView.rect(ofRow: row).minY - distance - insets.top
             let end = tableView.frame.height - clipView.bounds.height + insets.bottom
             tableView.scroll(CGPoint(x: clipView.bounds.minX, y: max(min(y, end), topPosition.y)))
         }
@@ -429,6 +459,8 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                 return content.open.map { open in { open(rows) } }
             case .delete:
                 return content.delete.map { delete in { delete(rows) } }
+            case .space:
+                return content.space.map { space in { space(rows) } }
             case .copy:
                 return content.copiedText.map { text in
                     {
@@ -623,10 +655,10 @@ extension Binding<HiddenColumns> {
     }
 }
 
-/// Adds Return, Delete and the commands of the Edit menu.
+/// Adds Return, Delete, the space bar and the commands of the Edit menu.
 private final class RowTableView: NSTableView {
     enum Command {
-        case open, delete, copy
+        case open, delete, space, copy
     }
 
     /// Gives what a command does right now.
@@ -637,6 +669,7 @@ private final class RowTableView: NSTableView {
         let command: Command? = switch event.charactersIgnoringModifiers {
         case "\r", "\u{3}": .open
         case "\u{7f}", "\u{F728}": .delete
+        case " ": .space
         default: nil
         }
         if isPlain, let command, let run = commands?(command) {
@@ -738,5 +771,15 @@ private enum RowTableMenuBuilder {
             guard menu.items.isEmpty else { return }
             menu.items = items().map(RowTableMenuBuilder.makeItem)
         }
+    }
+}
+
+private extension NSRect {
+    /// The part that insets leave free, in a flipped view.
+    func inset(by insets: NSEdgeInsets) -> NSRect {
+        NSRect(
+            x: minX + insets.left, y: minY + insets.top,
+            width: width - insets.left - insets.right, height: height - insets.top - insets.bottom
+        )
     }
 }

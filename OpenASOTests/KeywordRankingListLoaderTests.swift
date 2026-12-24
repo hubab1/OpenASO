@@ -10,7 +10,8 @@ struct KeywordRankingListLoaderTests {
         let container = try makeInMemoryContainer()
         let modelContext = ModelContext(container)
         let appStoreID: Int64 = 10_001
-        let observedAt = Date(timeIntervalSince1970: 2_000_000_000)
+        // Only the ratings of the last 30 days count.
+        let observedAt = Date.now
         let query = KeywordQuery(term: "focus", storefront: "us", platform: .iphone)
         let crawl = RankingCrawlRecord(
             keyword: query.term,
@@ -75,6 +76,7 @@ struct KeywordRankingListLoaderTests {
         try StorefrontListingStore.save(
             StorefrontListing(screenshots: [screenshot]), for: metadata, to: nil, in: modelContext
         )
+        modelContext.insert(TrackedApp(appStoreID: appStoreID, storeApp: storeApp))
         modelContext.insert(LatestAppRating(
             appStoreID: appStoreID,
             storefront: "us",
@@ -83,13 +85,13 @@ struct KeywordRankingListLoaderTests {
             observedAt: observedAt,
             storeApp: storeApp
         ))
-        try insertRatings([("2033-05-17", 1_200, 4.7, -86_400), ("2033-05-18", 1_250, 4.8, 0)].map { day, count, average, offset in
+        try insertRatings([(1_200, 4.7, -86_400), (1_250, 4.8, 0)].map { count, average, offset in
             RatingHistoryRecord(AppDailyRating(
                 appStoreID: appStoreID,
                 storefront: "us",
                 ratingCount: count,
                 averageRating: average,
-                ratingDate: day,
+                ratingDate: LatestAppRating.ratingDateString(for: observedAt.addingTimeInterval(offset)),
                 observedAt: observedAt.addingTimeInterval(offset)
             ))
         }, in: modelContext)
@@ -101,7 +103,6 @@ struct KeywordRankingListLoaderTests {
         )
         let snapshot = try await dataSource.load(
             crawlKey: crawl.observationKey,
-            fallbackItems: [],
             storefrontCode: " US ",
             includesScreenshots: true
         )
@@ -115,166 +116,75 @@ struct KeywordRankingListLoaderTests {
         #expect(row.ratingCount == 1_250)
         #expect(row.averageRating == 4.8)
         #expect(row.screenshots.map(\.urlString) == ["https://example.com/screenshot.png"])
-        #expect(row.newRatingPoints.contains { $0.delta == 50 && $0.hasData })
-        #expect(snapshot.storefrontLanguageCode == "en-US")
-        #expect(snapshot.storefrontFlagEmoji == "🇺🇸")
+        #expect(row.newRatings.total == 50)
+        #expect(row.countryLanguage.isLocalized == true)
+        #expect(snapshot.trackedAppStoreIDs == [appStoreID])
         #expect(snapshot.includesScreenshots)
     }
 
     @Test
-    func fallbackItemsLoadThroughMainContextAndPreserveFallbackValues() async throws {
+    func otherCountriesShowNamesOfTheUnitedStatesButNeverItsScreenshots() async throws {
         let container = try makeInMemoryContainer()
         let modelContext = ModelContext(container)
-        let fallbackItem = KeywordRankingListItem(
-            id: 42,
-            position: 3,
-            appStoreID: 42,
-            name: "Fallback Name",
-            subtitle: "Fallback Subtitle",
-            sellerName: "Fallback Seller"
+        let storeApp = StoreApp(
+            appStoreID: 7,
+            bundleID: nil,
+            name: "Shared Name",
+            sellerName: "Example",
+            iconURLString: nil,
+            defaultPlatform: .iphone
         )
-        let dataSource = KeywordRankingListDataSource.production(
+        let metadata = AppStorefrontMetadata(
+            appStoreID: 7,
+            storefront: "us",
+            defaultPlatform: .iphone,
+            name: "US Name",
+            source: .appStoreWeb,
+            storeApp: storeApp
+        )
+        modelContext.insert(storeApp)
+        modelContext.insert(metadata)
+        let screenshot = makeListingScreenshot(sortOrder: 0, url: "https://example.com/screenshot.png")
+        try StorefrontListingStore.save(
+            StorefrontListing(screenshots: [screenshot]), for: metadata, to: nil, in: modelContext
+        )
+        let check = try modelContext.insertRankingCheck([(7, "Name in the Check"), (8, "Only in the Check")])
+
+        // Without a store in the background the list comes from the main context.
+        let snapshot = try await KeywordRankingListDataSource.production(
             backgroundModelStore: nil,
             fallbackModelContext: modelContext
-        )
+        ).load(crawlKey: check.observationKey, storefrontCode: "gb", includesScreenshots: true)
 
-        let snapshot = try await dataSource.load(
-            crawlKey: nil,
-            fallbackItems: [fallbackItem],
-            storefrontCode: "gb",
-            includesScreenshots: false
-        )
-
-        let row = try #require(snapshot.rows.first)
-        #expect(snapshot.items.map(\.appStoreID) == [42])
-        #expect(row.appName == "Fallback Name")
-        #expect(row.subtitle == "Fallback Subtitle")
-        #expect(row.sellerName == "Fallback Seller")
-        #expect(!snapshot.includesScreenshots)
-    }
-
-    @Test
-    func metadataRevisionIDsIncludeBackgroundOnlyRankingRowsAndFallbacks() async throws {
-        let container = try makeInMemoryContainer()
-        let modelContext = ModelContext(container)
-        let fallbackAppStoreID: Int64 = 101
-        let backgroundAppStoreID: Int64 = 202
-        let query = KeywordQuery(term: "focus", storefront: "us", platform: .iphone)
-        let crawl = RankingCrawlRecord(
-            keyword: query.term,
-            storefront: query.storefront,
-            platform: query.platform,
-            observedAt: Date(timeIntervalSince1970: 2_000_000_000),
-            source: .appStoreWeb,
-            resultCount: 1,
-            query: query
-        )
-        modelContext.insert(query)
-        modelContext.insert(crawl)
-        try addRankedApp(
-            position: 1,
-            appStoreID: backgroundAppStoreID,
-            bundleID: "com.example.background-only",
-            name: "Background Only",
-            subtitle: nil,
-            sellerName: "Example",
-            to: crawl,
-            in: modelContext
-        )
-        try modelContext.save()
-
-        let fallbackItem = KeywordRankingListItem(
-            id: fallbackAppStoreID,
-            position: 2,
-            appStoreID: fallbackAppStoreID,
-            name: "Fallback",
-            subtitle: nil,
-            sellerName: nil
-        )
-        let revisionStore = AppMetadataRefreshProgressStore { request, _ in
-            AppMetadataRefreshResult(
-                appStoreID: request.appStoreID,
-                defaultStorefront: "us",
-                storefronts: [
-                    AppMetadataRefreshStorefrontOutcome(
-                        storefront: "us",
-                        iTunesLookup: .succeeded,
-                        appStoreWeb: .succeeded
-                    )
-                ],
-                iconInvalidated: false
-            )
-        }
-        let model = KeywordRankingListModel()
-        let initialAppStoreIDs = model.metadataRevisionAppStoreIDs(
-            fallbackItems: [fallbackItem]
-        )
-        let initialRevisionSignature = revisionStore.revisionSignature(
-            for: initialAppStoreIDs
-        )
-        await model.load(
-            request: KeywordRankingListLoader.LoadID(
-                crawlKey: crawl.observationKey,
-                storefrontCode: "us",
-                includesScreenshots: false
-            ),
-            fallbackItems: [fallbackItem],
-            using: .production(
-                backgroundModelStore: BackgroundModelStore(modelContainer: container),
-                fallbackModelContext: modelContext
-            )
-        )
-
-        #expect(model.snapshot?.rows.map(\.appStoreID) == [backgroundAppStoreID])
-        #expect(
-            model.metadataRevisionAppStoreIDs(fallbackItems: [fallbackItem])
-                == [fallbackAppStoreID, backgroundAppStoreID]
-        )
-        let discoveredRevisionSignature = revisionStore.revisionSignature(
-            for: model.metadataRevisionAppStoreIDs(fallbackItems: [fallbackItem])
-        )
-        #expect(discoveredRevisionSignature == initialRevisionSignature)
-
-        #expect(revisionStore.start(AppMetadataRefreshRequest(appStoreID: backgroundAppStoreID)))
-        await revisionStore.waitForCurrentBatch()
-        #expect(
-            revisionStore.revisionSignature(
-                for: model.metadataRevisionAppStoreIDs(fallbackItems: [fallbackItem])
-            ) == "\(backgroundAppStoreID):1"
-        )
+        #expect(snapshot.rows.map(\.appName) == ["US Name", "Only in the Check"])
+        #expect(snapshot.rows.allSatisfy { $0.screenshots.isEmpty })
+        #expect(snapshot.rows.map(\.countryLanguage.isLocalized) == [nil, nil])
+        #expect(snapshot.trackedAppStoreIDs.isEmpty)
     }
 
     @Test
     func loaderChecksCancellationBetweenFetchStages() throws {
         let container = try makeInMemoryContainer()
         let modelContext = ModelContext(container)
-        let fallbackItem = KeywordRankingListItem(
-            id: 42,
-            position: 1,
-            appStoreID: 42,
-            name: "Fallback",
-            subtitle: nil,
-            sellerName: nil
-        )
+        let check = try modelContext.insertRankingCheck([(42, "Notes")])
         var checkpointCount = 0
 
         #expect(throws: CancellationError.self) {
             _ = try KeywordRankingListLoader.load(
-                crawlKey: nil,
-                fallbackItems: [fallbackItem],
+                crawlKey: check.observationKey,
                 storefrontCode: "us",
                 includesScreenshots: false,
                 in: modelContext,
                 checkCancellation: {
                     checkpointCount += 1
-                    if checkpointCount == 3 {
+                    if checkpointCount == 5 {
                         throw CancellationError()
                     }
                 }
             )
         }
 
-        #expect(checkpointCount == 3)
+        #expect(checkpointCount == 5)
     }
 
     @Test
@@ -290,24 +200,13 @@ struct KeywordRankingListLoaderTests {
             iconURLString: nil,
             defaultPlatform: .iphone
         ))
-        try setupContext.save()
-
-        let fallbackItem = KeywordRankingListItem(
-            id: appStoreID,
-            position: 1,
-            appStoreID: appStoreID,
-            name: "Fallback",
-            subtitle: nil,
-            sellerName: nil
-        )
-        let backgroundStore = BackgroundModelStore(modelContainer: container)
+        let check = try setupContext.insertRankingCheck([(appStoreID, "Name in the Check")])
         let dataSource = KeywordRankingListDataSource.production(
-            backgroundModelStore: backgroundStore,
+            backgroundModelStore: BackgroundModelStore(modelContainer: container),
             fallbackModelContext: setupContext
         )
         let first = try await dataSource.load(
-            crawlKey: nil,
-            fallbackItems: [fallbackItem],
+            crawlKey: check.observationKey,
             storefrontCode: "us",
             includesScreenshots: false
         )
@@ -325,8 +224,7 @@ struct KeywordRankingListLoaderTests {
         try writerContext.save()
 
         let second = try await dataSource.load(
-            crawlKey: nil,
-            fallbackItems: [fallbackItem],
+            crawlKey: check.observationKey,
             storefrontCode: "us",
             includesScreenshots: false
         )
@@ -358,18 +256,18 @@ struct KeywordRankingListLoaderTests {
         )
         try modelContext.save()
 
-        let snapshotsByID = try KeywordRankingListLoader.ratingSnapshotsByID(
+        let checksByID = try KeywordRankingListLoader.ratingChecksByID(
             storefront: "us",
             appStoreIDs: [2, 1, 1],
             in: modelContext
         )
 
-        let firstAppSnapshots = try #require(snapshotsByID[1])
-        #expect(firstAppSnapshots.count == KeywordRankingListLoader.ratingSnapshotLimit)
-        #expect(firstAppSnapshots.first?.ratingCount == 14)
-        #expect(firstAppSnapshots.last?.ratingCount == 44)
-        let secondAppSnapshots = try #require(snapshotsByID[2])
-        #expect(secondAppSnapshots.compactMap(\.ratingCount) == Array(100..<108))
+        let firstAppChecks = try #require(checksByID[1])
+        #expect(firstAppChecks.count == KeywordRankingListLoader.ratingSnapshotLimit)
+        #expect(firstAppChecks.first?.ratingCount == 14)
+        #expect(firstAppChecks.last?.ratingCount == 44)
+        let secondAppChecks = try #require(checksByID[2])
+        #expect(secondAppChecks.map(\.ratingCount) == Array(100..<108))
     }
 
     @Test
@@ -389,7 +287,7 @@ struct KeywordRankingListLoaderTests {
         )
 
         let initialTask = Task { @MainActor in
-            await model.load(request: request, fallbackItems: [], using: dataSource)
+            await model.load(request: request, using: dataSource)
         }
         await controlled.waitForRequestCount(1)
         #expect(model.isLoading)
@@ -401,32 +299,47 @@ struct KeywordRankingListLoaderTests {
         #expect(model.includesScreenshots)
 
         let failingTask = Task { @MainActor in
-            await model.load(request: request, fallbackItems: [], using: dataSource)
+            await model.load(request: request, using: dataSource)
         }
         await controlled.waitForRequestCount(2)
         #expect(model.isLoading)
         #expect(model.snapshot?.items.first?.name == "With Screenshots")
         controlled.failRequest(at: 1)
         await failingTask.value
-        #expect(model.errorMessage != nil)
+        #expect(model.error != nil)
         #expect(model.snapshot?.items.first?.name == "With Screenshots")
         #expect(model.snapshot?.rows.first?.screenshots.map(\.urlString) == [retainedScreenshotURL])
         #expect(model.includesScreenshots)
 
         let retryTask = Task { @MainActor in
-            await model.load(request: request, fallbackItems: [], using: dataSource)
+            await model.load(request: request, using: dataSource)
         }
         await controlled.waitForRequestCount(3)
         #expect(model.isLoading)
-        #expect(model.errorMessage == nil)
+        #expect(model.error == nil)
         #expect(model.snapshot?.items.first?.name == "With Screenshots")
         #expect(model.snapshot?.rows.first?.screenshots.map(\.urlString) == [retainedScreenshotURL])
         controlled.succeedRequest(at: 2, with: recoveredSnapshot)
         await retryTask.value
         #expect(!model.isLoading)
-        #expect(model.errorMessage == nil)
+        #expect(model.error == nil)
         #expect(model.snapshot?.items.first?.name == "Recovered")
         #expect(model.includesScreenshots)
+    }
+
+    @Test
+    func theAppsOfAnotherCheckDisappearWhenACheckCannotBeLoaded() async {
+        let model = KeywordRankingListModel()
+        let loadedSnapshot = snapshot(name: "Newest")
+        await model.load(request: loadID(), using: KeywordRankingListDataSource { _, _, _ in loadedSnapshot })
+        #expect(model.snapshot?.items.count == 1)
+
+        await model.load(request: loadID(crawlKey: "older"), using: KeywordRankingListDataSource { _, _, _ in
+            throw ControlledRankingListError.expected
+        })
+
+        #expect(model.error != nil)
+        #expect(model.snapshot == nil)
     }
 
     @Test
@@ -439,24 +352,24 @@ struct KeywordRankingListLoaderTests {
         let freshSnapshot = snapshot(name: "Fresh")
 
         let staleTask = Task { @MainActor in
-            await model.load(request: staleRequest, fallbackItems: [], using: dataSource)
+            await model.load(request: staleRequest, using: dataSource)
         }
         await controlled.waitForRequestCount(1)
         staleTask.cancel()
 
         let freshTask = Task { @MainActor in
-            await model.load(request: freshRequest, fallbackItems: [], using: dataSource)
+            await model.load(request: freshRequest, using: dataSource)
         }
         await controlled.waitForRequestCount(2)
         controlled.succeedRequest(at: 1, with: freshSnapshot)
         await freshTask.value
         #expect(model.snapshot?.items.first?.name == "Fresh")
-        #expect(model.errorMessage == nil)
+        #expect(model.error == nil)
 
         controlled.failRequest(at: 0)
         await staleTask.value
         #expect(model.snapshot?.items.first?.name == "Fresh")
-        #expect(model.errorMessage == nil)
+        #expect(model.error == nil)
         #expect(!model.isLoading)
     }
 
@@ -469,12 +382,12 @@ struct KeywordRankingListLoaderTests {
         let staleRequest = loadID(crawlKey: "stale")
         let freshSnapshot = snapshot(name: "Fresh")
         let staleSnapshot = snapshot(name: "Stale")
-        let staleDataSource = KeywordRankingListDataSource { _, _, _, _ in
+        let staleDataSource = KeywordRankingListDataSource { _, _, _ in
             staleSnapshot
         }
 
         let freshTask = Task { @MainActor in
-            await model.load(request: freshRequest, fallbackItems: [], using: freshDataSource)
+            await model.load(request: freshRequest, using: freshDataSource)
         }
         await controlled.waitForRequestCount(1)
         #expect(model.isLoading)
@@ -484,7 +397,6 @@ struct KeywordRankingListLoaderTests {
             await startGate.wait()
             await model.load(
                 request: staleRequest,
-                fallbackItems: [],
                 using: staleDataSource
             )
         }
@@ -499,29 +411,23 @@ struct KeywordRankingListLoaderTests {
         controlled.succeedRequest(at: 0, with: freshSnapshot)
         await freshTask.value
         #expect(model.snapshot?.items.first?.name == "Fresh")
-        #expect(model.errorMessage == nil)
+        #expect(model.error == nil)
         #expect(!model.isLoading)
     }
 
     private func makeDataSource(
         controlledBy controlled: ControlledRankingListDataSource
     ) -> KeywordRankingListDataSource {
-        KeywordRankingListDataSource { crawlKey, fallbackItems, storefrontCode, includesScreenshots in
-            try await controlled.load(
-                crawlKey: crawlKey,
-                fallbackItems: fallbackItems,
-                storefrontCode: storefrontCode,
-                includesScreenshots: includesScreenshots
-            )
-        }
+        KeywordRankingListDataSource { _, _, _ in try await controlled.load() }
     }
 
     private func loadID(
-        crawlKey: String? = nil,
+        crawlKey: String = "check",
         includesScreenshots: Bool = false
     ) -> KeywordRankingListLoader.LoadID {
         KeywordRankingListLoader.LoadID(
             crawlKey: crawlKey,
+            checkedAt: Date(timeIntervalSince1970: 0),
             storefrontCode: "us",
             includesScreenshots: includesScreenshots
         )
@@ -531,45 +437,8 @@ struct KeywordRankingListLoaderTests {
         name: String,
         screenshotURL: String? = nil
     ) -> KeywordRankingListLoader.Snapshot {
-        let item = KeywordRankingListItem(
-            id: 1,
-            position: 1,
-            appStoreID: 1,
-            name: name,
-            subtitle: nil,
-            sellerName: nil
-        )
-        let storeApp = StoreApp(
-            appStoreID: 1,
-            bundleID: "com.example.snapshot",
-            name: name,
-            sellerName: "Example",
-            iconURLString: nil,
-            defaultPlatform: .iphone
-        )
-        let metadata = AppStorefrontMetadata(
-            appStoreID: 1,
-            storefront: "us",
-            defaultPlatform: .iphone,
-            name: name,
-            source: .appStoreWeb,
-            storeApp: storeApp
-        )
-        let screenshots = screenshotURL.map { [makeListingScreenshot(sortOrder: 0, url: $0)] } ?? []
-
-        let row = KeywordRankingCatalogRow(
-            item: item,
-            storeApp: StoreAppDisplayValue(storeApp),
-            storefrontMetadata: AppStorefrontMetadataDisplayValue(metadata, screenshots: screenshots),
-            usMetadata: nil,
-            latestRating: nil,
-            ratingSnapshots: []
-        )
-        return KeywordRankingListLoader.Snapshot(
-            items: [item],
-            rows: [row],
-            storefrontLanguageCode: "en-US",
-            storefrontFlagEmoji: "🇺🇸",
+        .sample(
+            [.sample(1, rank: 1, name: name, screenshots: screenshotURL.map { [$0] } ?? [])],
             includesScreenshots: screenshotURL != nil
         )
     }
@@ -613,31 +482,12 @@ private final class ControlledStartGate {
 
 @MainActor
 private final class ControlledRankingListDataSource {
-    private struct Request {
-        let crawlKey: String?
-        let fallbackItems: [KeywordRankingListItem]
-        let storefrontCode: String
-        let includesScreenshots: Bool
-        var continuation: CheckedContinuation<KeywordRankingListLoader.Snapshot, any Error>?
-    }
-
-    private var requests: [Request] = []
+    private var requests: [CheckedContinuation<KeywordRankingListLoader.Snapshot, any Error>?] = []
     private var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
-    func load(
-        crawlKey: String?,
-        fallbackItems: [KeywordRankingListItem],
-        storefrontCode: String,
-        includesScreenshots: Bool
-    ) async throws -> KeywordRankingListLoader.Snapshot {
+    func load() async throws -> KeywordRankingListLoader.Snapshot {
         try await withCheckedThrowingContinuation { continuation in
-            requests.append(Request(
-                crawlKey: crawlKey,
-                fallbackItems: fallbackItems,
-                storefrontCode: storefrontCode,
-                includesScreenshots: includesScreenshots,
-                continuation: continuation
-            ))
+            requests.append(continuation)
             resumeSatisfiedWaiters()
         }
     }
@@ -650,15 +500,13 @@ private final class ControlledRankingListDataSource {
     }
 
     func succeedRequest(at index: Int, with snapshot: KeywordRankingListLoader.Snapshot) {
-        let continuation = requests[index].continuation
-        requests[index].continuation = nil
-        continuation?.resume(returning: snapshot)
+        requests[index]?.resume(returning: snapshot)
+        requests[index] = nil
     }
 
     func failRequest(at index: Int) {
-        let continuation = requests[index].continuation
-        requests[index].continuation = nil
-        continuation?.resume(throwing: ControlledRankingListError.expected)
+        requests[index]?.resume(throwing: ControlledRankingListError.expected)
+        requests[index] = nil
     }
 
     private func resumeSatisfiedWaiters() {
