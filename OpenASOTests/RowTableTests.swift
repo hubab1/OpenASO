@@ -18,6 +18,7 @@ struct RowTableTests {
         var selection: Set<Int> = []
         var sortOrder = [KeyPathComparator(\Item.id)]
         var isCovered = false
+        var hasThirdColumn = false
     }
 
     private struct TestView: View {
@@ -27,18 +28,18 @@ struct RowTableTests {
         var body: some View {
             RowTable(
                 content.ids.map(Item.init),
-                columns: [
-                    RowTableColumn("Number", sortedBy: KeyPathComparator(\Item.id), min: 50, ideal: 100),
-                    RowTableColumn("Text", min: 50, ideal: 100)
-                ],
+                columns: [RowTableColumn("Number", sortedBy: KeyPathComparator(\Item.id), min: 50, ideal: 100)]
+                    + (content.hasThirdColumn ? [RowTableColumn("Third", min: 50, ideal: 90)] : [])
+                    + [RowTableColumn("Text", min: 50, ideal: 100)],
                 selection: allowsSelection ? $content.selection : nil,
                 sortOrder: $content.sortOrder,
                 rowHeight: 20,
                 listID: content.listID,
-                cellState: 0,
+                cellState: content.hasThirdColumn,
                 perform: { (_: Never) in }
             ) { item, _ in
                 Text(item.id, format: .number)
+                if content.hasThirdColumn { Text("Third") }
                 Text("Row")
             }
             .environment(\.isCovered, content.isCovered)
@@ -121,6 +122,29 @@ struct RowTableTests {
         #expect(content.sortOrder.map(\.order) == [.reverse])
         content.sortOrder = [KeyPathComparator(\Item.id)]
         try await eventually { table.sortDescriptors.map(\.ascending) == [true] }
+    }
+
+    /// The keyword table only has a device column when an app tracks several.
+    @Test
+    func aColumnThatComesAndGoesLeavesTheOthersAsAPersonSetThem() async throws {
+        let (table, scrollView) = try show()
+        table.tableColumns[0].width = table.tableColumns[1].width + 60
+        content.hasThirdColumn = true
+        try await eventually { table.tableColumns.map(\.title) == ["Number", "Third", "Text"] }
+        // All columns make room for the new one, so the difference stays. The
+        // table itself takes a moment to shrink.
+        #expect(abs(table.tableColumns[0].width - table.tableColumns[2].width - 60) < 2)
+        try await eventually { table.frame.width <= scrollView.contentView.bounds.width }
+
+        content.hasThirdColumn = false
+        try await eventually { table.tableColumns.map(\.title) == ["Number", "Text"] }
+        #expect(abs(table.tableColumns[0].width - table.tableColumns[1].width - 60) < 2)
+        try await eventually { table.frame.width <= scrollView.contentView.bounds.width }
+
+        content.hasThirdColumn = true
+        try await eventually { table.numberOfColumns == 3 }
+        #expect(abs(table.tableColumns[0].width - table.tableColumns[2].width - 60) < 3)
+        try await eventually { table.frame.width <= scrollView.contentView.bounds.width }
     }
 
     @Test

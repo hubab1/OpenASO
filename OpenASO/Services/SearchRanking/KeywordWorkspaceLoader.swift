@@ -5,21 +5,30 @@ import SwiftData
 struct KeywordWorkspaceContent: Sendable {
     /// Every row holds its complete ranking history. Best rank first.
     let rows: [KeywordWorkspaceRow]
-    fileprivate var histories: [String: KeywordHistory] = [:]
+    fileprivate let histories: [String: KeywordHistory]
+
+    init(rows: [KeywordWorkspaceRow]) {
+        self.init(rows: rows, histories: [:])
+    }
+
+    fileprivate init(rows: [KeywordWorkspaceRow], histories: [String: KeywordHistory]) {
+        self.rows = rows
+        self.histories = histories
+    }
 }
 
 /// How one app ranked for one query in all regular searches.
 private struct KeywordHistory: Sendable {
     /// The searches of one stored period.
     struct Period: Sendable {
-        let version: RankingListsVersion
+        let version: RankingChunkVersion
         let searches: [KeywordRankingCrawlSummary]
     }
 
     /// Oldest first.
     let periods: [Period]
     let searches: [KeywordRankingCrawlSummary]
-    /// The first five apps of the newest search.
+    /// The apps in the first five places of the newest search.
     let topApps: [RankedApp]
 }
 
@@ -87,7 +96,7 @@ enum KeywordWorkspaceLoader {
         queryKeys: [String], appStoreID: Int64, previous: [String: KeywordHistory], in modelContext: ModelContext
     ) throws -> [String: KeywordHistory] {
         let stored = Dictionary(
-            grouping: try RankingResultStore.listVersions(queryKeys: queryKeys, in: modelContext), by: \.queryKey
+            grouping: try RankingResultStore.versions(queryKeys: queryKeys, in: modelContext), by: \.queryKey
         )
         var histories = previous.filter { queryKey, history in stored[queryKey] == history.periods.map(\.version) }
 
@@ -119,17 +128,17 @@ enum KeywordWorkspaceLoader {
         return histories
     }
 
-    /// The first five apps of each query's newest search, by search ID.
+    /// The first five places of each query's newest search, by search ID.
     private static func fetchTopApps(
         of histories: [[KeywordHistory.Period]], in modelContext: ModelContext
     ) throws -> [String: [RankedApp]] {
-        var searchIDsByChunk: [String: Set<String>] = [:]
+        var searchIDsByChunk: [ExactText: Set<String>] = [:]
         for periods in histories {
             guard let newest = periods.last(where: { !$0.searches.isEmpty }), let search = newest.searches.last else { continue }
-            searchIDsByChunk[newest.version.chunkKey, default: []].insert(search.id)
+            searchIDsByChunk[ExactText(newest.version.chunkKey), default: []].insert(search.id)
         }
-        return try RankingResultStore.lists(observationKeysByChunk: searchIDsByChunk, limit: 5, in: modelContext)
-            .mapValues { $0.apps.filter { $0.position <= 5 } }
+        return try RankingResultStore.lists(observationKeysByChunk: searchIDsByChunk, maximumPosition: 5, in: modelContext)
+            .mapValues(\.apps)
     }
 
     private static func fetchIconURLs(

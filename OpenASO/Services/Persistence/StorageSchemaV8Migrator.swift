@@ -5,11 +5,11 @@ import SwiftData
 /// Moves result lists, screenshots, page texts and daily ratings into the
 /// packed rows of schema V8.
 ///
-/// Every batch is saved together with its cursor and read back from disk, so
-/// an interrupted upgrade continues behind the last batch. Original rows are
-/// only removed once the complete copy has been counted against them. Like the
-/// V7 upgrade, this uses the public Core Data bridge and never touches private
-/// SQLite tables.
+/// Every batch is saved, read back from disk and compared before the cursor
+/// moves behind it, so an interrupted upgrade packs an unchecked batch again.
+/// Original rows are only removed once the complete copy has been counted
+/// against them. Like the V7 upgrade, this uses the public Core Data bridge
+/// and never touches private SQLite tables.
 enum StorageSchemaV8Migrator {
     enum Step: String, CaseIterable, Sendable {
         case rankings = "storage-v8-rankings"
@@ -18,7 +18,7 @@ enum StorageSchemaV8Migrator {
     }
 
     /// Needs exclusive access to the store. `afterSave` runs behind every
-    /// committed batch. Tests throw from it to interrupt the upgrade.
+    /// save. Tests throw from it to interrupt the upgrade.
     static func migrateIfNeeded(
         at storeURL: URL,
         afterSave: (Step) throws -> Void = { _ in },
@@ -83,9 +83,7 @@ enum StorageSchemaV8Migrator {
         var entities: [String] = []
         if try state(of: .rankings, in: context).isRemovingOriginals { entities += ["RankingFact", "RankingAppRevision"] }
         if try state(of: .listings, in: context).isRemovingOriginals { entities += ["AppStoreScreenshot"] }
-        if try state(of: .ratings, in: context).isRemovingOriginals, try areDaysArchived(in: context) {
-            entities += ["AppDailyRating"]
-        }
+        if try state(of: .ratings, in: context).isRemovingOriginals { entities += ["AppDailyRating"] }
         return try entities.filter { try context.rowCount($0) > 0 }
     }
 
@@ -167,28 +165,63 @@ enum StorageSchemaV8Migrator {
         )
     }
 
-    private static func advance(
-        _ step: Step, past cursor: String?, by count: Int, in store: StorageUpgradeStore,
-        _ write: (NSManagedObjectContext) throws -> Void
-    ) throws {
-        try store.update(step.rawValue) { context, state in
-            try write(context)
-            state.setValue(cursor, forKey: "lastIdentityKey")
-            state.setValue((state.value(forKey: "archivedRecordCount") as? Int ?? 0) + count, forKey: "archivedRecordCount")
-        }
-    }
-
     private static func startRemovingOriginals(of step: Step, in store: StorageUpgradeStore) throws {
-        try store.update(step.rawValue) { _, state in
+        try store.update(step.rawValue) { state in
             state.setValue(Data("originals".utf8), forKey: "pendingDeletionPayload")
         }
     }
 
     private static func complete(_ step: Step, in store: StorageUpgradeStore) throws {
-        try store.update(step.rawValue) { _, state in
+        try store.update(step.rawValue) { state in
             state.setValue(nil, forKey: "pendingDeletionPayload")
             state.setValue(true, forKey: "completed")
             state.setValue(Date.now, forKey: "lastMaintenanceAt")
+        }
+    }
+
+    // MARK: - Batches
+
+    /// Saves a batch, checks it on disk and only then moves the cursor behind
+    /// it. A batch that was saved but not checked is packed again by the next
+    /// run, which overwrites its rows.
+    private static func save<Archive: StorageUpgradeArchive>(
+        _ archives: [Archive], of step: Step, past cursor: String?, by count: Int,
+        in store: StorageUpgradeStore, afterSave: (Step) throws -> Void
+    ) throws {
+        try store.perform { context in
+            let request = NSFetchRequest<NSManagedObject>(entityName: Archive.entity)
+            request.predicate = NSPredicate(format: "identityKey IN %@", archives.map(\.identityKey))
+            let rows = Dictionary(uniqueKeysWithValues: try context.fetch(request).map {
+                (($0.value(forKey: "identityKey") as? String).map(ExactText.init), $0)
+            })
+            for archive in archives {
+                let row = rows[ExactText(archive.identityKey)]
+                    ?? NSEntityDescription.insertNewObject(forEntityName: Archive.entity, into: context)
+                row.setValuesForKeys(archive.attributes)
+            }
+            try context.save()
+        }
+        try afterSave(step)
+        try requireStored(archives, in: store)
+        try store.update(step.rawValue) { state in
+            state.setValue(cursor, forKey: "lastIdentityKey")
+            state.setValue((state.value(forKey: "archivedRecordCount") as? Int ?? 0) + count, forKey: "archivedRecordCount")
+        }
+        try afterSave(step)
+    }
+
+    /// Reads a saved batch back from disk and compares it with what was packed.
+    private static func requireStored<Archive: StorageUpgradeArchive>(
+        _ archives: [Archive], in store: StorageUpgradeStore
+    ) throws {
+        let stored = try store.perform { context in
+            try context.rows(
+                Archive.entity, where: NSPredicate(format: "identityKey IN %@", archives.map(\.identityKey))
+            ).map(Archive.init)
+        }
+        let byKey = Dictionary(uniqueKeysWithValues: stored.map { (ExactText($0.identityKey), $0) })
+        guard archives.allSatisfy({ byKey[ExactText($0.identityKey)] == $0 }) else {
+            throw StorageUpgradeError.incompleteCopy("database")
         }
     }
 
@@ -197,7 +230,7 @@ enum StorageSchemaV8Migrator {
     private static func packRankings(
         in store: StorageUpgradeStore, meter: ProgressMeter, afterSave: (Step) throws -> Void
     ) throws {
-        let state = try store.perform { try state(of: .rankings, in: $0) }
+        let state = try store.perform { try Self.state(of: .rankings, in: $0) }
         guard !state.completed, !state.isRemovingOriginals else { return meter.finish(.rankings) }
         meter.advance(.rankings, by: state.packedCount)
         let texts = try store.perform(rankedAppTexts)
@@ -209,12 +242,8 @@ enum StorageSchemaV8Migrator {
                 try store.perform { try packedChunks(queryKey: queryKey, texts: texts, in: $0) }
             }.flatMap(\.self)
             let count = chunks.reduce(0) { $0 + $1.rankedAppCount }
-            try advance(.rankings, past: batch.last, by: count, in: store) { context in
-                for chunk in chunks { chunk.insert(into: context) }
-            }
-            try requireStored(chunks, in: store)
+            try save(chunks, of: .rankings, past: batch.last, by: count, in: store, afterSave: afterSave)
             meter.advance(.rankings, by: count)
-            try afterSave(.rankings)
         }
         try store.perform { context in
             guard try context.total("RankingResultChunk", "rankedAppCount") == context.rowCount("RankingFact"),
@@ -300,7 +329,7 @@ enum StorageSchemaV8Migrator {
     private static func packListings(
         in store: StorageUpgradeStore, meter: ProgressMeter, afterSave: (Step) throws -> Void
     ) throws {
-        let state = try store.perform { try state(of: .listings, in: $0) }
+        let state = try store.perform { try Self.state(of: .listings, in: $0) }
         guard !state.completed else { return meter.finish(.listings) }
         meter.advance(.listings, by: state.packedCount)
         if !state.isRemovingOriginals {
@@ -311,12 +340,8 @@ enum StorageSchemaV8Migrator {
                 let listings = try batch.batches(of: 200).concurrentMap(batchSize: 1) { keys in
                     try store.perform { try packedListings(metadataKeys: keys, in: $0) }
                 }.flatMap(\.self)
-                try advance(.listings, past: batch.last, by: batch.count, in: store) { context in
-                    for listing in listings { listing.insert(into: context) }
-                }
-                try requireStored(listings, in: store)
+                try save(listings, of: .listings, past: batch.last, by: batch.count, in: store, afterSave: afterSave)
                 meter.advance(.listings, by: batch.count)
-                try afterSave(.listings)
             }
             try store.perform { context in
                 let packedCount = try Self.state(of: .listings, in: context).packedCount
@@ -337,6 +362,10 @@ enum StorageSchemaV8Migrator {
     }
 
     /// One archive per page. Pages without texts or screenshots have none.
+    ///
+    /// Screenshots do not keep an app and storefront of their own. Every
+    /// version wrote them with those of their page, and a key that says
+    /// something else is stored with the screenshot.
     private static func packedListings(
         metadataKeys: [String], in context: NSManagedObjectContext
     ) throws -> [PackedStorefrontListing] {
@@ -380,7 +409,8 @@ enum StorageSchemaV8Migrator {
             sourceRaw: try row.value("sourceRaw"), lastFetchedAt: try row.value("lastFetchedAt")
         )
         let key: String = try row.value("identityKey")
-        if result.identityKey(appStoreID: appStoreID, storefront: storefront) != key { result.identityKeyOverride = key }
+        let usualKey = result.identityKey(appStoreID: appStoreID, storefront: storefront)
+        if ExactText(usualKey) != ExactText(key) { result.identityKeyOverride = key }
         return result
     }
 
@@ -392,12 +422,13 @@ enum StorageSchemaV8Migrator {
 
     /// Rewrites JSON archives as columns, which take half the space and expand
     /// many times faster. The newest day of each app and storefront, which V7
-    /// kept in a row with five indexes, joins the archive of its year. An
-    /// archive that cannot be read stays as it is.
+    /// kept in a row with five indexes, joins the archive of its year. The new
+    /// form is expanded and compared before it replaces the old one. An archive
+    /// that cannot be read stays as it is.
     private static func packRatings(
         in store: StorageUpgradeStore, meter: ProgressMeter, afterSave: (Step) throws -> Void
     ) throws {
-        let state = try store.perform { try state(of: .ratings, in: $0) }
+        let state = try store.perform { try Self.state(of: .ratings, in: $0) }
         guard !state.completed, !state.isRemovingOriginals else { return meter.finish(.ratings) }
         meter.advance(.ratings, by: state.packedCount)
         let source = try store.perform { try ratingSource(after: state.cursor, in: $0) }
@@ -406,24 +437,11 @@ enum StorageSchemaV8Migrator {
                 try store.perform { try packedRatings(keys: keys, source: source, in: $0) }
             }.flatMap(\.self)
             let count = batch.reduce(0) { $0 + source[$1, default: RatingSource()].rowCount }
-            try advance(.ratings, past: batch.last, by: count, in: store) { context in
-                let request = NSFetchRequest<NSManagedObject>(entityName: PackedRatingHistory.entity)
-                request.predicate = NSPredicate(format: "identityKey IN %@", archives.map(\.identityKey))
-                let rows = Dictionary(uniqueKeysWithValues: try context.fetch(request).map {
-                    ($0.value(forKey: "identityKey") as? String, $0)
-                })
-                for archive in archives {
-                    if let row = rows[archive.identityKey] {
-                        row.setValuesForKeys(archive.attributes)
-                    } else {
-                        archive.insert(into: context)
-                    }
-                }
-            }
-            try requireStored(archives, in: store)
+            try save(archives, of: .ratings, past: batch.last?.value, by: count, in: store, afterSave: afterSave)
             meter.advance(.ratings, by: count)
-            try afterSave(.ratings)
         }
+        // Days of an archive that cannot be read stay in their own table.
+        guard try areDaysArchived(in: store) else { return }
         try startRemovingOriginals(of: .ratings, in: store)
         try afterSave(.ratings)
     }
@@ -439,87 +457,83 @@ enum StorageSchemaV8Migrator {
 
     private static func ratingSource(
         after cursor: String?, in context: NSManagedObjectContext
-    ) throws -> [String: RatingSource] {
-        var source: [String: RatingSource] = [:]
+    ) throws -> [ExactText: RatingSource] {
+        var source: [ExactText: RatingSource] = [:]
         for row in try context.rows(PackedRatingHistory.entity, ["identityKey"], where: outdatedRatings) {
-            source[try row.value("identityKey"), default: RatingSource()].isOutdated = true
+            source[ExactText(try row.value("identityKey")), default: RatingSource()].isOutdated = true
         }
-        for row in try context.rows("AppDailyRating", archiveKeyParts, includesObjectID: true) {
-            source[try archiveKey(ofDay: row), default: RatingSource()].days.append(try row.objectID())
+        for row in try context.rows("AppDailyRating", ["appStoreID", "storefront", "ratingDate"], includesObjectID: true) {
+            let date: String = try row.value("ratingDate")
+            let key = RatingHistoryChunk.key(
+                appStoreID: try row.appStoreID(), storefront: try row.value("storefront"), year: String(date.prefix(4))
+            )
+            source[ExactText(key), default: RatingSource()].days.append(try row.objectID())
         }
-        guard let cursor else { return source }
+        guard let cursor = cursor.map(ExactText.init) else { return source }
         return source.filter { $0.key > cursor }
     }
 
-    private static let archiveKeyParts = ["appStoreID", "storefront", "ratingDate"]
-
-    private static func archiveKey(ofDay row: StorageUpgradeRow) throws -> String {
-        let date: String = try row.value("ratingDate")
-        return RatingHistoryChunk.key(
-            appStoreID: try row.appStoreID(), storefront: try row.value("storefront"), year: String(date.prefix(4))
-        )
-    }
-
     private static func packedRatings(
-        keys: [String], source: [String: RatingSource], in context: NSManagedObjectContext
+        keys: [ExactText], source: [ExactText: RatingSource], in context: NSManagedObjectContext
     ) throws -> [PackedRatingHistory] {
-        let archives = Dictionary(uniqueKeysWithValues: try context.rows(
-            PackedRatingHistory.entity, where: NSPredicate(format: "identityKey IN %@", keys)
-        ).map { (try $0.value("identityKey") as String, try PackedRatingHistory($0)) })
-        let days = Dictionary(grouping: try context.rows(
-            "AppDailyRating", RatingHistoryRecord.columns,
-            where: NSPredicate(format: "SELF IN %@", keys.flatMap { source[$0]?.days ?? [] })
-        ).map(RatingHistoryRecord.init), by: \.chunkKey)
+        let stored = try StoredRatings(keys: keys, source: source, in: context)
         return keys.compactMap { key in
             do {
-                var records: [String: RatingHistoryRecord] = [:]
-                if let archive = archives[key] {
-                    guard archive.identityKey == key else { throw RatingHistoryError.invalidArchive(key) }
-                    for record in try archive.records() { records[record.identityKey] = record }
+                var records = try stored.archivedRecords(of: key)
+                for day in stored.days[key] ?? [] {
+                    if let archived = records[day.exactKey], archived.observedAt > day.observedAt { continue }
+                    records[day.exactKey] = day
                 }
-                for day in days[key] ?? [] {
-                    if let archived = records[day.identityKey], archived.observedAt > day.observedAt { continue }
-                    records[day.identityKey] = day
-                }
-                guard let any = records.values.first else { throw RatingHistoryError.invalidArchive(key) }
+                guard let any = records.values.first else { throw RatingHistoryError.invalidArchive(key.value) }
                 return try PackedRatingHistory(
                     records: Array(records.values), appStoreID: any.appStoreID, storefront: any.storefront,
                     year: String(any.ratingDate.prefix(4))
                 )
             } catch {
-                OpenASOLog.rankingMigration.error("Rating archive \(key, privacy: .public) keeps its old format: \(String(reflecting: error), privacy: .public)")
+                OpenASOLog.rankingMigration.error("Rating archive \(key.value, privacy: .public) keeps its old format: \(String(reflecting: error), privacy: .public)")
                 return nil
             }
         }
     }
 
-    /// Whether an archive holds every single day. A day whose archive could not
-    /// be read, which was logged, keeps the whole table.
-    private static func areDaysArchived(in context: NSManagedObjectContext) throws -> Bool {
-        let archives = Dictionary(uniqueKeysWithValues: try context.rows(
-            PackedRatingHistory.entity, ["identityKey", "formatVersion", "lastObservedAt"]
-        ).map { (try $0.value("identityKey") as String, $0) })
-        return try context.rows("AppDailyRating", archiveKeyParts + ["observedAt"]).allSatisfy { day in
-            guard let archive = archives[try archiveKey(ofDay: day)] else { return false }
-            return try archive.integer("formatVersion") == PackedRatingHistory.columnFormat
-                && archive.value("lastObservedAt") as Date >= day.value("observedAt")
-        }
+    /// Whether the archives hold every single day as it is, or a newer
+    /// observation of it.
+    private static func areDaysArchived(in store: StorageUpgradeStore) throws -> Bool {
+        let source = try store.perform { try ratingSource(after: nil, in: $0) }.filter { !$0.value.days.isEmpty }
+        return try Array(source.keys).batches(of: 100).concurrentMap(batchSize: 1) { keys in
+            try store.perform { context in
+                let stored = try StoredRatings(keys: keys, source: source, in: context)
+                return keys.allSatisfy { key in
+                    guard let days = stored.days[key], days.count == source[key]?.days.count,
+                          let archived = try? stored.archivedRecords(of: key) else { return false }
+                    return days.allSatisfy { day in
+                        guard let record = archived[day.exactKey] else { return false }
+                        return record.observedAt > day.observedAt || record.isIdentical(to: day)
+                    }
+                }
+            }
+        }.allSatisfy(\.self)
     }
 
-    // MARK: - Verification
+    /// The archives and single days of some keys, as they are on disk.
+    private struct StoredRatings {
+        private let archives: [ExactText: PackedRatingHistory]
+        let days: [ExactText: [RatingHistoryRecord]]
 
-    /// Reads a saved batch back from disk and compares every byte.
-    private static func requireStored<Archive: StorageUpgradeArchive>(
-        _ archives: [Archive], in store: StorageUpgradeStore
-    ) throws {
-        let stored = try store.perform { context in
-            try context.rows(
-                Archive.entity, where: NSPredicate(format: "identityKey IN %@", archives.map(\.identityKey))
-            ).map(Archive.init)
+        init(keys: [ExactText], source: [ExactText: RatingSource], in context: NSManagedObjectContext) throws {
+            archives = Dictionary(uniqueKeysWithValues: try context.rows(
+                PackedRatingHistory.entity, where: NSPredicate(format: "identityKey IN %@", keys.map(\.value))
+            ).map { (ExactText(try $0.value("identityKey")), try PackedRatingHistory($0)) })
+            days = Dictionary(grouping: try context.rows(
+                "AppDailyRating", RatingHistoryRecord.columns,
+                where: NSPredicate(format: "SELF IN %@", keys.flatMap { source[$0]?.days ?? [] })
+            ).map(RatingHistoryRecord.init)) { ExactText($0.chunkKey) }
         }
-        let byKey = Dictionary(uniqueKeysWithValues: stored.map { ($0.identityKey, $0) })
-        guard archives.allSatisfy({ byKey[$0.identityKey] == $0 }) else {
-            throw StorageUpgradeError.incompleteCopy("database")
+
+        func archivedRecords(of key: ExactText) throws -> [ExactText: RatingHistoryRecord] {
+            guard let archive = archives[key] else { return [:] }
+            guard ExactText(archive.identityKey) == key else { throw RatingHistoryError.invalidArchive(key.value) }
+            return Dictionary(try archive.records().map { ($0.exactKey, $0) }, uniquingKeysWith: { $1 })
         }
     }
 }
@@ -567,12 +581,6 @@ private protocol StorageUpgradeArchive: Equatable {
     var identityKey: String { get }
     var attributes: [String: Any] { get }
     init(_ row: StorageUpgradeRow) throws
-}
-
-private extension StorageUpgradeArchive {
-    func insert(into context: NSManagedObjectContext) {
-        NSEntityDescription.insertNewObject(forEntityName: Self.entity, into: context).setValuesForKeys(attributes)
-    }
 }
 
 private extension StorageUpgradeRow {

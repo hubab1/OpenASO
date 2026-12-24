@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import SwiftData
 
-/// What the person chose in the toolbar of the detail page. Each view reads
+/// What the person chose on the detail page of one window. Each view reads
 /// only what it shows, so that typing in the search field leaves the rest alone.
 @Observable
 @MainActor
@@ -11,6 +11,23 @@ final class AppDetailOptions {
     var storefront = StorefrontFilter.all
     var searchText = ""
     var keywordState = KeywordWorkspaceState()
+    @ObservationIgnored private var keywordTables: [Int64: KeywordTableState] = [:]
+
+    /// The table of an app stays as it is while other apps are open.
+    func keywordTable(for appStoreID: Int64) -> KeywordTableState {
+        if let table = keywordTables[appStoreID] { return table }
+        let table = KeywordTableState()
+        keywordTables[appStoreID] = table
+        return table
+    }
+}
+
+@Observable
+@MainActor
+final class KeywordTableState {
+    var sortOrder = KeywordWorkspaceOptions().sortOrder
+    /// The IDs of the selected keywords.
+    var selection: Set<String> = []
 }
 
 enum TrendDateRange: CaseIterable, Identifiable, Sendable {

@@ -44,7 +44,8 @@ struct StorageSchemaV8MigrationTests {
                 try StorageSchemaV8Migrator.migrateIfNeeded(at: copy, afterSave: { _ in saves.withLock { $0 += 1 } })
             }
             let saveCount = saves.withLock { $0 }
-            #expect(saveCount == 9)
+            // The rows of each step, its cursor, the end of its copy and its end.
+            #expect(saveCount == 12)
             for interruption in 0..<saveCount {
                 try withCopy(of: url) { copy in
                     var remaining = interruption
@@ -65,11 +66,11 @@ struct StorageSchemaV8MigrationTests {
     func upgradeRecoversWhenItStoppedBetweenItsTableReplacements() throws {
         try withReleasedV7Store { url, expected in
             try openCurrentSchema(at: url)
-            var ratingSaves = 0 // The second one says that every row is packed.
+            var ratingSaves = 0 // The third one says that every row is packed.
             #expect(throws: InjectedUpgradeInterruption.self) {
                 try StorageSchemaV8Migrator.migrateIfNeeded(at: url, afterSave: { step in
                     ratingSaves += step == .ratings ? 1 : 0
-                    if ratingSaves == 2 { throw InjectedUpgradeInterruption.stop }
+                    if ratingSaves == 3 { throw InjectedUpgradeInterruption.stop }
                 })
             }
             // The first half of the replacement: a schema that no version declares.
@@ -82,6 +83,32 @@ struct StorageSchemaV8MigrationTests {
             ])
             try coordinator.remove(store)
 
+            let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
+            try expectUpgraded(container, holds: expected)
+        }
+    }
+
+    /// The upgrade reads each batch back before it moves on, so it cannot
+    /// remove the originals of rows that the disk did not keep.
+    @Test(arguments: [StorageSchemaV8Migrator.Step.rankings, .listings])
+    func aBatchThatWasDamagedOnDiskIsPackedAgain(step: StorageSchemaV8Migrator.Step) throws {
+        try withReleasedV7Store { url, expected in
+            try openCurrentSchema(at: url)
+            #expect(throws: StorageUpgradeError.self) {
+                try StorageSchemaV8Migrator.migrateIfNeeded(at: url, afterSave: { savedStep in
+                    guard savedStep == step else { return }
+                    let schema = ModelContainerFactory.schema
+                    let context = ModelContext(try ModelContainer(
+                        for: schema, configurations: ModelConfiguration(schema: schema, url: url)
+                    ))
+                    if step == .rankings {
+                        try #require(try context.fetch(FetchDescriptor<RankingResultChunk>()).first).texts = Data([0])
+                    } else {
+                        try #require(try context.fetch(FetchDescriptor<StorefrontListingArchive>()).first).texts = Data([0])
+                    }
+                    try context.save()
+                })
+            }
             let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
             try expectUpgraded(container, holds: expected)
         }
@@ -170,6 +197,133 @@ struct StorageSchemaV8MigrationTests {
         }
     }
 
+    // MARK: - Unusual content
+
+    /// Swift counts both spellings of "é" as the same text. The database keeps
+    /// them apart, and so has the upgrade.
+    @Test
+    func upgradeKeepsTextsApartThatOnlyLookTheSame() throws {
+        let spellings = ["Caf\u{E9}", "Cafe\u{301}"]
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        func bytes(_ texts: [String?]) -> [[UInt8]?] { texts.map { $0.map { Array($0.utf8) } } }
+
+        try withStore(filledBy: { context in
+            let app = StoreApp(
+                appStoreID: 77, bundleID: nil, name: "App", sellerName: nil, iconURLString: nil, defaultPlatform: .iphone
+            )
+            let page = AppStorefrontMetadata(
+                appStoreID: 77, storefront: "us", defaultPlatform: .iphone, name: "App", source: .appStoreWeb,
+                lastFetchedAt: start, storeApp: app
+            )
+            context.insert(app)
+            context.insert(page)
+            for (index, spelling) in spellings.enumerated() {
+                let date = start.addingTimeInterval(Double(index) * 86_400)
+                let crawl = RankingCrawlRecord(
+                    keyword: spelling, storefront: "us", platform: .iphone, observedAt: date, source: .appStoreWeb,
+                    resultCount: index + 1
+                )
+                let revision = revision(Int64(index + 1), name: spelling, subtitle: nil)
+                context.insert(crawl)
+                context.insert(revision)
+                context.insert(RankingFact(
+                    position: 1, appStoreID: revision.appStoreID, revision: revision, observation: crawl
+                ))
+                context.insert(AppStoreScreenshot(
+                    appStoreID: 77, storefront: "us", platformRaw: "iphone", displayTypeRaw: spelling, sortOrder: index,
+                    urlString: "https://example.com/\(index).png", source: .appStoreWeb, lastFetchedAt: start, metadata: page
+                ))
+                for (storefront, day) in [("us", "2026-\(spelling)"), ("gb", "2026-01-0\(index + 1)")] {
+                    context.insert(AppDailyRating(
+                        appStoreID: 77, storefront: storefront, ratingCount: index, averageRating: nil, ratingDate: day,
+                        observedAt: date, confidence: spelling
+                    ))
+                }
+                // Both spellings in one save would count as the same row.
+                try context.save()
+            }
+        }, { url, _ in
+            let context = ModelContext(try ModelContainerFactory.makePersistentModelContainer(at: url))
+            let crawls = try context.fetch(FetchDescriptor<RankingCrawlRecord>(sortBy: [SortDescriptor(\.observedAt)]))
+            #expect(bytes(crawls.map(\.keyword)) == bytes(spellings))
+            #expect(try context.fetchCount(FetchDescriptor<RankingResultChunk>()) == 2)
+            #expect(bytes(try crawls.map { try RankingResultStore.list(of: $0, in: context).apps.first?.name }) == bytes(spellings))
+
+            let listing = try #require(try StorefrontListingStore.listings(appStoreID: 77, in: context)["us"])
+            let displayTypes = listing.screenshots.sorted { $0.sortOrder < $1.sortOrder }.map(\.displayTypeRaw)
+            #expect(bytes(displayTypes) == bytes(spellings.map { $0.lowercased() }))
+
+            for storefront in ["us", "gb"] {
+                let ratings = try RatingHistoryStore.fetch(appStoreIDs: [77], storefronts: [storefront], in: context)
+                #expect(ratings.map(\.ratingCount) == [1, 0])
+                #expect(bytes(ratings.map(\.confidenceRaw)) == bytes(spellings.reversed()))
+                if storefront == "us" { #expect(bytes(ratings.map(\.ratingDate)) == bytes(spellings.reversed().map { "2026-\($0)" })) }
+            }
+            #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
+        })
+    }
+
+    /// Version 0.4.6 never put more than 512 days into an archive and left the
+    /// newest one in a row of its own.
+    @Test
+    func aFullArchiveTakesItsNewestDay() throws {
+        try withStore(filledBy: { context in
+            let days = importedDays(1...513)
+            context.insert(try jsonArchive(of: days.prefix(512).map(RatingHistoryRecord.init)))
+            context.insert(days[512])
+        }, { url, _ in
+            let context = ModelContext(try ModelContainerFactory.makePersistentModelContainer(at: url))
+            #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
+            let page = try RatingHistoryStore.page(appStoreID: 77, limit: 1, in: context)
+            #expect(page.total == 513)
+            #expect(page.records.map(\.ratingCount) == [513])
+        })
+    }
+
+    /// The days say nothing about their order here, so none of them may count
+    /// as an older copy of another one.
+    @Test
+    func aV6StoreKeepsMoreDaysThanAnArchiveHadBefore() throws {
+        try withStore(of: OpenASOSchemaV6.self, filledBy: { context in
+            for day in importedDays(1...513, observedAt: Date(timeIntervalSince1970: 1_780_000_000)) { context.insert(day) }
+        }, { url, _ in
+            let context = ModelContext(try ModelContainerFactory.makePersistentModelContainer(at: url))
+            #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
+            let ratings = try RatingHistoryStore.fetch(appStoreIDs: [77], in: context)
+            #expect(ratings.compactMap(\.ratingCount).sorted() == Array(1...513))
+        })
+    }
+
+    @Test
+    func upgradeKeepsTextsOfAnySize() throws {
+        let text = String(repeating: "a", count: 8 * 1_024 * 1_024)
+        try withStore(filledBy: { context in
+            let app = StoreApp(
+                appStoreID: 77, bundleID: nil, name: "App", sellerName: nil, iconURLString: nil, defaultPlatform: .iphone
+            )
+            context.insert(app)
+            context.insert(AppStorefrontMetadata(
+                appStoreID: 77, storefront: "us", defaultPlatform: .iphone, name: "App", descriptionText: text,
+                source: .appStoreWeb, storeApp: app
+            ))
+        }, { url, _ in
+            let context = ModelContext(try ModelContainerFactory.makePersistentModelContainer(at: url))
+            #expect(try StorefrontListingStore.listings(appStoreID: 77, in: context)["us"]?.descriptionText == text)
+        })
+    }
+
+    /// Days of an import, whose dates are only names. Each has its number as
+    /// its rating count.
+    private func importedDays(_ numbers: ClosedRange<Int>, observedAt: Date? = nil) -> [AppDailyRating] {
+        numbers.map { number in
+            AppDailyRating(
+                appStoreID: 77, storefront: "us", ratingCount: number, averageRating: nil,
+                ratingDate: String(format: "2026-day-%03d", number),
+                observedAt: observedAt ?? Date(timeIntervalSince1970: 1_780_000_000 + Double(number))
+            )
+        }
+    }
+
     // MARK: - Released store
 
     private struct ReleasedContent {
@@ -183,20 +337,37 @@ struct StorageSchemaV8MigrationTests {
 
     /// A store as version 0.4.6 left it, with the rows that V8 packs.
     private func withReleasedV7Store(_ body: (URL, ReleasedContent) throws -> Void) throws {
+        try withStore(filledBy: { context in
+            var content = ReleasedContent()
+            try insertRankings(into: &content, in: context)
+            insertListings(into: &content, in: context)
+            try insertRatings(into: &content, in: context)
+            return content
+        }, body)
+    }
+
+    /// A store of an earlier version that finished its own upgrades.
+    private func withStore<Content>(
+        of version: any VersionedSchema.Type = OpenASOSchemaV7.self,
+        filledBy fill: (ModelContext) throws -> Content, _ body: (URL, Content) throws -> Void
+    ) throws {
         try withTemporaryDirectory { directory in
             let url = directory.appendingPathComponent("default.store")
             let content = try autoreleasepool {
-                let schema = Schema(versionedSchema: OpenASOSchemaV7.self)
+                let schema = Schema(versionedSchema: version)
                 let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: url))
                 let context = ModelContext(container)
                 context.autosaveEnabled = false
-                var content = ReleasedContent()
-                try insertRankings(into: &content, in: context)
-                insertListings(into: &content, in: context)
-                try insertRatings(into: &content, in: context)
                 let ranking = RankingMigrationState()
                 ranking.phase = .completed
                 context.insert(ranking)
+                if version is OpenASOSchemaV7.Type {
+                    let ratings = StorageMigrationState()
+                    ratings.completed = true
+                    ratings.needsCompaction = false
+                    context.insert(ratings)
+                }
+                let content = try fill(context)
                 try context.save()
                 return content
             }
@@ -298,15 +469,7 @@ struct StorageSchemaV8MigrationTests {
                     result, ratingDate: "2026-01-0\(day)", submissionCount: 1, winningCount: 1, confidence: nil
                 )
             }
-            let json = try JSONEncoder().encode(records)
-            let chunk = RatingHistoryChunk(appStoreID: 42, storefront: storefront, year: "2026")
-            chunk.recordCount = records.count
-            chunk.firstObservedAt = records.map(\.observedAt).min()!
-            chunk.lastObservedAt = records.map(\.observedAt).max()!
-            chunk.formatVersion = PackedRatingHistory.jsonFormat
-            chunk.uncompressedByteCount = json.count
-            chunk.digest = Data(SHA256.hash(data: json))
-            chunk.payload = try (json as NSData).compressed(using: .zlib) as Data
+            let chunk = try jsonArchive(of: records)
             if storefront == "fr" {
                 // An archive that no version can read has to stay as it is.
                 chunk.payload[chunk.payload.startIndex] ^= 0xff
@@ -338,10 +501,22 @@ struct StorageSchemaV8MigrationTests {
             if storefront != "jp" { ratings[row.identityKey] = RatingHistoryRecord(row) }
         }
         content.ratings = Array(ratings.values)
-        let state = StorageMigrationState()
-        state.completed = true
-        state.needsCompaction = false
-        context.insert(state)
+    }
+
+    /// Days of one app, storefront and year in the form of version 0.4.6.
+    private func jsonArchive(of records: [RatingHistoryRecord]) throws -> RatingHistoryChunk {
+        let json = try JSONEncoder().encode(records)
+        let chunk = RatingHistoryChunk(
+            appStoreID: records[0].appStoreID, storefront: records[0].storefront, year: String(records[0].ratingDate.prefix(4))
+        )
+        chunk.recordCount = records.count
+        chunk.firstObservedAt = records.map(\.observedAt).min()!
+        chunk.lastObservedAt = records.map(\.observedAt).max()!
+        chunk.formatVersion = PackedRatingHistory.jsonFormat
+        chunk.uncompressedByteCount = json.count
+        chunk.digest = Data(SHA256.hash(data: json))
+        chunk.payload = try (json as NSData).compressed(using: .zlib) as Data
+        return chunk
     }
 
     // MARK: - Checks
@@ -362,7 +537,7 @@ struct StorageSchemaV8MigrationTests {
         let lists = try RankingResultStore.lists(of: crawls, in: context)
         #expect(lists.count == expected.lists.count)
         for (key, apps) in expected.lists { #expect(lists[key]?.holds(apps) == true) }
-        let chunkKeys = try RankingResultStore.listVersions(queryKeys: Array(Set(crawls.map(\.queryKey))), in: context)
+        let chunkKeys = try RankingResultStore.versions(queryKeys: Array(Set(crawls.map(\.queryKey))), in: context)
             .map(\.chunkKey)
         let headers = try RankingResultStore.packedLists(chunkKeys: chunkKeys, in: context)
             .flatMap { try $0.expanded().crawls }

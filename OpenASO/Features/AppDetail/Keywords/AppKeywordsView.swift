@@ -8,9 +8,12 @@ struct AppKeywordsView: View {
     private var chartSelections: [String: [String]]
 
     let workspace: KeywordWorkspaceModel
+    let table: KeywordTableState
     let storefront: StorefrontFilter
     let searchText: String
     let state: KeywordWorkspaceState
+
+    @State private var windowID = UUID()
 
     private var chartSelectionKey: String {
         "\(workspace.appStoreID)::\(storefront.id)"
@@ -21,7 +24,8 @@ struct AppKeywordsView: View {
             storefront: storefront,
             searchText: searchText,
             state: state,
-            chartKeys: chartSelections[chartSelectionKey].map(Set.init)
+            chartKeys: chartSelections[chartSelectionKey].map(Set.init),
+            sortOrder: table.sortOrder
         ))
         let isReady = workspace.rows != nil && page.hasKeywords
 
@@ -32,7 +36,7 @@ struct AppKeywordsView: View {
                     summary: page.summary,
                     screenshotDownloadProgressStore: services.screenshotDownloadProgressStore
                 )
-                KeywordTableView(workspace: workspace, page: page) { keywordIDs in
+                KeywordTableView(workspace: workspace, page: page, table: table) { keywordIDs in
                     chartSelections[chartSelectionKey] = keywordIDs.sorted()
                 }
             }
@@ -47,7 +51,7 @@ struct AppKeywordsView: View {
             if !isReady {
                 // It covers the page, which stays for the next app.
                 KeywordWorkspacePlaceholder(isLoaded: workspace.rows != nil, loadError: workspace.loadError) {
-                    services.keywordWorkspaces.show(workspace.appStoreID)
+                    services.keywordWorkspaces.show(workspace.appStoreID, in: windowID)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.background)
@@ -55,7 +59,10 @@ struct AppKeywordsView: View {
         }
         .background(.background)
         .onChange(of: workspace.appStoreID, initial: true) {
-            services.keywordWorkspaces.show(workspace.appStoreID)
+            services.keywordWorkspaces.show(workspace.appStoreID, in: windowID)
+        }
+        .onDisappear {
+            services.keywordWorkspaces.close(windowID)
         }
     }
 }

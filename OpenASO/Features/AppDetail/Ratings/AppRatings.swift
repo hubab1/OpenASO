@@ -59,7 +59,7 @@ struct AppRatings: Equatable, Sendable {
 
     /// One value for each day, oldest first.
     func history(of metric: RatingsMetric, in storefront: StorefrontFilter) -> [RatingHistoryPoint] {
-        let days = storefront.storefrontCode.map { days[$0, default: []] } ?? worldwideDays
+        let days = storefront.storefrontCode.map { self.days[$0, default: []] } ?? worldwideDays
         return days.compactMap { day in
             metric.value(of: day.rating).map { RatingHistoryPoint(date: day.date, value: $0) }
         }

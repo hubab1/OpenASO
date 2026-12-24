@@ -5,7 +5,8 @@ import Foundation
 /// Compressed bytes with the size and checksum that prove they expand to
 /// exactly what was stored.
 struct PackedPayload: Equatable, Sendable {
-    static let maximumByteCount = 8 * 1_024 * 1_024
+    /// Deflate makes nothing smaller than this part of its size.
+    private static let largestExpansion = 1_032
 
     let data: Data
     let byteCount: Int
@@ -20,7 +21,6 @@ struct PackedPayload: Equatable, Sendable {
     /// Packs the bytes, then expands them again. Bytes that do not survive the
     /// round trip are never stored.
     init(packing raw: [UInt8]) throws {
-        guard raw.count <= Self.maximumByteCount else { throw PackedPayloadError.tooLarge }
         let compressed = raw.isEmpty ? nil : Self.deflate(raw)
         data = compressed ?? Data(raw)
         byteCount = raw.count
@@ -40,7 +40,8 @@ struct PackedPayload: Equatable, Sendable {
     }
 
     private func expanded() throws -> [UInt8] {
-        guard byteCount >= 0, byteCount <= Self.maximumByteCount else { throw PackedPayloadError.damaged }
+        // A damaged size must not reserve memory for bytes that cannot be there.
+        guard byteCount >= 0, byteCount <= data.count * Self.largestExpansion else { throw PackedPayloadError.damaged }
         // Short payloads that do not shrink are kept as they are.
         let raw = data.count == byteCount ? [UInt8](data) : Self.inflate(data, byteCount: byteCount)
         guard raw.count == byteCount else { throw PackedPayloadError.damaged }
@@ -70,15 +71,41 @@ struct PackedPayload: Equatable, Sendable {
 
 enum PackedPayloadError: LocalizedError {
     case damaged
-    case tooLarge
     case unsupportedVersion(Int)
 
     var errorDescription: String? {
         switch self {
         case .damaged: "Packed data did not match its checksum. Nothing was removed or replaced."
-        case .tooLarge: "Packed data is larger than its limit. Nothing was removed or replaced."
         case .unsupportedVersion(let version): "Packed data uses format \(version), which this version cannot read."
         }
+    }
+}
+
+/// Text that only equals text with the same bytes, like a key in the database.
+/// `String` also equals other spellings of the same characters.
+struct ExactText: Hashable, Comparable, Sendable {
+    let value: String
+
+    init(_ value: String) { self.value = value }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.value.utf8.elementsEqual(rhs.value.utf8) }
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.value.utf8.lexicographicallyPrecedes(rhs.value.utf8) }
+
+    func hash(into hasher: inout Hasher) {
+        var value = value
+        value.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+    }
+}
+
+/// A value that has to come back from its packed form with the same bytes.
+protocol ExactlyPacked: Equatable {
+    /// All of its text, always in the same order.
+    var texts: [String?] { get }
+}
+
+extension ExactlyPacked {
+    func isIdentical(to other: Self) -> Bool {
+        self == other && texts.map { $0.map(ExactText.init) } == other.texts.map { $0.map(ExactText.init) }
     }
 }
 

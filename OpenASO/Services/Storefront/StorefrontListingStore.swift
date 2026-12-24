@@ -28,7 +28,7 @@ struct ListingScreenshot: Equatable, Sendable {
 
 /// The large parts of one app's page in one storefront. They are only read
 /// for a single page or an export, so they stay out of the metadata rows.
-struct StorefrontListing: Equatable, Sendable {
+struct StorefrontListing: ExactlyPacked, Sendable {
     /// Sorted by platform, display type, order and address.
     private(set) var screenshots: [ListingScreenshot] = []
     var descriptionText: String?
@@ -45,6 +45,11 @@ struct StorefrontListing: Equatable, Sendable {
             ($0.platformRaw, $0.displayTypeRaw, $0.sortOrder, $0.urlString)
                 < ($1.platformRaw, $1.displayTypeRaw, $1.sortOrder, $1.urlString)
         }
+    }
+
+    var texts: [String?] {
+        screenshots.flatMap { [$0.platformRaw, $0.displayTypeRaw, $0.urlString, $0.sourceRaw, $0.identityKeyOverride] }
+            + [descriptionText, releaseNotes]
     }
 }
 
@@ -71,7 +76,7 @@ extension PackedStorefrontListing {
         screenshotCount = listing.screenshots.count
         screenshots = try PackedPayload(packing: Self.encode(listing.screenshots, pageDate: pageDate))
         texts = try PackedPayload(packing: Self.encode(description: listing.descriptionText, notes: listing.releaseNotes))
-        guard try self.listing(pageDate: pageDate) == listing else { throw PackedPayloadError.damaged }
+        guard try self.listing(pageDate: pageDate).isIdentical(to: listing) else { throw PackedPayloadError.damaged }
     }
 
     /// Whether packing this listing would give the same row.
@@ -208,8 +213,9 @@ private extension Array where Element == ListingScreenshot {
 
 private extension ListingScreenshot {
     func sharesHeader(with other: ListingScreenshot) -> Bool {
-        platformRaw == other.platformRaw && displayTypeRaw == other.displayTypeRaw
-            && sourceRaw == other.sourceRaw && lastFetchedAt == other.lastFetchedAt
+        ExactText(platformRaw) == ExactText(other.platformRaw)
+            && ExactText(displayTypeRaw) == ExactText(other.displayTypeRaw)
+            && ExactText(sourceRaw) == ExactText(other.sourceRaw) && lastFetchedAt == other.lastFetchedAt
     }
 }
 
@@ -247,9 +253,9 @@ enum StorefrontListingStore {
         let listings = try listings(in: context.fetch(FetchDescriptor<StorefrontListingArchive>(
             predicate: #Predicate { $0.appStoreID == appStoreID }
         )), of: pages)
-        return Dictionary(uniqueKeysWithValues: pages.compactMap { page in
+        return Dictionary(pages.compactMap { page in
             listings[page.identityKey].map { (page.storefront, $0) }
-        })
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Expands the archives of these pages.
@@ -260,9 +266,9 @@ enum StorefrontListingStore {
         let packed = archives.compactMap { archive in
             dates[archive.identityKey].map { (listing: PackedStorefrontListing(archive), pageDate: $0) }
         }
-        return try Dictionary(uniqueKeysWithValues: packed.concurrentMap {
+        return try Dictionary(packed.concurrentMap {
             ($0.listing.identityKey, try $0.listing.listing(pageDate: $0.pageDate))
-        })
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Screenshot totals by app, without expanding anything.

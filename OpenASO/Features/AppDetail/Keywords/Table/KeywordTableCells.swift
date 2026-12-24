@@ -302,17 +302,28 @@ private struct RankingIconStrip: View {
 
     @Environment(\.displayScale) private var displayScale
     /// Icons that were not in memory yet when the row appeared.
-    @State private var loadedIcons: [Int64: CGImage] = [:]
+    @State private var loadedIcons: [IconID: CGImage] = [:]
+
+    /// An app gets another URL together with a new icon.
+    private struct IconID: Hashable {
+        let appStoreID: Int64
+        let url: String?
+
+        init(_ app: KeywordRankingAppSummary) {
+            appStoreID = app.appStoreID
+            url = app.iconURLString
+        }
+    }
 
     private struct LoadID: Equatable {
-        let appStoreIDs: [Int64]
+        let icons: [IconID]
         let storefront: String
         let scale: CGFloat
         let isMissingIcons: Bool
     }
 
     var body: some View {
-        let icons = apps.map { cachedIcon(of: $0) ?? loadedIcons[$0.appStoreID] }
+        let icons = apps.map { cachedIcon(of: $0) ?? loadedIcons[IconID($0)] }
 
         Canvas { context, _ in
             for (index, app) in apps.enumerated() {
@@ -333,7 +344,7 @@ private struct RankingIconStrip: View {
         .frame(width: CGFloat(apps.count) * 29 - 1, height: 28)
         .accessibilityLabel(apps.map(\.name).joined(separator: ", "))
         .task(id: LoadID(
-            appStoreIDs: apps.map(\.appStoreID),
+            icons: apps.map(IconID.init),
             storefront: storefront,
             scale: displayScale,
             isMissingIcons: icons.contains(nil)
@@ -349,12 +360,12 @@ private struct RankingIconStrip: View {
     }
 
     private func loadMissingIcons() async {
-        let missingApps = apps.filter { cachedIcon(of: $0) == nil && loadedIcons[$0.appStoreID] == nil }
+        let missingApps = apps.filter { cachedIcon(of: $0) == nil && loadedIcons[IconID($0)] == nil }
         guard !missingApps.isEmpty else { return }
-        // The row showed other apps before.
-        let appStoreIDs = Set(apps.map(\.appStoreID))
-        if !loadedIcons.keys.allSatisfy(appStoreIDs.contains) {
-            loadedIcons = loadedIcons.filter { appStoreIDs.contains($0.key) }
+        // The row showed other icons before.
+        let iconIDs = Set(apps.map(IconID.init))
+        if !loadedIcons.keys.allSatisfy(iconIDs.contains) {
+            loadedIcons = loadedIcons.filter { iconIDs.contains($0.key) }
         }
 
         let scale = displayScale
@@ -363,20 +374,20 @@ private struct RankingIconStrip: View {
                 appStoreID: id, storefrontCode: storefront, in: modelContext
             )?.iconURLString
         }
-        await withTaskGroup(of: (Int64, CGImage?).self) { group in
+        await withTaskGroup(of: (IconID, CGImage?).self) { group in
             for app in missingApps {
                 group.addTask { [appIconStore] in
-                    let id = app.appStoreID
+                    let id = IconID(app)
                     guard !Task.isCancelled else { return (id, nil) }
                     let url: String?
                     if let preferred = app.iconURLString, !preferred.isEmpty {
                         url = preferred
                     } else {
-                        url = await resolveURL(id)
+                        url = await resolveURL(app.appStoreID)
                     }
                     guard let url, !Task.isCancelled else { return (id, nil) }
                     let icon = try? await appIconStore.image(
-                        for: id, iconURLString: url, pointSize: Self.iconSize, displayScale: scale
+                        for: app.appStoreID, iconURLString: url, pointSize: Self.iconSize, displayScale: scale
                     )
                     return (id, icon)
                 }

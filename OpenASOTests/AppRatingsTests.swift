@@ -201,6 +201,23 @@ struct AppRatingsTests {
     }
 
     @Test
+    func anOlderLoadCannotHideANewerError() async throws {
+        let loads = ManualLoads<AppRatings>()
+        let model = AppRatingsModel(appStoreID: 1) { try await loads.load() }
+        let older = Task { await model.reload() }
+        try await eventually { loads.count == 1 }
+        let newer = Task { await model.reload() }
+        try await eventually { loads.count == 2 }
+
+        loads.finish(1, with: .failure(OpenASOError.providerUnavailable("No database.")))
+        await newer.value
+        loads.finish(0, with: .success(.empty))
+        await older.value
+        #expect(model.ratings == .empty)
+        #expect(model.loadError != nil)
+    }
+
+    @Test
     func theStoreKeepsTheRatingsOfTheLastApps() async throws {
         let store = AppRatingsStore(modelStore: nil)
         let first = store.ratings(for: 1)

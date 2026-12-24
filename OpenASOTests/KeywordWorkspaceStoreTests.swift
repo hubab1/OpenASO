@@ -119,17 +119,9 @@ struct KeywordWorkspaceStoreTests {
                 try RankingResultStore.replaceList(of: crawls[2], with: [], in: modelContext)
             },
             // Another app on the first place of the newest search.
-            { modelContext in
-                let queryKey = try track("three", in: modelContext).queryKey
-                let crawl = try #require(try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>(
-                    predicate: #Predicate { $0.queryKey == queryKey },
-                    sortBy: [SortDescriptor(\.observedAt, order: .reverse)]
-                )).first)
-                try RankingResultStore.replaceList(of: crawl, with: [
-                    RankedApp(position: 1, appStoreID: 77, bundleID: nil, name: "New", subtitle: nil, sellerName: nil),
-                    RankedApp(position: 2, appStoreID: 101, bundleID: nil, name: "App", subtitle: nil, sellerName: nil)
-                ], in: modelContext)
-            },
+            { try replaceNewestList(of: "three", with: [(77, "New"), (101, "App")], in: $0) },
+            // The same apps, but one of them has another name.
+            { try replaceNewestList(of: "three", with: [(77, "Renamed"), (101, "App")], in: $0) },
             // A keyword less.
             { try TrackedKeywordWriter.delete(identityKeys: [track("one", in: $0).identityKey], in: $0) }
         ]
@@ -142,6 +134,7 @@ struct KeywordWorkspaceStoreTests {
         }
         #expect(content.rows.map(\.track.term) == ["three", "two"])
         #expect(content.rows[0].rankingApps.map(\.appStoreID) == [77, 101])
+        #expect(content.rows[0].rankingApps.map(\.name) == ["Renamed", "App"])
         #expect(content.rows[1].trendSnapshots[2].rank == nil)
     }
 
@@ -200,9 +193,37 @@ struct KeywordWorkspaceStoreTests {
             modelContext.insert(app)
             try insertKeyword("budget", of: app, in: modelContext)
         }
-        store.show(1)
+        store.show(1, in: UUID())
         try await eventually { store.workspace(for: 1).rows?.count == 1 }
         #expect(store.keywordCounts.isEmpty)
+    }
+
+    @Test
+    func onlyAppsInNoWindowLeaveTheMemory() async throws {
+        try await modelStore.write { modelContext in
+            for id in Int64(1)...4 {
+                let app = makeTrackedApp(id)
+                modelContext.insert(app)
+                let track = try insertKeyword("budget", of: app, in: modelContext)
+                guard id == 1 else { continue }
+                for day in 0..<2 {
+                    try insertSearch(for: track, at: .now.addingTimeInterval(Double(day) * -86_400), apps: [1], in: modelContext)
+                }
+            }
+        }
+        // All of them have the same two searches, so there is room for one app.
+        let store = KeywordWorkspaceStore(modelStore: modelStore, searchLimit: 3)
+        func appsInMemory() -> [Int64] { (1...4).filter { store.workspace(for: $0).rows != nil } }
+        let windows = [UUID(), UUID()]
+        store.show(1, in: windows[0])
+        store.show(2, in: windows[1])
+        try await eventually { appsInMemory() == [1, 2] }
+
+        store.show(3, in: windows[1])
+        try await eventually { appsInMemory() == [1, 3] }
+        store.close(windows[0])
+        store.show(4, in: windows[1])
+        try await eventually { appsInMemory() == [4] }
     }
 
     @Test
@@ -276,7 +297,7 @@ struct KeywordWorkspaceStoreTests {
         #expect(store.workspace(for: 1).rows?.map(\.track.term) == ["budget app"])
         #expect(try await countRanks() == 3)
 
-        #expect(try await store.deleteAll(ofApp: 1) == 1)
+        #expect(try await store.deleteApp(1) == 1)
         #expect(try await countRanks() == 2)
         await store.workspace(for: 2).reload()
         #expect(store.workspace(for: 2).rows?.map(\.currentRank) == [1, 1])
@@ -286,13 +307,43 @@ struct KeywordWorkspaceStoreTests {
         try await modelStore.read { try $0.fetchCount(FetchDescriptor<TrackedKeywordDailyRanking>()) }
     }
 
-    /// The sidebar removes an app this way.
+    /// A keyword can contain the characters between the parts of a key.
     @Test
-    func anAppCanBeDeletedOnTheMainContextAfterItsKeywords() async throws {
+    func aDeletedKeywordLeavesTheHistoryOfOthersWhoseKeysBeginTheSame() async throws {
+        try await modelStore.write { modelContext in
+            let app = makeTrackedApp(1)
+            modelContext.insert(app)
+            for term in ["budget", "budget::us::iphone::planner"] {
+                let track = try insertKeyword(term, of: app, in: modelContext)
+                let crawl = try insertSearch(for: track, at: .now, apps: [1], in: modelContext)
+                let rank = TrackedKeywordDailyRanking(
+                    rank: 1, searchedAt: .now, source: .appStoreWeb, resultCount: 1, keywordTrack: track
+                )
+                modelContext.insert(rank)
+                modelContext.insert(TrackedRankingCrawlLink(snapshotKey: rank.snapshotKey, crawl: crawl))
+            }
+        }
+        await store.workspace(for: 1).reload()
+        let rows = try #require(store.workspace(for: 1).rows)
+        let budget = try #require(rows.first { $0.track.term == "budget" })
+        let planner = try #require(rows.first { $0.track.term != "budget" })
+        try await store.delete([budget.id], ofApp: 1)
+
+        let (rankKeys, linkKeys) = try await modelStore.read { modelContext in
+            (
+                try modelContext.fetch(FetchDescriptor<TrackedKeywordDailyRanking>()).map(\.snapshotKey),
+                try modelContext.fetch(FetchDescriptor<TrackedRankingCrawlLink>()).map(\.snapshotKey)
+            )
+        }
+        #expect(rankKeys.count == 1)
+        #expect(rankKeys.first?.hasPrefix(planner.id) == true)
+        #expect(linkKeys == rankKeys)
+    }
+
+    @Test
+    func aDeletedAppTakesItsKeywordsAlong() async throws {
         let mainContext = container.mainContext
-        let app = makeTrackedApp(1)
-        mainContext.insert(app)
-        mainContext.insert(makeTrackedApp(2))
+        for id in Int64(1)...2 { mainContext.insert(makeTrackedApp(id)) }
         try mainContext.save()
         try await modelStore.write { modelContext in
             let app = try #require(try modelContext.fetch(FetchDescriptor<TrackedApp>()).first { $0.appStoreID == 1 })
@@ -303,13 +354,10 @@ struct KeywordWorkspaceStoreTests {
                 ))
             }
         }
-        // The main context can know the keywords already.
+        // The sidebar can know the keywords already.
         #expect(try mainContext.fetch(FetchDescriptor<TrackedAppKeyword>()).count == 2)
 
-        #expect(try await store.deleteAll(ofApp: 1) == 2)
-        mainContext.delete(app)
-        try mainContext.save()
-
+        #expect(try await store.deleteApp(1) == 2)
         #expect(try mainContext.fetch(FetchDescriptor<TrackedApp>()).map(\.appStoreID) == [2])
         #expect(try mainContext.fetchCount(FetchDescriptor<TrackedAppKeyword>()) == 0)
         #expect(try await countRanks() == 0)
@@ -342,4 +390,16 @@ private func track(_ term: String, in modelContext: ModelContext) throws -> Trac
     try #require(try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
         predicate: #Predicate { $0.term == term }
     )).first)
+}
+
+private func replaceNewestList(
+    of term: String, with apps: [(id: Int64, name: String)], in modelContext: ModelContext
+) throws {
+    let queryKey = try track(term, in: modelContext).queryKey
+    let crawl = try #require(try modelContext.fetch(FetchDescriptor<RankingCrawlRecord>(
+        predicate: #Predicate { $0.queryKey == queryKey }, sortBy: [SortDescriptor(\.observedAt, order: .reverse)]
+    )).first)
+    try RankingResultStore.replaceList(of: crawl, with: apps.enumerated().map { index, app in
+        RankedApp(position: index + 1, appStoreID: app.id, bundleID: nil, name: app.name, subtitle: nil, sellerName: nil)
+    }, in: modelContext)
 }

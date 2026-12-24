@@ -377,6 +377,7 @@ struct KeywordTablePreview: View {
     let previewContainer: OpenASOPreviewContainer<(rows: [KeywordWorkspaceRow], trackedAppStoreID: Int64)>
     let services: AppServices
     private let workspace: KeywordWorkspaceModel
+    @State private var table = KeywordTableState()
 
     init() {
         let previewContainer = OpenASOPreviewContainer(seed: Self.seed)
@@ -401,7 +402,7 @@ struct KeywordTablePreview: View {
 
     var body: some View {
         AppKeywordsView(
-            workspace: workspace, storefront: .all, searchText: "", state: KeywordWorkspaceState()
+            workspace: workspace, table: table, storefront: .all, searchText: "", state: KeywordWorkspaceState()
         )
         .task { await workspace.reload() }
         .frame(width: 1280, height: 760)

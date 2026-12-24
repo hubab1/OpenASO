@@ -7,8 +7,9 @@ struct KeywordTableView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openSettings) private var openSettings
 
-    @Bindable var workspace: KeywordWorkspaceModel
+    let workspace: KeywordWorkspaceModel
     let page: KeywordWorkspacePage
+    @Bindable var table: KeywordTableState
     let saveChartKeys: (Set<String>) -> Void
 
     @State private var sheet: KeywordTableSheet?
@@ -29,8 +30,8 @@ struct KeywordTableView: View {
         RowTable(
             page.rows,
             columns: Self.columns(showsPlatforms: page.showsPlatforms),
-            selection: $workspace.selection,
-            sortOrder: $workspace.sortOrder,
+            selection: $table.selection,
+            sortOrder: $table.sortOrder,
             rowHeight: 38,
             listID: workspace.appStoreID,
             cellState: cellState,
@@ -51,7 +52,7 @@ struct KeywordTableView: View {
             }
         }
         .onChange(of: page.rows.map(\.id)) { _, visibleIDs in
-            workspace.selection.formIntersection(visibleIDs)
+            table.selection.formIntersection(visibleIDs)
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
@@ -211,7 +212,7 @@ struct KeywordTableView: View {
         run {
             let copies = keywords.map { Self.copy(of: $0, storefront: storefront) }
             let added = try await services.keywordWorkspaces.add(copies, toApp: workspace.appStoreID)
-            if !added.isEmpty { workspace.selection = Set(added.map(\.id)) }
+            if !added.isEmpty { table.selection = Set(added.map(\.id)) }
         }
     }
 
@@ -236,13 +237,15 @@ struct KeywordTableView: View {
     private func delete(_ keywords: [KeywordWorkspaceRow]) {
         let keywordIDs = Set(keywords.map(\.id))
         let chartKeys = page.chartKeys
+        let selectedIDs = table.selection.intersection(keywordIDs)
         saveChartKeys(chartKeys.subtracting(keywordIDs))
-        workspace.selection.subtract(keywordIDs)
+        table.selection.subtract(keywordIDs)
         run {
             do {
                 try await services.keywordWorkspaces.delete(keywordIDs, ofApp: workspace.appStoreID)
             } catch {
                 saveChartKeys(chartKeys)
+                table.selection.formUnion(selectedIDs)
                 throw error
             }
             services.analyticsService.capture(.keywordDeleted(deleteCount: keywords.count))

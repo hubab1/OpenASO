@@ -52,7 +52,7 @@ struct KeywordResearchHistoryReader: Sendable {
         try Task.checkCancellation()
 
         let targetResolver = targetResolver
-        let page = try await modelStore.read { modelContext in
+        let page = try await modelStore.readTransaction { modelContext in
             try Task.checkCancellation()
             let target = try targetResolver.requireTarget(
                 projectGeneration: projectGeneration,

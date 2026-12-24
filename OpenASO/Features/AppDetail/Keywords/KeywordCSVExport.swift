@@ -122,11 +122,13 @@ struct KeywordCSVExport: Sendable {
     private func fetchRanks(
         of keyword: KeywordTrackSnapshot, since cutoff: Date, limit: Int? = nil, in modelContext: ModelContext
     ) throws -> [TrackedKeywordDailyRanking] {
-        let keys = StoredKeyRange(childrenOf: keyword.identityKey)
+        let identityKey = keyword.identityKey
+        let keys = StoredKeyRange(childrenOf: identityKey)
         let (firstKey, endKey) = (keys.first, keys.end)
         var descriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
             predicate: #Predicate {
-                $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && $0.searchedAt >= cutoff
+                $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && $0.trackIdentityKey == identityKey
+                    && $0.searchedAt >= cutoff
             },
             sortBy: [SortDescriptor(\.searchedAt, order: .reverse)]
         )

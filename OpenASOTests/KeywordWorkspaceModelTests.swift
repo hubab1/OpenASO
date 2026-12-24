@@ -103,6 +103,24 @@ struct KeywordWorkspaceModelTests {
     }
 
     @Test
+    func anOlderLoadCannotHideANewerError() async {
+        let older = Task { await model.reload() }
+        await loads.waitForRequests(1)
+        let newer = Task { await model.reload() }
+        await loads.waitForRequests(2)
+
+        await loads.fail(1, with: LoadError())
+        _ = await newer.value
+        await loads.finish(0, with: [makeKeywordRow("budget")])
+        _ = await older.value
+        #expect(model.rows?.map(\.track.term) == ["budget"])
+        #expect(model.loadError != nil)
+
+        await load([makeKeywordRow("budget")])
+        #expect(model.loadError == nil)
+    }
+
+    @Test
     func aCancelledLoadIsNotAnError() async {
         let load = Task { await model.reload() }
         await loads.waitForRequests(1)
@@ -146,6 +164,20 @@ struct KeywordWorkspaceModelTests {
         await load([makeKeywordRow("budget", ranks: [9, 4])])
         #expect(model.rows?.count == 1)
         #expect(await loads.previousContents.last! == nil)
+    }
+
+    @Test
+    func unloadedKeywordsLeaveNothingInMemory() async {
+        func everythingInMemory() -> String {
+            var description = ""
+            dump(model, to: &description)
+            return description
+        }
+        await load([makeKeywordRow("budget", ranks: [9, 4])])
+        _ = model.page(for: .init())
+        #expect(everythingInMemory().contains("budget"))
+        model.unload()
+        #expect(!everythingInMemory().contains("budget"))
     }
 
     // MARK: - Editing
@@ -214,12 +246,12 @@ struct KeywordWorkspaceModelTests {
     func newRanksKeepTheChosenOrder() async {
         var rows = (0..<338).map { makeKeywordRow("keyword \($0)", ranks: [$0 + 1], popularity: $0 % 100) }
         await load(rows)
-        model.sortOrder = [KeyPathComparator(\.popularitySortValue, order: .reverse)]
-        #expect(model.page(for: .init()).rows.first?.popularitySortValue == 99)
+        let options = KeywordWorkspaceOptions(sortOrder: [KeyPathComparator(\.popularitySortValue, order: .reverse)])
+        #expect(model.page(for: options).rows.first?.popularitySortValue == 99)
 
         rows[0] = makeKeywordRow("keyword 0", ranks: [1], popularity: 100)
         await load(rows)
-        let page = model.page(for: .init())
+        let page = model.page(for: options)
         #expect(page.rows.first?.id == rows[0].id)
         #expect(page.rows.count == 338)
         #expect(page.rows.map(\.popularitySortValue) == page.rows.map(\.popularitySortValue).sorted(by: >))
@@ -239,6 +271,21 @@ struct KeywordWorkspaceModelTests {
         #expect(model.page(for: options).rows.map(\.row.track.term) == ["savings"])
         options.searchText = ""
         #expect(model.page(for: options).rows.count == 2)
+    }
+
+    /// A window can stay open for days without any new search.
+    @Test
+    func aSearchLeavesTheDateRangeWhenItGetsTooOld() async throws {
+        let now = Date.now
+        let cutoff = try #require(TrendDateRange.last7Days.cutoffDate(relativeTo: now, calendar: .current))
+        await load([makeKeywordRow("budget", ranks: [9, 4], latestSearch: cutoff.addingTimeInterval(86_400 + 60))])
+        var options = KeywordWorkspaceOptions()
+        options.state.selectedDateRange = .last7Days
+        func ranks(after seconds: TimeInterval) -> [Int?]? {
+            model.page(for: options, now: now.addingTimeInterval(seconds)).rows.first?.row.trendSnapshots.map(\.rank)
+        }
+        #expect(ranks(after: 0) == [9, 4])
+        #expect(ranks(after: 120) == [4])
     }
 
     // MARK: - Helpers

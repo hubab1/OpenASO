@@ -19,7 +19,7 @@ extension RatingHistoryStore {
         func precedes(_ lhs: RatingHistoryRecord, _ rhs: RatingHistoryRecord) -> Bool {
             if self == .ratingDate, lhs.ratingDate != rhs.ratingDate { return lhs.ratingDate > rhs.ratingDate }
             return lhs.observedAt == rhs.observedAt
-                ? lhs.identityKey < rhs.identityKey : lhs.observedAt > rhs.observedAt
+                ? lhs.exactKey < rhs.exactKey : lhs.observedAt > rhs.observedAt
         }
     }
 
@@ -68,7 +68,7 @@ extension RatingHistoryStore {
     private static func isAfter(_ value: RatingHistoryRecord, cursor: Cursor?) -> Bool {
         guard let cursor else { return true }
         return value.observedAt < cursor.observedAt
-            || (value.observedAt == cursor.observedAt && value.identityKey > cursor.identityKey)
+            || (value.observedAt == cursor.observedAt && value.exactKey > ExactText(cursor.identityKey))
     }
 
     /// The archives with records in this period, without their payloads.

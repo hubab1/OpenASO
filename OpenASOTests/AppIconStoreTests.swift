@@ -43,6 +43,7 @@ struct AppIconStoreTests {
 
         await store.invalidate(appStoreID: 7)
         #expect(store.cachedImage(for: 7, iconURLString: url, pointSize: 24, displayScale: 2) == nil)
+        #expect(try await load(7) == nil)
     }
 
     @Test

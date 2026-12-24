@@ -31,6 +31,14 @@ actor BackgroundModelStore {
         return try await readers[reader].read(operation)
     }
 
+    /// Reads rows that one save replaces together, such as a search and its
+    /// results. Waits for a save in progress, so it never sees half of it.
+    func readTransaction<Value: Sendable>(
+        _ operation: @Sendable (ModelContext) throws -> Value
+    ) async throws -> Value {
+        try await read { try ModelContainerFactory.withReadTransaction(in: $0, operation) }
+    }
+
     func write<Value: Sendable>(
         _ operation: @Sendable (ModelContext) throws -> Value
     ) async throws -> Value {

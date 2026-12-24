@@ -77,6 +77,7 @@ struct AddKeywordsSheet: View {
                 Button("Cancel") {
                     dismiss()
                 }
+                .disabled(isSubmitting)
                 Button(isRefreshInProgress ? "Queue Add Tracks" : "Add Tracks", action: addTracks)
                     .disabled(isSubmitting)
                     .keyboardShortcut(.defaultAction)
@@ -85,6 +86,8 @@ struct AddKeywordsSheet: View {
         .padding(24)
         .frame(minWidth: 720, idealHeight: 720)
         .presentationSizing(.fitted)
+        // Closing it would not stop the keywords from being added.
+        .interactiveDismissDisabled(isSubmitting)
     }
 
     private func addTracks() {

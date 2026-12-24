@@ -976,12 +976,16 @@ final class OpenASOMCPService: Sendable {
     let (lowestRating, highestRating) = (ratingMin ?? .min, ratingMax ?? .max)
     let (earliestDate, latestDate) = (dateFrom ?? .distantPast, dateTo ?? .distantFuture)
     return try await backgroundModelStore.read { modelContext in
-      let isListed = #Predicate<AppStorefrontReview> { review in
+      // One predicate for all of this takes the compiler too long.
+      let isInRange = #Predicate<AppStorefrontReview> { review in
         review.reviewKey >= firstKey && review.reviewKey < endKey
-          && (includesEveryStorefront || storefronts.contains(review.storefront))
-          && (includesEveryVersion || review.version == version)
           && review.rating >= lowestRating && review.rating <= highestRating
           && review.reviewedAt >= earliestDate && review.reviewedAt <= latestDate
+      }
+      let isListed = #Predicate<AppStorefrontReview> { review in
+        isInRange.evaluate(review)
+          && (includesEveryStorefront || storefronts.contains(review.storefront))
+          && (includesEveryVersion || review.version == version)
       }
       var descriptor = FetchDescriptor(
         predicate: isListed,
@@ -1100,7 +1104,7 @@ final class OpenASOMCPService: Sendable {
       expectedScope: scope
     )
 
-    return try await backgroundModelStore.read { modelContext in
+    return try await backgroundModelStore.readTransaction { modelContext in
       let trackDescriptor = FetchDescriptor<TrackedAppKeyword>(
         predicate: #Predicate { track in
           track.appStoreID == appStoreID
@@ -1127,24 +1131,21 @@ final class OpenASOMCPService: Sendable {
       let keys = StoredKeyRange(
         childrenOf: trackIdentityKeys.count == 1 ? trackIdentityKeys[0] : "\(appStoreID)")
       let (firstKey, endKey) = (keys.first, keys.end)
-      let countPredicate = #Predicate<TrackedKeywordDailyRanking> { snapshot in
+      let isInScope = #Predicate<TrackedKeywordDailyRanking> { snapshot in
         snapshot.snapshotKey >= firstKey && snapshot.snapshotKey < endKey
           && trackIdentityKeys.contains(snapshot.trackIdentityKey)
           && snapshot.searchedAt >= minimumDate
           && snapshot.searchedAt <= maximumDate
       }
       let total = try modelContext.fetchCount(
-        FetchDescriptor<TrackedKeywordDailyRanking>(predicate: countPredicate)
+        FetchDescriptor<TrackedKeywordDailyRanking>(predicate: isInScope)
       )
       let hasCursor = historyCursor != nil
       let cursorTimestamp = historyCursor?.timestamp ?? .distantFuture
       let cursorTieKey = historyCursor?.tieKey ?? ""
       var snapshotDescriptor = FetchDescriptor<TrackedKeywordDailyRanking>(
         predicate: #Predicate { snapshot in
-          snapshot.snapshotKey >= firstKey && snapshot.snapshotKey < endKey
-            && trackIdentityKeys.contains(snapshot.trackIdentityKey)
-            && snapshot.searchedAt >= minimumDate
-            && snapshot.searchedAt <= maximumDate
+          isInScope.evaluate(snapshot)
             && (!hasCursor
               || snapshot.searchedAt < cursorTimestamp
               || (snapshot.searchedAt == cursorTimestamp && snapshot.snapshotKey > cursorTieKey))
@@ -1239,7 +1240,7 @@ final class OpenASOMCPService: Sendable {
       expectedScope: scope
     )
 
-    return try await backgroundModelStore.read { modelContext in
+    return try await backgroundModelStore.readTransaction { modelContext in
       let trackDescriptor = FetchDescriptor<TrackedAppKeyword>(
         predicate: #Predicate { track in
           track.appStoreID == appStoreID
@@ -1263,24 +1264,21 @@ final class OpenASOMCPService: Sendable {
       let minimumDate = dateFrom ?? .distantPast
       let maximumDate = dateTo ?? .distantFuture
       let recoveryPrefix = RankingCrawlRecord.trackedRecoveryObservationKeyPrefix
-      let countPredicate = #Predicate<RankingCrawlRecord> { crawl in
+      let isInScope = #Predicate<RankingCrawlRecord> { crawl in
         queryKeys.contains(crawl.queryKey)
           && crawl.observedAt >= minimumDate
           && crawl.observedAt <= maximumDate
           && !crawl.observationKey.starts(with: recoveryPrefix)
       }
       let total = try modelContext.fetchCount(
-        FetchDescriptor<RankingCrawlRecord>(predicate: countPredicate)
+        FetchDescriptor<RankingCrawlRecord>(predicate: isInScope)
       )
       let hasCursor = historyCursor != nil
       let cursorTimestamp = historyCursor?.timestamp ?? .distantFuture
       let cursorTieKey = historyCursor?.tieKey ?? ""
       var crawlDescriptor = FetchDescriptor<RankingCrawlRecord>(
         predicate: #Predicate { crawl in
-          queryKeys.contains(crawl.queryKey)
-            && crawl.observedAt >= minimumDate
-            && crawl.observedAt <= maximumDate
-            && !crawl.observationKey.starts(with: recoveryPrefix)
+          isInScope.evaluate(crawl)
             && (!hasCursor
               || crawl.observedAt < cursorTimestamp
               || (crawl.observedAt == cursorTimestamp && crawl.observationKey > cursorTieKey))
@@ -1755,7 +1753,6 @@ final class OpenASOMCPService: Sendable {
         }
       }
       try TrackedKeywordWriter.delete(identityKeys: removedKeys, in: modelContext)
-      try Task.checkCancellation()
       var summary = OpenASOMCPMutationSummary.empty
       summary.removed = removed.count
       summary.skipped = skipped.count
@@ -2511,8 +2508,8 @@ final class OpenASOMCPService: Sendable {
           identityKeys: fetchedResults.map(\.request.identityKey), in: modelContext
         )
         let summaries = Dictionary(
-          uniqueKeysWithValues: try Self.keywordSummaries(for: tracks, in: modelContext)
-            .map { ($0.trackIdentityKey, $0) }
+          try Self.keywordSummaries(for: tracks, in: modelContext).map { ($0.trackIdentityKey, $0) },
+          uniquingKeysWith: { first, _ in first }
         )
         return fetchedResults.compactMap { item -> OpenASOMCPKeywordRefreshOutcome? in
           guard let track = summaries[item.request.identityKey] else { return nil }
@@ -2599,9 +2596,9 @@ final class OpenASOMCPService: Sendable {
         var errors: [String: String] = [:]
         var skipped: Set<String> = []
         let identityKeys = Dictionary(
-          uniqueKeysWithValues: try Self.trackedKeywords(
-            identityKeys: trackIdentityKeys, in: modelContext
-          ).map { ($0.persistentModelID, $0.identityKey) }
+          try Self.trackedKeywords(identityKeys: trackIdentityKeys, in: modelContext)
+            .map { ($0.persistentModelID, $0.identityKey) },
+          uniquingKeysWith: { first, _ in first }
         )
         for outcome in refreshResult.outcomes {
           guard let identityKey = identityKeys[outcome.trackID] else { continue }
@@ -5246,7 +5243,7 @@ extension OpenASOMCPService {
     let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
       predicate: #Predicate { identityKeys.contains($0.identityKey) }
     ))
-    let tracksByKey = Dictionary(uniqueKeysWithValues: tracks.map { ($0.identityKey, $0) })
+    let tracksByKey = Dictionary(tracks.map { ($0.identityKey, $0) }, uniquingKeysWith: { first, _ in first })
     return identityKeys.compactMap { tracksByKey[$0] }
   }
 
@@ -5582,7 +5579,7 @@ private struct CompetitorRanks: Sendable {
       let lists = try chunk.expandedLists()
       let texts = try chunk.expandedTexts()
       for (index, crawl) in lists.crawls.enumerated().reversed() where crawl.observedAt >= cutoff {
-        for entry in try lists.entries(inCrawl: index, limit: 10) where entry.position <= 10 {
+        for entry in try lists.entries(inCrawl: index, maximumPosition: 10) {
           let competitorID = lists.appStoreIDs[entry.record]
           guard competitorID != appStoreID else { continue }
           if ranksByApp[competitorID]?.add(position: entry.position) == nil {

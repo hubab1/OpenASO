@@ -19,31 +19,31 @@ enum RatingHistoryFormat {
     private struct Origin: Equatable {
         let submissionCount: Int
         let winningCount: Int
-        let confidenceRaw: String?
-        let sourceRaw: String
+        let confidenceRaw: ExactText?
+        let sourceRaw: ExactText
         let storeAppID: Int64?
 
         init(_ record: RatingHistoryRecord) {
             submissionCount = record.submissionCount
             winningCount = record.winningCount
-            confidenceRaw = record.confidenceRaw
-            sourceRaw = record.sourceRaw
+            confidenceRaw = record.confidenceRaw.map(ExactText.init)
+            sourceRaw = ExactText(record.sourceRaw)
             storeAppID = record.storeAppID
         }
 
         init(from reader: inout PackedReader) throws {
             submissionCount = Int(try reader.readNumber())
             winningCount = Int(try reader.readNumber())
-            confidenceRaw = try reader.readOptionalString()
-            sourceRaw = try reader.readString()
+            confidenceRaw = try reader.readOptionalString().map(ExactText.init)
+            sourceRaw = ExactText(try reader.readString())
             storeAppID = try reader.readOptionalNumber()
         }
 
         func write(to writer: inout PackedWriter) {
             writer.append(number: Int64(submissionCount))
             writer.append(number: Int64(winningCount))
-            writer.append(optionalString: confidenceRaw)
-            writer.append(string: sourceRaw)
+            writer.append(optionalString: confidenceRaw?.value)
+            writer.append(string: sourceRaw.value)
             writer.append(optionalNumber: storeAppID)
         }
     }
@@ -54,7 +54,7 @@ enum RatingHistoryFormat {
         let days = records.map { dayNumber(of: $0.ratingDate, year: year) }
         let usesExplicitDates = days.contains(nil)
         let keyStart = identityKeyStart(appStoreID: appStoreID, storefront: storefront)
-        let usesExplicitKeys = records.contains { $0.identityKey != keyStart + $0.ratingDate }
+        let usesExplicitKeys = records.contains { ExactText($0.identityKey) != ExactText(keyStart + $0.ratingDate) }
         var writer = PackedWriter()
         writer.append(count: records.count)
         writer.append(byte: (usesExplicitDates ? hasExplicitDates : 0) | (usesExplicitKeys ? hasExplicitKeys : 0))
@@ -115,7 +115,8 @@ enum RatingHistoryFormat {
                 fiveStarRatingCount: counts[5][index],
                 observedAt: Date(timeIntervalSinceReferenceDate: observedAt[index]),
                 submissionCount: origin.submissionCount, winningCount: origin.winningCount,
-                confidenceRaw: origin.confidenceRaw, sourceRaw: origin.sourceRaw, storeAppID: origin.storeAppID
+                confidenceRaw: origin.confidenceRaw?.value, sourceRaw: origin.sourceRaw.value,
+                storeAppID: origin.storeAppID
             ))
         }
         guard reader.isAtEnd else { throw PackedPayloadError.damaged }

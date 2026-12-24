@@ -134,11 +134,14 @@ struct ReviewPage: Equatable, Sendable {
         let cutoffDate = filter.timeFrame.cutoffDate(relativeTo: .now) ?? .distantPast
         let rating = filter.rating.rating ?? 0
         let sourceRaw = filter.source?.rawValue ?? ""
+        // One predicate for all of this takes the compiler too long.
+        let isInRange = #Predicate<AppStorefrontReview> { review in
+            review.reviewKey >= firstKey && review.reviewKey < endKey && review.reviewedAt >= cutoffDate
+        }
         var descriptor = FetchDescriptor<AppStorefrontReview>(
             predicate: #Predicate { review in
-                review.reviewKey >= firstKey && review.reviewKey < endKey
+                isInRange.evaluate(review)
                     && (storefronts.isEmpty || storefronts.contains(review.storefront))
-                    && review.reviewedAt >= cutoffDate
                     && (rating == 0 || review.rating == rating)
                     && (sourceRaw.isEmpty || review.sourceRaw == sourceRaw)
             },

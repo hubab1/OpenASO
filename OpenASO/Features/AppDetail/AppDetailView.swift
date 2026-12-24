@@ -249,6 +249,7 @@ private struct AppDetailPages: View {
         ZStack {
             PausablePage(isActive: !showsRatings, content: AppKeywordsView(
                 workspace: workspace,
+                table: options.keywordTable(for: app.appStoreID),
                 storefront: options.storefront,
                 searchText: options.searchText,
                 state: options.keywordState

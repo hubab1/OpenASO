@@ -29,6 +29,13 @@ struct RatingHistoryRecord: Codable, Equatable, Sendable {
     }
 }
 
+extension RatingHistoryRecord: ExactlyPacked {
+    var texts: [String?] { [identityKey, storefront, ratingDate, confidenceRaw, sourceRaw] }
+
+    /// Two days of one archive can differ in nothing but the bytes of a key.
+    var exactKey: ExactText { ExactText(identityKey) }
+}
+
 extension RatingHistoryRecord {
     init(_ value: AppDailyRating) {
         identityKey = value.identityKey
@@ -162,7 +169,6 @@ struct PackedRatingHistory: Equatable, Sendable {
     /// Positional JSON, written before schema V8 and repacked by its upgrade.
     static let jsonFormat = 1
     static let columnFormat = 2
-    static let maximumRecordCount = 512
 
     let appStoreID: Int64
     let storefront: String
@@ -180,9 +186,7 @@ struct PackedRatingHistory: Equatable, Sendable {
     /// Row metadata is enough to page through archives, so reject values that
     /// cannot be right before trusting a row's counts and dates.
     static func hasValidMetadata(recordCount: Int, formatVersion: Int, byteCount: Int) -> Bool {
-        (1...maximumRecordCount).contains(recordCount)
-            && (formatVersion == jsonFormat || formatVersion == columnFormat)
-            && byteCount > 0 && byteCount <= PackedPayload.maximumByteCount
+        recordCount > 0 && byteCount > 0 && (formatVersion == jsonFormat || formatVersion == columnFormat)
     }
 }
 
@@ -202,14 +206,14 @@ extension PackedRatingHistory {
 
     init(records: [RatingHistoryRecord], appStoreID: Int64, storefront: String, year: String) throws {
         let key = RatingHistoryChunk.key(appStoreID: appStoreID, storefront: storefront, year: year)
-        let sorted = records.sorted { $0.identityKey < $1.identityKey }
-        guard (1...Self.maximumRecordCount).contains(sorted.count),
-              zip(sorted, sorted.dropFirst()).allSatisfy({ $0.identityKey < $1.identityKey }),
-              sorted.allSatisfy({ $0.ratingDate.prefix(4) == year }) else {
+        let sorted = records.sorted { $0.exactKey < $1.exactKey }
+        guard !sorted.isEmpty, zip(sorted, sorted.dropFirst()).allSatisfy({ $0.exactKey < $1.exactKey }),
+              sorted.allSatisfy({ ExactText($0.chunkKey) == ExactText(key) }) else {
             throw RatingHistoryError.invalidArchive(key)
         }
         let bytes = RatingHistoryFormat.encode(sorted, appStoreID: appStoreID, storefront: storefront, year: year)
-        guard try RatingHistoryFormat.decode(bytes, appStoreID: appStoreID, storefront: storefront, year: year) == sorted else {
+        let decoded = try RatingHistoryFormat.decode(bytes, appStoreID: appStoreID, storefront: storefront, year: year)
+        guard decoded.count == sorted.count, zip(decoded, sorted).allSatisfy({ $0.isIdentical(to: $1) }) else {
             throw RatingHistoryError.invalidArchive(key)
         }
         let packed = try PackedPayload(packing: bytes)
@@ -253,11 +257,11 @@ extension PackedRatingHistory {
         }
         let values = try JSONDecoder().decode([RatingHistoryRecord].self, from: data)
         let key = identityKey
-        guard Set(values.map(\.identityKey)).count == values.count,
+        guard Set(values.map(\.exactKey)).count == values.count,
               values.allSatisfy({ $0.chunkKey == key }) else {
             throw RatingHistoryError.invalidArchive(key)
         }
-        return values.sorted { $0.identityKey < $1.identityKey }
+        return values.sorted { $0.exactKey < $1.exactKey }
     }
 }
 
@@ -344,7 +348,7 @@ enum RatingHistoryStore {
 
         for ((observation, scope), archiveKey) in zip(zip(observations, scopes), archiveKeys) {
             var record = observation.record
-            if let previous = archives[archiveKey]?.record(for: record.identityKey) {
+            if let previous = archives[archiveKey]?.record(for: record.exactKey) {
                 guard isOutdated(previous.observedAt, by: record) else { continue }
                 if !observation.replacesStarCounts { record.retainStarCounts(from: previous) }
             }
@@ -390,7 +394,7 @@ enum RatingHistoryStore {
     /// An archive whose records an ingestion reads and changes.
     private struct OpenArchive {
         private(set) var row: RatingHistoryChunk?
-        /// Ascending by identity key, so a new day nearly always comes last.
+        /// Ascending by key, so a new day nearly always comes last.
         private var records: [RatingHistoryRecord] = []
         private(set) var isChanged = false
 
@@ -402,17 +406,17 @@ enum RatingHistoryStore {
         }
 
         /// The last record that does not come behind this key.
-        private func position(of key: String) -> Int? { records.lastIndex { $0.identityKey <= key } }
+        private func position(of key: ExactText) -> Int? { records.lastIndex { $0.exactKey <= key } }
 
-        func record(for key: String) -> RatingHistoryRecord? {
-            guard let position = position(of: key), records[position].identityKey == key else { return nil }
+        func record(for key: ExactText) -> RatingHistoryRecord? {
+            guard let position = position(of: key), records[position].exactKey == key else { return nil }
             return records[position]
         }
 
         mutating func set(_ record: RatingHistoryRecord) {
-            let position = position(of: record.identityKey)
-            if let position, records[position].identityKey == record.identityKey {
-                guard records[position] != record else { return }
+            let position = position(of: record.exactKey)
+            if let position, records[position].exactKey == record.exactKey {
+                guard !records[position].isIdentical(to: record) else { return }
                 records[position] = record
             } else {
                 records.insert(record, at: position.map { $0 + 1 } ?? 0)

@@ -1228,6 +1228,34 @@ struct RankingRefreshCoordinatorTests {
     }
 
     @Test
+    func aLateResponseDoesNotReplaceAPageThatWasFoundUnchangedSince() throws {
+        let container = try makeInMemoryContainer()
+        let modelContext = ModelContext(container)
+        let catalogService = AppCatalogService(appResolver: StubAppResolver())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+        for (text, hour) in [("current", 0), ("current", 2), ("stale", 1)] {
+            _ = try catalogService.upsertStoreApp(
+                from: SearchRankingItem(
+                    position: 1, appStoreID: 300, bundleID: "com.example.app", name: text, sellerName: "Example",
+                    descriptionText: text, screenshotURLs: ["https://example.com/\(text).png"], platform: .iphone
+                ),
+                storefrontCode: "us", rankingSource: .iTunesFallback, fetchedAt: start.addingTimeInterval(Double(hour) * 3_600),
+                requestedPlatform: .iphone, in: modelContext
+            )
+            try modelContext.save()
+        }
+
+        let storeApp = try #require(modelContext.fetch(FetchDescriptor<StoreApp>()).first)
+        let metadata = try #require(modelContext.fetch(FetchDescriptor<AppStorefrontMetadata>()).first)
+        let listing = try #require(StorefrontListingStore.listings(appStoreID: 300, in: modelContext)["us"])
+        #expect(storeApp.name == "current")
+        #expect(metadata.name == "current")
+        #expect(listing.descriptionText == "current")
+        #expect(listing.screenshots.map(\.urlString) == ["https://example.com/current.png"])
+    }
+
+    @Test
     func screenshotsThatWereNotFoundAgainKeepTheirDate() throws {
         let container = try makeInMemoryContainer()
         let modelContext = ModelContext(container)
@@ -1638,6 +1666,10 @@ struct RankingRefreshCoordinatorTests {
             observedAt: now.addingTimeInterval(-86_400),
             position: 4
         )
+        try modelContext.save()
+
+        // Stored searches count without the query they were run for.
+        for query in try modelContext.fetch(FetchDescriptor<KeywordQuery>()) { modelContext.delete(query) }
         try modelContext.save()
 
         let suggestions = try KeywordSuggestionService(now: { now }).suggestions(

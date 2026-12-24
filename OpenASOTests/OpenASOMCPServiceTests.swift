@@ -863,6 +863,28 @@ struct OpenASOMCPServiceTests {
     }
 
     @Test
+    func listCompetitorsCountsEveryAppOnASharedTenthPlace() async throws {
+        let context = try MCPTestContext()
+        let target = try context.insertTrackedApp(appStoreID: 123, name: "Focus Timer").storeApp
+        let track = try context.insertKeyword("focus timer", trackedApp: target, storefront: "us")
+        try context.insertRankingCrawl(
+            keyword: "focus timer",
+            query: track.query,
+            storefront: "us",
+            observedAt: isoDate("2026-05-01T10:00:00Z"),
+            rows: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11].enumerated().map { index, position in
+                RankingRow(position: position, appStoreID: Int64(1_001 + index), name: "App \(index + 1)")
+            }
+        )
+
+        let competitors = try await context.service.listCompetitors(
+            appStoreID: 123, storefronts: ["US"], platform: "iphone", limit: 20
+        )
+
+        #expect(Set(competitors.map(\.appStoreID)) == Set((1_001...1_011).map(String.init)))
+    }
+
+    @Test
     func suggestKeywordsUsesMetadataAndLiveRankingEvidenceForUntrackedApp() async throws {
         let rankingProvider = StubMCPRankingProvider(pages: [
             "calorie tracker::us::iphone": SearchRankingPage(items: [

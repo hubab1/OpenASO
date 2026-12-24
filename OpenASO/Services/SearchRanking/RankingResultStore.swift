@@ -83,31 +83,35 @@ private extension RankingResultChunk {
     }
 }
 
-/// Tells whether the lists of a chunk are still the ones that were read.
-struct RankingListsVersion: Equatable, Sendable {
+/// Tells whether a chunk still holds what was read.
+struct RankingChunkVersion: Equatable, Sendable {
     let chunkKey: String
     let queryKey: String
     fileprivate let formatVersion: Int
-    private let byteCount: Int
-    private let checksum: Int64
+    private let listsChecksum: Int64
+    private let textsChecksum: Int64
 
     fileprivate init(_ chunk: RankingResultChunk) {
         chunkKey = chunk.identityKey
         queryKey = chunk.queryKey
         formatVersion = chunk.formatVersion
-        byteCount = chunk.listsByteCount
-        checksum = chunk.listsChecksum
+        listsChecksum = chunk.listsChecksum
+        textsChecksum = chunk.textsChecksum
+    }
+
+    fileprivate static var fetchedProperties: [PartialKeyPath<RankingResultChunk>] {
+        [\.identityKey, \.queryKey, \.formatVersion, \.listsChecksum, \.textsChecksum]
     }
 }
 
 /// The packed lists of one chunk, copied out of its model so that they can be
 /// expanded on any thread.
 struct PackedRankingLists: Sendable {
-    let version: RankingListsVersion
+    let version: RankingChunkVersion
     private let payload: PackedPayload
 
     fileprivate init(_ chunk: RankingResultChunk) {
-        version = RankingListsVersion(chunk)
+        version = RankingChunkVersion(chunk)
         payload = chunk.packedLists
     }
 
@@ -204,26 +208,26 @@ enum RankingResultStore {
     static func lists(
         of crawls: [RankingCrawlRecord], limit: Int = .max, in context: ModelContext
     ) throws -> [String: RankedAppList] {
-        try lists(
-            observationKeysByChunk: Dictionary(grouping: crawls, by: chunkKey(of:)).mapValues { Set($0.map(\.observationKey)) },
-            limit: limit, in: context
-        )
+        let observationKeys = Dictionary(grouping: crawls) { ExactText(chunkKey(of: $0)) }
+            .mapValues { Set($0.map(\.observationKey)) }
+        return try lists(observationKeysByChunk: observationKeys, limit: limit, in: context)
     }
 
     static func lists(
-        observationKeysByChunk: [String: Set<String>], limit: Int = .max, in context: ModelContext
+        observationKeysByChunk: [ExactText: Set<String>], limit: Int = .max, maximumPosition: Int = .max,
+        in context: ModelContext
     ) throws -> [String: RankedAppList] {
         let context = reader(for: context)
         var result: [String: RankedAppList] = [:]
-        for keys in Array(observationKeysByChunk.keys).batches(of: fetchBatchSize) {
+        for keys in observationKeysByChunk.keys.map(\.value).batches(of: fetchBatchSize) {
             let chunks = try context.fetch(FetchDescriptor<RankingResultChunk>(
                 predicate: #Predicate { keys.contains($0.identityKey) }
-            )).map { (observationKeysByChunk[$0.identityKey] ?? [], PackedRankingChunk($0)) }
+            )).map { (observationKeysByChunk[ExactText($0.identityKey)] ?? [], PackedRankingChunk($0)) }
             let found = try chunks.concurrentMap(batchSize: 4) { wanted, chunk in
                 let lists = try chunk.expandedLists()
                 let texts = try chunk.expandedTexts()
                 return try lists.crawls.enumerated().filter { wanted.contains($0.element.observationKey) }.map { index, crawl in
-                    let apps = try lists.entries(inCrawl: index, limit: limit).map {
+                    let apps = try lists.entries(inCrawl: index, limit: limit, maximumPosition: maximumPosition).map {
                         try texts.app(record: $0.record, position: $0.position, appStoreID: lists.appStoreIDs[$0.record])
                     }
                     return (crawl.observationKey, RankedAppList(apps: apps, appCount: crawl.appCount))
@@ -241,18 +245,23 @@ enum RankingResultStore {
     }
 
     /// The versions of all stored periods, oldest first for each query.
-    static func listVersions(queryKeys: [String], in context: ModelContext) throws -> [RankingListsVersion] {
+    static func versions(queryKeys: [String], in context: ModelContext) throws -> [RankingChunkVersion] {
         let context = reader(for: context)
         return try queryKeys.batches(of: fetchBatchSize).flatMap { keys in
             var descriptor = FetchDescriptor<RankingResultChunk>(
                 predicate: #Predicate { keys.contains($0.queryKey) },
                 sortBy: [SortDescriptor(\.queryKey), SortDescriptor(\.period)]
             )
-            descriptor.propertiesToFetch = [
-                \.identityKey, \.queryKey, \.formatVersion, \.listsByteCount, \.listsChecksum
-            ]
-            return try context.fetch(descriptor).map(RankingListsVersion.init)
+            descriptor.propertiesToFetch = RankingChunkVersion.fetchedProperties
+            return try context.fetch(descriptor).map(RankingChunkVersion.init)
         }
+    }
+
+    /// The keys of all periods with searches since `cutoff`.
+    static func chunkKeys(since cutoff: Date, in context: ModelContext) throws -> [String] {
+        var descriptor = FetchDescriptor<RankingResultChunk>(predicate: #Predicate { $0.lastObservedAt >= cutoff })
+        descriptor.propertiesToFetch = [\.identityKey]
+        return try reader(for: context).fetch(descriptor).map(\.identityKey)
     }
 
     /// Packed lists of whole periods. Leaves the app names on disk.
@@ -275,7 +284,7 @@ enum RankingResultStore {
     }
 
     private static var packedListProperties: [PartialKeyPath<RankingResultChunk>] {
-        [\.identityKey, \.queryKey, \.formatVersion, \.lists, \.listsByteCount, \.listsChecksum]
+        RankingChunkVersion.fetchedProperties + [\.lists, \.listsByteCount]
     }
 
     /// Lists with their app names for whole periods, oldest first for each

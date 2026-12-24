@@ -7,6 +7,7 @@ struct KeywordWorkspaceOptions: Equatable {
     var state = KeywordWorkspaceState()
     /// The keywords in the chart. Nil stands for the ten best ones.
     var chartKeys: Set<String>?
+    var sortOrder = [KeyPathComparator(\KeywordTablePresentationRow.positionSortValue)]
 
     fileprivate var filters: KeywordWorkspaceProjection.Filters {
         KeywordWorkspaceProjection.Filters(
@@ -48,22 +49,19 @@ private extension AppPlatform {
     }
 }
 
-/// The keywords of one app with the chosen date range as their trend.
+/// The keywords of one app with the searches of a date range as their trend.
 struct RangedKeywords {
     /// Best rank first.
     let rows: [KeywordWorkspaceRow]
     /// In the order of the table.
     let tableRows: [KeywordTablePresentationRow]
-    let sortOrder: [KeyPathComparator<KeywordTablePresentationRow>]
 
     init(
-        _ rows: [KeywordWorkspaceRow], dateRange: TrendDateRange, now: Date = .now,
+        _ rows: [KeywordWorkspaceRow], since cutoff: Date?,
         sortOrder: [KeyPathComparator<KeywordTablePresentationRow>]
     ) {
-        let cutoff = dateRange.cutoffDate(relativeTo: now, calendar: .current)
         let rows = rows.map { $0.limitingTrend(to: cutoff) }
         self.rows = rows
-        self.sortOrder = sortOrder
         tableRows = rows.map { KeywordTablePresentationRow(row: $0) }.sorted(using: sortOrder)
     }
 }
@@ -78,7 +76,7 @@ struct KeywordWorkspacePage {
     let chart: KeywordRankingChart
     let summary: KeywordWorkspaceSummary
 
-    init(_ keywords: RangedKeywords, options: KeywordWorkspaceOptions) {
+    init(_ keywords: RangedKeywords, options: KeywordWorkspaceOptions, now: Date = .now) {
         let storefrontRows = keywords.rows.filter { options.storefront.matches($0.track.storefront) }
         let rows = KeywordWorkspaceProjection.filteredRows(
             storefrontRows.filter { options.state.selectedPlatformFilter.matches($0.track.platform) },
@@ -90,13 +88,13 @@ struct KeywordWorkspacePage {
         hasKeywords = !storefrontRows.isEmpty
         showsPlatforms = Set(rows.map(\.track.platform)).count > 1
         self.chartKeys = chartKeys
-        chart = KeywordRankingChart(series: series)
+        chart = KeywordRankingChart(series: series, now: now)
         summary = KeywordWorkspaceSummary(rows: rows, charted: series)
 
-        if keywords.sortOrder.contains(where: { $0.keyPath == \KeywordTablePresentationRow.chartSelectionSortValue }) {
+        if options.sortOrder.contains(where: { $0.keyPath == \KeywordTablePresentationRow.chartSelectionSortValue }) {
             self.rows = rows
                 .map { KeywordTablePresentationRow(row: $0, isSelectedForChart: chartKeys.contains($0.id)) }
-                .sorted(using: keywords.sortOrder)
+                .sorted(using: options.sortOrder)
         } else {
             let ids = Set(rows.map(\.id))
             self.rows = keywords.tableRows.filter { ids.contains($0.id) }.map { row in
@@ -113,7 +111,7 @@ struct KeywordWorkspacePage {
         let candidates = rows.indices.filter { !rows[$0].trendPoints.isEmpty }.map { index in
             (rank: rows[index].positionSortValue, popularity: rows[index].popularitySortValue, index: index)
         }
-        let best = candidates.sorted { ($0.rank, -$0.popularity, $0.index) < ($1.rank, -$1.popularity, $1.index) }
+        let best = candidates.sorted { ($0.rank, $1.popularity, $0.index) < ($1.rank, $0.popularity, $1.index) }
         return Set(best.prefix(10).map { rows[$0.index].id })
     }
 }

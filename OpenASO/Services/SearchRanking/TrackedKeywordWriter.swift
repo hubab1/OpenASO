@@ -44,46 +44,66 @@ enum TrackedKeywordWriter {
         track.notes = notes
     }
 
-    /// Removes all keywords of an app and returns how many it had.
-    static func deleteAll(ofApp appStoreID: Int64, in modelContext: ModelContext) throws -> Int {
+    /// Removes an app with all of its keywords and returns how many it had.
+    static func deleteApp(_ appStoreID: Int64, in modelContext: ModelContext) throws -> Int {
         let identityKeys = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
             predicate: #Predicate { $0.appStoreID == appStoreID }
         )).map(\.identityKey)
         try delete(identityKeys: Set(identityKeys), in: modelContext)
+        for app in try modelContext.fetch(FetchDescriptor<TrackedApp>(
+            predicate: #Predicate { $0.appStoreID == appStoreID }
+        )) {
+            modelContext.delete(app)
+        }
         return identityKeys.count
     }
 
     /// Removes the keywords with their daily ranks and refresh state. The
     /// searches and metrics stay, because other apps can track the same ones.
+    ///
+    /// SwiftData deletes many rows at once immediately, and a later error does
+    /// not bring them back. So this cannot be cancelled once it began.
     static func delete(identityKeys: Set<String>, in modelContext: ModelContext) throws {
+        try Task.checkCancellation()
         for identityKeys in Array(identityKeys).batches(of: 500) {
             let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>(
                 predicate: #Predicate { identityKeys.contains($0.identityKey) }
             ))
             for track in tracks {
-                try Task.checkCancellation()
-                // Match keys instead of following relationships, which can
-                // miss rows from older versions.
-                let identityKey = track.identityKey
-                let snapshotKeys = StoredKeyRange(childrenOf: identityKey)
-                let (firstKey, endKey) = (snapshotKeys.first, snapshotKeys.end)
-                try modelContext.delete(model: TrackedKeywordRankedResult.self, where: #Predicate {
-                    $0.snapshotKey >= firstKey && $0.snapshotKey < endKey
-                })
-                try modelContext.delete(model: TrackedRankingCrawlLink.self, where: #Predicate {
-                    $0.snapshotKey >= firstKey && $0.snapshotKey < endKey
-                })
-                try modelContext.delete(model: TrackedKeywordDailyRanking.self, where: #Predicate {
-                    $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && $0.trackIdentityKey == identityKey
-                })
-                try modelContext.delete(model: TrackedKeywordRefreshStatus.self, where: #Predicate {
-                    $0.trackIdentityKey == identityKey
-                })
-                try modelContext.delete(model: TrackedAppKeywordRefreshAttempt.self, where: #Predicate {
-                    $0.trackIdentityKey == identityKey
-                })
+                try deleteHistory(ofKeyword: track.identityKey, in: modelContext)
                 modelContext.delete(track)
             }
         }
+    }
+
+    /// Matches keys instead of following relationships, which can miss rows
+    /// from older versions.
+    private static func deleteHistory(ofKeyword identityKey: String, in modelContext: ModelContext) throws {
+        let keys = StoredKeyRange(childrenOf: identityKey)
+        let (firstKey, endKey) = (keys.first, keys.end)
+        // A keyword can contain "::" itself. The range of "a" then also has
+        // the rows of "a::us::iphone::b", which must stay.
+        let sharesRange = try modelContext.fetchCount(FetchDescriptor<TrackedAppKeyword>(predicate: #Predicate {
+            $0.identityKey >= firstKey && $0.identityKey < endKey
+        })) > 0
+        let ownKeys = sharesRange ? try modelContext.fetch(FetchDescriptor<TrackedKeywordDailyRanking>(predicate: #Predicate {
+            $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && $0.trackIdentityKey == identityKey
+        })).map(\.snapshotKey) : []
+
+        try modelContext.delete(model: TrackedKeywordRankedResult.self, where: #Predicate {
+            $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && (!sharesRange || ownKeys.contains($0.snapshotKey))
+        })
+        try modelContext.delete(model: TrackedRankingCrawlLink.self, where: #Predicate {
+            $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && (!sharesRange || ownKeys.contains($0.snapshotKey))
+        })
+        try modelContext.delete(model: TrackedKeywordDailyRanking.self, where: #Predicate {
+            $0.snapshotKey >= firstKey && $0.snapshotKey < endKey && $0.trackIdentityKey == identityKey
+        })
+        try modelContext.delete(model: TrackedKeywordRefreshStatus.self, where: #Predicate {
+            $0.trackIdentityKey == identityKey
+        })
+        try modelContext.delete(model: TrackedAppKeywordRefreshAttempt.self, where: #Predicate {
+            $0.trackIdentityKey == identityKey
+        })
     }
 }

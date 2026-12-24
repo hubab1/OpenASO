@@ -46,7 +46,10 @@ actor AppIconStore {
 
     func invalidate(appStoreID: Int64) {
         for key in keysInMemory.removeValue(forKey: appStoreID) ?? [] { images.removeObject(forKey: key) }
-        try? FileManager.default.removeItem(at: directoryURL(for: appStoreID))
+        let earlierFiles = filesOfEarlierVersion(for: appStoreID)
+        for url in [directoryURL(for: appStoreID), earlierFiles.image, earlierFiles.address] {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     // MARK: - Files
@@ -81,11 +84,16 @@ actor AppIconStore {
         directoryURL.appendingPathComponent(String(appStoreID), isDirectory: true)
     }
 
-    /// Versions up to 0.4.6 kept one size of each icon next to its URL.
     private nonisolated func dataFromEarlierVersion(for appStoreID: Int64, urlString: String) -> Data? {
-        let fileURL = directoryURL.appendingPathComponent(String(appStoreID), isDirectory: false)
-        guard (try? String(contentsOf: fileURL.appendingPathExtension("txt"), encoding: .utf8)) == urlString else { return nil }
-        return try? Data(contentsOf: fileURL.appendingPathExtension("img"))
+        let files = filesOfEarlierVersion(for: appStoreID)
+        guard (try? String(contentsOf: files.address, encoding: .utf8)) == urlString else { return nil }
+        return try? Data(contentsOf: files.image)
+    }
+
+    /// Versions up to 0.4.6 kept one size of each icon next to its URL.
+    private nonisolated func filesOfEarlierVersion(for appStoreID: Int64) -> (image: URL, address: URL) {
+        let url = directoryURL.appendingPathComponent(String(appStoreID), isDirectory: false)
+        return (url.appendingPathExtension("img"), url.appendingPathExtension("txt"))
     }
 
     nonisolated static func sizedArtworkURLString(_ iconURLString: String?, pixelSize: Int) -> String? {

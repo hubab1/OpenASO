@@ -42,6 +42,16 @@ struct KeywordCSVExportTests {
         #expect(try TrackedKeywordCSVFormat.decode(try export(state: state).keywords(in: modelContext)).count == 1)
     }
 
+    /// A keyword can contain the characters between the parts of a key.
+    @Test
+    func keywordsWhoseKeysBeginTheSameHaveTheirOwnRanks() throws {
+        try insertKeyword("budget", of: app, in: modelContext)
+        try insertRanks([3, 1], of: insertKeyword("budget::us::iphone::planner", of: app, in: modelContext))
+        let rows = try TrackedKeywordCSVFormat.decode(try export().keywords(in: modelContext))
+        #expect(rows.first { $0.keyword == "budget" }?.ranking == "1000")
+        #expect(rows.first { $0.keyword != "budget" }?.ranking == "1")
+    }
+
     @Test
     func historyHasEveryDayOfThePeriodOldestFirst() throws {
         try insertRanks([30, 20, nil, 25], of: insertKeyword("budget", of: app, in: modelContext))
@@ -191,6 +201,29 @@ struct KeywordCSVImportTests {
         #expect(apps.map(\.sidebarSortOrder) == [4, 5, 6])
         #expect(apps.map(\.name) == ["New Name", "Second", "App ID 43"])
         #expect(result.createdAppPlatforms == [.iphone, .iphone])
+    }
+
+    /// Apps share their searches, so rows of several apps can describe the
+    /// same one, also when the file does not keep the rows of an app together.
+    @Test
+    func theFirstRowOfASearchDecidesItsSpellingAndTheLastOneItsMetrics() throws {
+        let result = try importCSV("""
+        App Id,Keyword,Store Domain,Popularity,Difficulty
+        1,savings,us,30,
+        42,Photo,us,40,10
+        1,photo,us,50,
+        42,PHOTO,us,60,60
+        43,photo,us,,
+        """)
+        #expect(result.summary.insertedCount == 4)
+        #expect(result.summary.skippedDuplicateCount == 1)
+        #expect(result.addedKeywords.map(\.app.appStoreID) == [1, 42, 43])
+
+        let query = try modelContext.fetch(FetchDescriptor<KeywordQuery>()).first { $0.term.lowercased() == "photo" }
+        #expect(query?.term == "Photo")
+        let metrics = try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>()).first { $0.queryKey == query?.queryKey }
+        #expect(metrics?.popularityScore == 50)
+        #expect(metrics?.difficultyScore == nil)
     }
 
     @Test

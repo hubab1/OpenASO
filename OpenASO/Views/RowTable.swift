@@ -181,6 +181,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             }
             if oldContent.columns.map(\.title) != newContent.columns.map(\.title) {
                 updateColumns()
+                fitColumns()
             }
             updateSortDescriptors()
             if oldContent.rows.count != newContent.rows.count {
@@ -206,11 +207,15 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             return CGPoint(x: -insets.left, y: -insets.top)
         }
 
+        /// Columns that stay keep their width, because a person can have
+        /// changed it.
         private func updateColumns() {
-            for column in tableView.tableColumns {
-                tableView.removeTableColumn(column)
+            let titles = content.columns.map(\.title)
+            for tableColumn in tableView.tableColumns where !titles.contains(tableColumn.title) {
+                tableView.removeTableColumn(tableColumn)
             }
-            for column in content.columns {
+            for (index, column) in content.columns.enumerated() {
+                guard !tableView.tableColumns.contains(where: { $0.title == column.title }) else { continue }
                 let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.title))
                 tableColumn.title = column.title
                 tableColumn.minWidth = column.minWidth
@@ -220,6 +225,16 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
                     tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: column.title, ascending: true)
                 }
                 tableView.addTableColumn(tableColumn)
+                tableView.moveColumn(tableView.numberOfColumns - 1, toColumn: index)
+            }
+        }
+
+        /// `sizeToFit` can leave the columns half a point too wide, which would
+        /// show a horizontal scroll bar.
+        private func fitColumns() {
+            tableView.sizeToFit()
+            for tableColumn in tableView.tableColumns {
+                tableColumn.width = tableColumn.width.rounded(.down)
             }
         }
 

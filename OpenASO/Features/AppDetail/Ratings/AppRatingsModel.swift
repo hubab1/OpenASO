@@ -39,13 +39,15 @@ final class AppRatingsModel {
     @ObservationIgnored private let load: @Sendable () async throws -> AppRatings
     @ObservationIgnored private var lastLoad = 0
     @ObservationIgnored private var shownLoad = 0
+    @ObservationIgnored private var failedLoad = 0
 
     init(appStoreID: Int64, load: @escaping @Sendable () async throws -> AppRatings) {
         self.appStoreID = appStoreID
         self.load = load
     }
 
-    /// Several windows can ask at the same time. A load that started later wins.
+    /// Several windows can ask at the same time. The load that started last
+    /// decides what is shown and whether there is an error.
     func reload() async {
         lastLoad += 1
         let number = lastLoad
@@ -54,9 +56,10 @@ final class AppRatingsModel {
             guard number > shownLoad else { return }
             shownLoad = number
             if self.ratings != ratings { self.ratings = ratings }
-            loadError = nil
+            if number > failedLoad { loadError = nil }
         } catch {
-            guard number > shownLoad, !(error is CancellationError) else { return }
+            guard number > max(shownLoad, failedLoad), !(error is CancellationError) else { return }
+            failedLoad = number
             loadError = error.localizedDescription
         }
     }

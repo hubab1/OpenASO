@@ -48,11 +48,10 @@ struct StorageUpgradeStore: Sendable {
         }
     }
 
-    /// Changes rows and the state of one upgrade step in the same save.
-    func update(_ stateKey: String, _ change: (NSManagedObjectContext, NSManagedObject) throws -> Void) throws {
+    /// Changes the state of one upgrade step.
+    func update(_ stateKey: String, _ change: (NSManagedObject) -> Void) throws {
         try perform { context in
-            let state = try context.upgradeState(stateKey) ?? context.insertUpgradeState(stateKey)
-            try change(context, state)
+            change(try context.upgradeState(stateKey) ?? context.insertUpgradeState(stateKey))
             try context.save()
         }
     }

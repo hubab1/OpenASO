@@ -239,9 +239,9 @@ struct StorageSchemaV7MigrationTests {
         #expect(try databasePragma("page_size", at: url) == "16384")
         let actual = try autoreleasepool {
             let container = try ModelContainerFactory.makePersistentModelContainer(at: url)
-            return try storedRatings(in: ModelContext(container))
+            return try RatingHistoryStore.fetch(appStoreIDs: [42], in: ModelContext(container))
         }
-        #expect(actual == expected)
+        #expect(actual.sorted { $0.identityKey < $1.identityKey } == expected)
         #expect(try databasePragma("page_size", at: url) == "16384")
         #expect(try databasePragma("journal_mode", at: url) == "wal")
     }
@@ -549,6 +549,10 @@ struct StorageSchemaV7MigrationTests {
             let state = try #require(try ratingUpgradeState(in: context))
             state.completed = false
             state.needsCompaction = true
+            // The V8 upgrade only begins once this one is complete.
+            for later in try context.fetch(FetchDescriptor<StorageMigrationState>()) where later !== state {
+                context.delete(later)
+            }
             let app = StoreApp(appStoreID: 42, bundleID: nil, name: "App", sellerName: nil,
                                iconURLString: nil, defaultPlatform: .iphone)
             context.insert(app)
@@ -570,9 +574,9 @@ struct StorageSchemaV7MigrationTests {
         }
         let reopened = try ModelContainerFactory.makePersistentModelContainer(at: url)
         let context = ModelContext(reopened)
-        #expect(try storedRatings(in: context) == expected)
+        #expect(try RatingHistoryStore.fetch(appStoreIDs: [42], in: context).sorted { $0.identityKey < $1.identityKey } == expected)
         #expect(try ratingUpgradeState(in: context)?.completed == true)
-        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 1)
+        #expect(try context.fetchCount(FetchDescriptor<AppDailyRating>()) == 0)
     }
 
     @Test(arguments: ["cocoa", "underlyingSQLite", "metadataSQLite"])

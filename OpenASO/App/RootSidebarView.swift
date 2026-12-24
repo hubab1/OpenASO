@@ -29,8 +29,8 @@ struct RootSidebarView: View {
     @State private var appPendingDeletion: TrackedApp?
     @State private var currentAlert: SidebarAlertContext?
     @State private var isPresentingMCPServer = false
-    /// Apps that disappear at once, while their keywords are still being deleted.
-    @State private var deletedAppIDs: Set<Int64> = []
+    /// Apps that disappear at once, while they are still being deleted.
+    @State private var deletedAppIDs: Set<PersistentIdentifier> = []
 
     private var unfiledApps: [TrackedApp] {
         sortedApps(in: nil)
@@ -284,7 +284,7 @@ struct RootSidebarView: View {
     private func sortedApps(in folder: AppFolder?) -> [TrackedApp] {
         trackedApps
             .filter { trackedApp in
-                guard !deletedAppIDs.contains(trackedApp.appStoreID) else { return false }
+                guard !deletedAppIDs.contains(trackedApp.persistentModelID) else { return false }
                 return switch (trackedApp.folder, folder) {
                 case (nil, nil):
                     true
@@ -444,30 +444,26 @@ struct RootSidebarView: View {
         saveSidebarChanges()
     }
 
-    /// The keywords go first and in the background, because an app can have
-    /// tens of thousands of daily ranks.
+    /// This happens in the background, because an app can have tens of
+    /// thousands of daily ranks.
     private func deleteApp(_ trackedApp: TrackedApp) {
-        let appStoreID = trackedApp.appStoreID
-        if selectedApp?.persistentModelID == trackedApp.persistentModelID {
-            selectedApp = trackedApps.first {
-                $0.persistentModelID != trackedApp.persistentModelID && !deletedAppIDs.contains($0.appStoreID)
-            }
+        let (appID, appStoreID) = (trackedApp.persistentModelID, trackedApp.appStoreID)
+        deletedAppIDs.insert(appID)
+        if selectedApp?.persistentModelID == appID {
+            selectedApp = trackedApps.first { !deletedAppIDs.contains($0.persistentModelID) }
         }
-        deletedAppIDs.insert(appStoreID)
 
         Task {
             do {
-                let keywordCount = try await services.keywordWorkspaces.deleteAll(ofApp: appStoreID)
-                modelContext.delete(trackedApp)
-                try modelContext.save()
+                let keywordCount = try await services.keywordWorkspaces.deleteApp(appStoreID)
                 services.analyticsService.capture(.trackedAppRemoved(keywordCount: keywordCount))
             } catch {
+                deletedAppIDs.remove(appID)
                 currentAlert = SidebarAlertContext(
                     title: "Delete Failed",
                     message: OpenASOError.map(error).localizedDescription
                 )
             }
-            deletedAppIDs.remove(appStoreID)
         }
     }
 }

@@ -114,8 +114,8 @@ struct KeywordWorkspacePageTests {
         )
 
         for range in TrendDateRange.allCases {
-            let keywords = RangedKeywords([daily, archived], dateRange: range, now: now, sortOrder: [])
             let cutoff = range.cutoffDate(relativeTo: now, calendar: calendar)
+            let keywords = RangedKeywords([daily, archived], since: cutoff, sortOrder: [])
             #expect(keywords.rows[0].trendSnapshots == daily.trendSnapshots.filter { $0.searchedAt >= cutoff ?? .distantPast })
             #expect(keywords.rows[0].currentRank == 1)
             #expect(keywords.rows[1].currentRank == 4)
@@ -180,6 +180,14 @@ struct KeywordWorkspacePageTests {
         #expect(makePage(rows, options: options).chart.lines.isEmpty)
     }
 
+    /// A CSV file can bring any number.
+    @Test
+    func extremePopularityOnlyDecidesTheOrder() {
+        let popularities = [Int.min, .max] + Array(1...9)
+        let rows = popularities.map { makeKeywordRow("keyword \($0)", ranks: [1], popularity: $0) }
+        #expect(makePage(rows).chartKeys == Set(rows.dropFirst().map(\.id)))
+    }
+
     @Test
     func rowsFollowTheTableOrder() {
         let rows = [
@@ -188,9 +196,7 @@ struct KeywordWorkspacePageTests {
             makeKeywordRow("c", ranks: [3], popularity: 20)
         ]
         func terms(_ order: KeyPathComparator<KeywordTablePresentationRow>, chartKeys: Set<String>? = nil) -> [String] {
-            var options = KeywordWorkspaceOptions()
-            options.chartKeys = chartKeys
-            return makePage(rows, options: options, sortOrder: [order]).rows.map(\.row.track.term)
+            makePage(rows, options: .init(chartKeys: chartKeys, sortOrder: [order])).rows.map(\.row.track.term)
         }
 
         #expect(terms(.init(\.positionSortValue)) == ["b", "a", "c"])
@@ -239,11 +245,9 @@ struct KeywordWorkspacePageTests {
     }
 
     private func makePage(
-        _ rows: [KeywordWorkspaceRow],
-        options: KeywordWorkspaceOptions = .init(),
-        sortOrder: [KeyPathComparator<KeywordTablePresentationRow>] = [.init(\.positionSortValue)]
+        _ rows: [KeywordWorkspaceRow], options: KeywordWorkspaceOptions = .init()
     ) -> KeywordWorkspacePage {
-        KeywordWorkspacePage(RangedKeywords(rows, dateRange: .allTime, sortOrder: sortOrder), options: options)
+        KeywordWorkspacePage(RangedKeywords(rows, since: nil, sortOrder: options.sortOrder), options: options)
     }
 }
 

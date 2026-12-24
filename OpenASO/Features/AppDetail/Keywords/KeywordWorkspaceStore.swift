@@ -7,15 +7,15 @@ import SwiftData
 @Observable
 @MainActor
 final class KeywordWorkspaceStore {
-    /// About 60 MB, enough for 1,000 keywords with a year of daily searches.
-    private static let searchLimit = 400_000
-
     /// How many keywords each app tracks, for the sidebar.
     private(set) var keywordCounts: [Int64: Int] = [:]
 
     @ObservationIgnored private let modelStore: BackgroundModelStore?
+    @ObservationIgnored private let searchLimit: Int
     @ObservationIgnored private var workspaces: [Int64: KeywordWorkspaceModel] = [:]
-    /// The apps that were on screen, the current one last.
+    /// The app in each window.
+    @ObservationIgnored private var openApps: [UUID: Int64] = [:]
+    /// The apps that were on screen, the last one at the end.
     @ObservationIgnored private var shownApps: [Int64] = []
     /// Counts how often the database changed.
     @ObservationIgnored private var change = 0
@@ -24,8 +24,11 @@ final class KeywordWorkspaceStore {
     @ObservationIgnored private var changesTask: Task<Void, Never>?
     @ObservationIgnored private var readTask: Task<Void, Never>?
 
-    init(modelStore: BackgroundModelStore?) {
+    /// - Parameter searchLimit: How many searches stay in memory. The default
+    ///   takes about 60 MB, enough for 1,000 keywords with a year of daily searches.
+    init(modelStore: BackgroundModelStore?, searchLimit: Int = 400_000) {
         self.modelStore = modelStore
+        self.searchLimit = searchLimit
     }
 
     func workspace(for appStoreID: Int64) -> KeywordWorkspaceModel {
@@ -56,8 +59,9 @@ final class KeywordWorkspaceStore {
         readChangedApps()
     }
 
-    /// Reads an app that is on screen now without waiting for the others.
-    func show(_ appStoreID: Int64) {
+    /// Reads an app that a window shows now without waiting for the others.
+    func show(_ appStoreID: Int64, in windowID: UUID) {
+        openApps[windowID] = appStoreID
         shownApps.removeAll { $0 == appStoreID }
         shownApps.append(appStoreID)
         Task {
@@ -66,15 +70,23 @@ final class KeywordWorkspaceStore {
         }
     }
 
-    /// A refresh saves many times in a row. Meanwhile only the app on screen
-    /// follows, at most once a second, and the others wait until it is done.
+    func close(_ windowID: UUID) {
+        openApps[windowID] = nil
+    }
+
+    private func isOpen(_ appStoreID: Int64) -> Bool {
+        openApps.values.contains(appStoreID)
+    }
+
+    /// A refresh saves many times in a row. Meanwhile only the apps on screen
+    /// follow, at most once a second, and the others wait until it is done.
     private func readChangedApps() {
         guard readTask == nil else { return }
         readTask = Task {
             var round: Int
             repeat {
                 round = change
-                if let appStoreID = shownApps.last { await read(appStoreID) }
+                for appStoreID in shownApps.reversed() where isOpen(appStoreID) { await read(appStoreID) }
                 for appStoreID in await readApps() where round == change && canKeep(appStoreID) {
                     await read(appStoreID)
                 }
@@ -103,7 +115,7 @@ final class KeywordWorkspaceStore {
         guard let apps else { return [] }
         let counts = Dictionary(apps.map { ($0.id, $0.keywordCount) }) { first, _ in first }
         if counts != keywordCounts { keywordCounts = counts }
-        workspaces = workspaces.filter { counts[$0.key] != nil || $0.key == shownApps.last }
+        workspaces = workspaces.filter { counts[$0.key] != nil || isOpen($0.key) }
         return apps.map(\.id)
     }
 
@@ -114,13 +126,13 @@ final class KeywordWorkspaceStore {
     }
 
     private func canKeep(_ appStoreID: Int64) -> Bool {
-        workspaces[appStoreID]?.rows != nil || searchCount < Self.searchLimit
+        workspaces[appStoreID]?.rows != nil || searchCount < searchLimit
     }
 
     /// Forgets the apps that were not on screen for the longest time.
     private func freeMemory() {
-        var excess = searchCount - Self.searchLimit
-        let hiddenApps = workspaces.keys.filter { !shownApps.contains($0) } + shownApps.dropLast()
+        var excess = searchCount - searchLimit
+        let hiddenApps = workspaces.keys.filter { !shownApps.contains($0) } + shownApps.filter { !isOpen($0) }
         for appStoreID in hiddenApps where excess > 0 {
             guard let workspace = workspaces[appStoreID] else { continue }
             excess -= workspace.searchCount
@@ -149,9 +161,9 @@ final class KeywordWorkspaceStore {
         }
     }
 
-    /// Removes every keyword of an app that is no longer tracked, and returns their number.
-    func deleteAll(ofApp appStoreID: Int64) async throws -> Int {
-        try await write { try TrackedKeywordWriter.deleteAll(ofApp: appStoreID, in: $0) }
+    /// Removes an app and returns how many keywords it had.
+    func deleteApp(_ appStoreID: Int64) async throws -> Int {
+        try await write { try TrackedKeywordWriter.deleteApp(appStoreID, in: $0) }
     }
 
     func setNotes(_ notes: String, keywordID: String, ofApp appStoreID: Int64) async throws {

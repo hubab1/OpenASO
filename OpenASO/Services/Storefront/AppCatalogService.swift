@@ -1,6 +1,24 @@
 import Foundation
 import SwiftData
 
+/// When stored data was last found unchanged. Its stored dates only move every
+/// `unchangedEvidenceDateInterval`, but a response from before that moment that
+/// comes in late must still not replace the data.
+private final class ConfirmedEvidenceDates: @unchecked Sendable {
+    /// `NSCache` can be used from any thread.
+    private let dates = NSCache<NSString, NSDate>()
+
+    init() { dates.countLimit = 20_000 }
+
+    func latest(_ key: String, stored: Date) -> Date {
+        max(stored, dates.object(forKey: key as NSString) as Date? ?? stored)
+    }
+
+    func confirm(_ key: String, at date: Date) {
+        dates.setObject(latest(key, stored: date) as NSDate, forKey: key as NSString)
+    }
+}
+
 struct RankingMetadataEnrichmentRequest: Hashable, Sendable {
     let appStoreID: Int64
     let storefront: String
@@ -9,6 +27,7 @@ struct RankingMetadataEnrichmentRequest: Hashable, Sendable {
 
 final class AppCatalogService: Sendable {
     private let appResolver: any AppResolver
+    private let confirmedDates = ConfirmedEvidenceDates()
 
     init(appResolver: any AppResolver) {
         self.appResolver = appResolver
@@ -173,9 +192,9 @@ final class AppCatalogService: Sendable {
             appStoreID: item.appStoreID,
             storefront: normalizedStorefront
         )
-        let storefrontMetadataFetchedAt = cache.storefrontMetadataByIdentityKey[
-            storefrontMetadataIdentityKey
-        ]?.lastFetchedAt
+        let storefrontMetadataFetchedAt = cache.storefrontMetadataByIdentityKey[storefrontMetadataIdentityKey].map {
+            confirmedDates.latest(storefrontMetadataIdentityKey, stored: $0.lastFetchedAt)
+        }
         let metadataSource = metadataSource(for: rankingSource)
         let storeApp: StoreApp
         let isExisting: Bool
@@ -516,9 +535,11 @@ final class AppCatalogService: Sendable {
         dateInterval: TimeInterval = 0
     ) {
         var changed = false
-        let acceptsGlobalEvidence = fetchedAt >= storeApp.lastMetadataRefreshAt
+        let confirmationKey = String(storeApp.appStoreID)
+        let refreshedAt = confirmedDates.latest(confirmationKey, stored: storeApp.lastMetadataRefreshAt)
+        let acceptsGlobalEvidence = fetchedAt >= refreshedAt
         let acceptsStorefrontEvidence = fetchedAt >= (storefrontMetadataFetchedAt ?? .distantPast)
-        let hasNewerCrossSourceGlobalEvidence = fetchedAt < storeApp.lastMetadataRefreshAt
+        let hasNewerCrossSourceGlobalEvidence = fetchedAt < refreshedAt
             && storeApp.supportedLanguageCodesSource != supportedLanguageCodesSource
         let acceptsCanonicalEvidence = acceptsStorefrontEvidence
             && !hasNewerCrossSourceGlobalEvidence
@@ -592,16 +613,18 @@ final class AppCatalogService: Sendable {
             changed = assignIfChanged(storeApp, \.defaultPlatformRaw, defaultPlatform.rawValue) || changed
         }
 
+        guard acceptsGlobalFields else { return }
         // Both dates are part of the same row, so they move together.
         let languageEvidenceDate = supportedLanguageCodesFetchedAt ?? fetchedAt
-        if acceptsGlobalFields,
-           changed
+        if changed
             || isDue(storeApp.lastMetadataRefreshAt, at: fetchedAt, after: dateInterval)
             || acceptsLanguages
             && isDue(storeApp.supportedLanguageCodesFetchedAt, at: languageEvidenceDate, after: dateInterval)
         {
             storeApp.lastMetadataRefreshAt = fetchedAt
             if acceptsLanguages { storeApp.supportedLanguageCodesFetchedAt = languageEvidenceDate }
+        } else {
+            confirmedDates.confirm(confirmationKey, at: fetchedAt)
         }
     }
 
@@ -655,7 +678,7 @@ final class AppCatalogService: Sendable {
             cache.storefrontMetadataByIdentityKey[identityKey] = metadata
             isNewMetadata = true
         }
-        guard fetchedAt >= metadata.lastFetchedAt else { return }
+        guard fetchedAt >= confirmedDates.latest(identityKey, stored: metadata.lastFetchedAt) else { return }
 
         // App Store Web search rows are intentionally sparse. Once a detail
         // record exists, keep its aggregate fields and freshness independent of
@@ -722,6 +745,7 @@ final class AppCatalogService: Sendable {
             && (changed || isDue(metadata.lastFetchedAt, at: fetchedAt, after: Self.unchangedEvidenceDateInterval))
         let screenshotsChanged = replaceScreenshots(
             in: &listing,
+            of: identityKey,
             with: screenshots(
                 [
                     ("iphone", item.screenshotURLs),
@@ -736,6 +760,8 @@ final class AppCatalogService: Sendable {
         )
         if movesDate || (updatesAggregateFreshness && screenshotsChanged) {
             metadata.lastFetchedAt = fetchedAt
+        } else if updatesAggregateFreshness {
+            confirmedDates.confirm(identityKey, at: fetchedAt)
         }
         try store(listing, in: &stored, of: metadata, in: modelContext)
         cache.listingsByIdentityKey[identityKey] = stored
@@ -925,7 +951,9 @@ final class AppCatalogService: Sendable {
         let screenshots = screenshots.filter {
             seen.insert($0.identityKey(appStoreID: metadata.appStoreID, storefront: metadata.storefront)).inserted
         }
-        _ = replaceScreenshots(in: &listing, with: screenshots, isRankingEvidence: false, dateInterval: 0)
+        _ = replaceScreenshots(
+            in: &listing, of: metadata.identityKey, with: screenshots, isRankingEvidence: false, dateInterval: 0
+        )
         try store(listing, in: &stored, of: metadata, in: modelContext)
     }
 
@@ -937,16 +965,19 @@ final class AppCatalogService: Sendable {
     /// date changed.
     private func replaceScreenshots(
         in listing: inout StorefrontListing,
+        of pageKey: String,
         with replacements: [ListingScreenshot],
         isRankingEvidence: Bool,
         dateInterval: TimeInterval
     ) -> Bool {
         let existing = listing.screenshots
         var replacements = replacements
+        func confirmationKey(_ platform: String) -> String { "\(pageKey)::\(platform)" }
         if isRankingEvidence {
             let rejectedPlatforms = Dictionary(grouping: replacements, by: \.platformRaw).filter { platform, incoming in
                 let stored = existing.filter { $0.platformRaw == platform }
-                if let newest = stored.map(\.lastFetchedAt).max(), incoming[0].lastFetchedAt < newest { return true }
+                if let newest = stored.map(\.lastFetchedAt).max(),
+                   incoming[0].lastFetchedAt < confirmedDates.latest(confirmationKey(platform), stored: newest) { return true }
                 return incoming[0].source == .appStoreWebSearch
                     && !incoming.contains(where: \.isDetailed) && stored.contains(where: \.isDetailed)
             }.keys
@@ -976,6 +1007,8 @@ final class AppCatalogService: Sendable {
                 screenshot.lastFetchedAt = evidence.lastFetchedAt
                 return screenshot
             })
+        } else {
+            for platform in platforms { confirmedDates.confirm(confirmationKey(platform), at: evidence.lastFetchedAt) }
         }
         return sourceChanged
     }

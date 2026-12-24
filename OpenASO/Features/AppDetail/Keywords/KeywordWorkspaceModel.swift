@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// The keywords of one app, as the keyword page works with them. The sort
-/// order and the selection stay while other apps are open.
+/// The keywords of one app, as the keyword page works with them. All windows
+/// share it.
 @Observable
 @MainActor
 final class KeywordWorkspaceModel {
@@ -19,8 +19,6 @@ final class KeywordWorkspaceModel {
     /// All keywords, best rank first. Nil until they were read.
     private(set) var rows: [KeywordWorkspaceRow]?
     private(set) var loadError: String?
-    var sortOrder = [KeyPathComparator(\KeywordTablePresentationRow.positionSortValue)]
-    var selection: Set<String> = []
 
     @ObservationIgnored private let load: Load
     @ObservationIgnored private var content: KeywordWorkspaceContent?
@@ -28,6 +26,7 @@ final class KeywordWorkspaceModel {
     @ObservationIgnored private var lastEditID = 0
     @ObservationIgnored private var lastLoad = 0
     @ObservationIgnored private var shownLoad = 0
+    @ObservationIgnored private var failedLoad = 0
     @ObservationIgnored private var rowsVersion = 0
     @ObservationIgnored private var rangedKeywords = LastResult<RangedInput, RangedKeywords>()
     @ObservationIgnored private var page = LastResult<PageInput, KeywordWorkspacePage>()
@@ -44,7 +43,8 @@ final class KeywordWorkspaceModel {
 
     // MARK: - Reading
 
-    /// Several loads can run at the same time. A load that started later wins.
+    /// Several loads can run at the same time. The one that started last
+    /// decides what is shown and whether there is an error.
     @discardableResult
     func reload() async -> Bool {
         lastLoad += 1
@@ -56,11 +56,12 @@ final class KeywordWorkspaceModel {
             shownLoad = number
             self.content = content
             edits.removeAll { savedEdits.contains($0.id) }
-            loadError = nil
+            if number > failedLoad { loadError = nil }
             updateRows()
             return true
         } catch {
-            if number > shownLoad, !(error is CancellationError) {
+            if number > max(shownLoad, failedLoad), !(error is CancellationError) {
+                failedLoad = number
                 loadError = OpenASOError.map(error).localizedDescription
             }
             return false
@@ -72,6 +73,8 @@ final class KeywordWorkspaceModel {
         shownLoad = lastLoad
         content = nil
         show(nil)
+        rangedKeywords = LastResult()
+        page = LastResult()
     }
 
     private func updateRows() {
@@ -110,28 +113,36 @@ final class KeywordWorkspaceModel {
     private struct RangedInput: Equatable {
         let rowsVersion: Int
         let dateRange: TrendDateRange
-        let today: Date
+        /// Another one as soon as a search gets too old for the date range.
+        let oldestSearch: Date?
         let sortOrder: [KeyPathComparator<KeywordTablePresentationRow>]
     }
 
     private struct PageInput: Equatable {
         let ranged: RangedInput
         let options: KeywordWorkspaceOptions
+        /// The chart ends today.
+        let today: Date
     }
 
     /// What the page shows for these options. Views call this whenever they
     /// update, so it remembers its result.
-    func page(for options: KeywordWorkspaceOptions) -> KeywordWorkspacePage {
+    func page(for options: KeywordWorkspaceOptions, now: Date = .now) -> KeywordWorkspacePage {
         let rows = rows ?? []
+        let calendar = Calendar.current
+        let dateRange = options.state.selectedDateRange
+        let cutoff = dateRange.cutoffDate(relativeTo: now, calendar: calendar)
         let input = RangedInput(
-            rowsVersion: rowsVersion, dateRange: options.state.selectedDateRange,
-            today: Calendar.current.startOfDay(for: .now), sortOrder: sortOrder
+            rowsVersion: rowsVersion,
+            dateRange: dateRange,
+            oldestSearch: cutoff.flatMap { cutoff in rows.lazy.compactMap { $0.searches(since: cutoff).first?.searchedAt }.min() },
+            sortOrder: options.sortOrder
         )
-        return page.value(for: PageInput(ranged: input, options: options)) {
+        return page.value(for: PageInput(ranged: input, options: options, today: calendar.startOfDay(for: now))) {
             let keywords = rangedKeywords.value(for: input) {
-                RangedKeywords(rows, dateRange: input.dateRange, sortOrder: input.sortOrder)
+                RangedKeywords(rows, since: cutoff, sortOrder: options.sortOrder)
             }
-            return KeywordWorkspacePage(keywords, options: options)
+            return KeywordWorkspacePage(keywords, options: options, now: now)
         }
     }
 }

@@ -17,8 +17,14 @@ struct KeywordCSVImport: Sendable {
     }
 
     private struct Entry {
+        let appStoreID: Int64
         let keyword: AddKeywordsQueryResolver.Candidate
         let row: TrackedKeywordCSVRow
+
+        var identityKey: String { keyword.trackIdentityKey(appStoreID: appStoreID) }
+        var popularity: Int? { Int(row.popularity) }
+        var difficulty: Int? { Int(row.difficulty) }
+        var hasMetrics: Bool { popularity != nil || difficulty != nil }
     }
 
     /// Rows without an app ID belong to this app.
@@ -50,29 +56,40 @@ struct KeywordCSVImport: Sendable {
     /// The caller owns the transaction.
     func add(_ rows: [TrackedKeywordCSVRow], in modelContext: ModelContext) throws -> Result {
         var result = Result()
-        var entriesByApp: [Int64: [Entry]] = [:]
-        var appStoreIDs: [Int64] = []
+        var entries: [Entry] = []
         var seenKeys: Set<String> = []
         for row in rows {
-            guard let (appStoreID, entry) = parse(row) else {
+            guard let entry = parse(row) else {
                 result.summary.skippedInvalidCount += 1
                 continue
             }
-            guard seenKeys.insert(entry.keyword.trackIdentityKey(appStoreID: appStoreID)).inserted else {
+            guard seenKeys.insert(entry.identityKey).inserted else {
                 result.summary.skippedDuplicateCount += 1
                 continue
             }
-            if entriesByApp[appStoreID] == nil { appStoreIDs.append(appStoreID) }
-            entriesByApp[appStoreID, default: []].append(entry)
+            entries.append(entry)
         }
 
-        for appStoreID in appStoreIDs {
-            try add(entriesByApp[appStoreID] ?? [], toApp: appStoreID, result: &result, in: modelContext)
+        let trackedKeys = try Set(Dictionary(grouping: entries, by: \.appStoreID).flatMap { appStoreID, entries in
+            try AddKeywordsQueryResolver.existingTrackIdentityKeys(
+                for: entries.map(\.keyword), appStoreID: appStoreID, in: modelContext
+            )
+        })
+        let newEntries = entries.filter { !trackedKeys.contains($0.identityKey) }
+        result.summary.skippedExistingCount = entries.count - newEntries.count
+
+        // Apps can share a search. The first row of the file decides how it is
+        // written, and the last one which metrics it has.
+        _ = try AddKeywordsQueryResolver.resolveQueries(for: newEntries.map(\.keyword), in: modelContext)
+        let entriesByApp = Dictionary(grouping: newEntries, by: \.appStoreID)
+        for entry in newEntries where !result.summary.importedAppIDs.contains(entry.appStoreID) {
+            try add(entriesByApp[entry.appStoreID] ?? [], toApp: entry.appStoreID, result: &result, in: modelContext)
         }
+        try saveMetrics(of: newEntries, in: modelContext)
         return result
     }
 
-    private func parse(_ row: TrackedKeywordCSVRow) -> (Int64, Entry)? {
+    private func parse(_ row: TrackedKeywordCSVRow) -> Entry? {
         let term = row.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let storefront = row.storeDomain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let appID = row.appID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -80,22 +97,17 @@ struct KeywordCSVImport: Sendable {
             return nil
         }
         let platform = AppPlatform(rawValue: row.platform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-        return (appStoreID, Entry(
+        return Entry(
+            appStoreID: appStoreID,
             keyword: .init(term: term, storefront: storefront, platform: platform ?? self.platform, notes: row.note),
             row: row
-        ))
+        )
     }
 
     private func add(
         _ entries: [Entry], toApp appStoreID: Int64, result: inout Result, in modelContext: ModelContext
     ) throws {
-        let trackedKeys = try AddKeywordsQueryResolver.existingTrackIdentityKeys(
-            for: entries.map(\.keyword), appStoreID: appStoreID, in: modelContext
-        )
-        let newEntries = entries.filter { !trackedKeys.contains($0.keyword.trackIdentityKey(appStoreID: appStoreID)) }
-        result.summary.skippedExistingCount += entries.count - newEntries.count
-        guard let firstEntry = newEntries.first else { return }
-
+        guard let firstEntry = entries.first else { return }
         let app: TrackedApp
         if let trackedApp = try fetchApp(appStoreID, in: modelContext) {
             app = trackedApp
@@ -104,15 +116,13 @@ struct KeywordCSVImport: Sendable {
             result.summary.createdAppCount += 1
             result.createdAppPlatforms.append(firstEntry.keyword.platform)
         }
-        let names = newEntries.map { $0.row.appName.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let names = entries.map { $0.row.appName.trimmingCharacters(in: .whitespacesAndNewlines) }
         if let name = names.last(where: { !$0.isEmpty }), name != app.name { app.name = name }
 
-        let tracks = try TrackedKeywordWriter.add(newEntries.map(\.keyword), toApp: appStoreID, in: modelContext)
-        let rows = Dictionary(newEntries.map { ($0.keyword.trackIdentityKey(appStoreID: appStoreID), $0.row) }) { $1 }
+        let tracks = try TrackedKeywordWriter.add(entries.map(\.keyword), toApp: appStoreID, in: modelContext)
+        let rows = Dictionary(entries.map { ($0.identityKey, $0.row) }) { $1 }
         for track in tracks {
-            guard let row = rows[track.identityKey] else { continue }
-            apply(row, to: track, in: modelContext)
-            try saveMetrics(of: row, for: track, in: modelContext)
+            if let row = rows[track.identityKey] { apply(row, to: track, in: modelContext) }
         }
         result.summary.insertedCount += tracks.count
         result.summary.importedAppIDs.insert(appStoreID)
@@ -171,37 +181,37 @@ struct KeywordCSVImport: Sendable {
         ))
     }
 
-    private func saveMetrics(
-        of row: TrackedKeywordCSVRow, for track: TrackedAppKeyword, in modelContext: ModelContext
-    ) throws {
-        let (popularity, difficulty) = (Int(row.popularity), Int(row.difficulty))
-        guard popularity != nil || difficulty != nil else { return }
-
-        let queryKey = track.queryKey
-        var descriptor = FetchDescriptor<KeywordDailyMetric>(predicate: #Predicate { $0.queryKey == queryKey })
-        descriptor.fetchLimit = 1
-        let metrics: KeywordDailyMetric
-        if let stored = try modelContext.fetch(descriptor).first {
-            metrics = stored
-            metrics.keyword = track.term
-            metrics.storefront = track.storefront
-            metrics.platform = track.platform
-            metrics.popularityScore = popularity
-            metrics.difficultyScore = difficulty
-            metrics.updatedAt = .distantPast
-        } else {
-            metrics = KeywordDailyMetric(
-                queryKey: queryKey,
-                keyword: track.term,
-                storefront: track.storefront,
-                platform: track.platform,
-                popularityScore: popularity,
-                difficultyScore: difficulty,
-                source: .appleAdsPopularity,
-                updatedAt: .distantPast
-            )
-            modelContext.insert(metrics)
+    private func saveMetrics(of entries: [Entry], in modelContext: ModelContext) throws {
+        // The last row of each search that has any.
+        let entries = Dictionary(entries.filter(\.hasMetrics).map { ($0.keyword.queryKey, $0) }) { $1 }
+        var storedMetrics: [String: KeywordDailyMetric] = [:]
+        for queryKeys in Array(entries.keys).batches(of: 500) {
+            for metrics in try modelContext.fetch(FetchDescriptor<KeywordDailyMetric>(
+                predicate: #Predicate { queryKeys.contains($0.queryKey) }
+            )) {
+                storedMetrics[metrics.queryKey] = metrics
+            }
         }
-        metrics.notes = "Imported from CSV. Refresh to replace with current Apple Ads popularity."
+
+        for (queryKey, entry) in entries {
+            let keyword = entry.keyword
+            let metrics = storedMetrics[queryKey] ?? KeywordDailyMetric(
+                queryKey: queryKey,
+                keyword: keyword.term,
+                storefront: keyword.storefront,
+                platform: keyword.platform,
+                popularityScore: nil,
+                difficultyScore: nil,
+                source: .appleAdsPopularity
+            )
+            metrics.keyword = keyword.term
+            metrics.storefront = keyword.storefront
+            metrics.platform = keyword.platform
+            metrics.popularityScore = entry.popularity
+            metrics.difficultyScore = entry.difficulty
+            metrics.updatedAt = .distantPast
+            metrics.notes = "Imported from CSV. Refresh to replace with current Apple Ads popularity."
+            if storedMetrics[queryKey] == nil { modelContext.insert(metrics) }
+        }
     }
 }

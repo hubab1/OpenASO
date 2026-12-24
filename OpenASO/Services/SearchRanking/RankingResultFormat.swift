@@ -110,10 +110,13 @@ struct RankingResultLists: Sendable {
         }
     }
 
-    /// The first `limit` results of one crawl, best position first.
-    func entries(inCrawl crawl: Int, limit: Int = .max) throws -> [Entry] {
-        try bytes.withUnsafeBytes { bytes in
-            try (0..<min(limit, crawls[crawl].appCount)).map { slot in
+    /// The first results of one crawl, best position first. Apps can share a
+    /// position, so there can be more of them than `maximumPosition`.
+    func entries(inCrawl crawl: Int, limit: Int = .max, maximumPosition: Int = .max) throws -> [Entry] {
+        let count = positions[crawl]?.prefix { $0 <= maximumPosition }.count
+            ?? min(maximumPosition, crawls[crawl].appCount)
+        return try bytes.withUnsafeBytes { bytes in
+            try (0..<min(limit, count)).map { slot in
                 let record = record(inCrawl: crawl, slot: slot, bytes)
                 guard record < appStoreIDs.count else { throw PackedPayloadError.damaged }
                 return Entry(position: position(inCrawl: crawl, slot: slot), record: record)

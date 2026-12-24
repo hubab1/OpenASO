@@ -83,6 +83,8 @@ struct PackedStorageFormatTests {
                 screenshot("iphone", order: 7, url: "https://example.com/c.png", width: 1_290, height: nil),
                 screenshot("ipad", display: "ipad 13", order: 0, url: "https://example.com/d.png", width: 2_064, height: 2_752),
                 screenshot("ipad", display: "ipad 13", order: 0, url: "https://example.com/e.png", key: "imported-key"),
+                screenshot("mac", display: "Caf\u{E9}", order: 0, url: "https://example.com/f.png"),
+                screenshot("mac", display: "Cafe\u{301}", order: 0, url: "https://example.com/g.png"),
             ],
             descriptionText: "Cafe\u{301} 👩‍👩‍👧", releaseNotes: ""
         )
@@ -90,12 +92,11 @@ struct PackedStorageFormatTests {
             identityKey: "1::us", appStoreID: 1, storefront: "us", listing: listing, pageDate: start
         )
         let stored = try packed.listing(pageDate: start)
-        #expect(packed.screenshotCount == 5)
-        #expect(stored.screenshots == listing.screenshots)
+        #expect(packed.screenshotCount == 7)
+        #expect(stored.isIdentical(to: listing))
         #expect(stored.screenshots.map(\.lastFetchedAt.timeIntervalSinceReferenceDate)
             == listing.screenshots.map(\.lastFetchedAt.timeIntervalSinceReferenceDate))
         #expect(stored.screenshots.map { $0.identityKey(appStoreID: 1, storefront: "us") }.contains("imported-key"))
-        #expect(stored.descriptionText.map { Array($0.utf8) } == Array("Cafe\u{301} 👩‍👩‍👧".utf8))
         #expect(stored.releaseNotes == "")
 
         let empty = try PackedStorefrontListing(
@@ -137,12 +138,18 @@ struct PackedStorageFormatTests {
         records[7].observedAt = .distantPast
         // Same year prefix, but not a calendar date. Imported data can hold it.
         records[8].ratingDate = "2026-week-9"
-        for candidates in [records, Array(records.prefix(3)), [records[4]]] {
+        // Two spellings of the same text.
+        for (index, spelling) in [(9, "Caf\u{E9}"), (10, "Cafe\u{301}")] {
+            records[index].identityKey = "imported::\(spelling)"
+            records[index].confidenceRaw = spelling
+        }
+        for candidates in [records, Array(records.prefix(3)), [records[4]], (1...600).map(rating(day:))] {
             let packed = try PackedRatingHistory(records: candidates, appStoreID: 42, storefront: "gb", year: "2026")
             let stored = try packed.records()
-            let expected = candidates.sorted { $0.identityKey < $1.identityKey }
+            let expected = candidates.sorted { $0.exactKey < $1.exactKey }
             #expect(packed.formatVersion == PackedRatingHistory.columnFormat)
-            #expect(stored == expected)
+            #expect(stored.count == expected.count)
+            #expect(zip(stored, expected).allSatisfy { $0.isIdentical(to: $1) })
             #expect(stored.map(\.averageRating?.bitPattern) == expected.map(\.averageRating?.bitPattern))
         }
     }
@@ -170,8 +177,11 @@ struct PackedStorageFormatTests {
                     data: payload.data.prefix(payload.data.count / 2), byteCount: payload.byteCount, checksum: payload.checksum
                 ).unpacked()
             }
-            #expect(throws: PackedPayloadError.self) {
-                try PackedPayload(data: payload.data, byteCount: payload.byteCount - 1, checksum: payload.checksum).unpacked()
+            // A wrong size is found before anything reserves that much memory.
+            for byteCount in [payload.byteCount - 1, .max, -1] {
+                #expect(throws: PackedPayloadError.self) {
+                    try PackedPayload(data: payload.data, byteCount: byteCount, checksum: payload.checksum).unpacked()
+                }
             }
         }
         // Bytes that pass their checksum but end early or hold more than they say.
@@ -184,6 +194,15 @@ struct PackedStorageFormatTests {
         }
         #expect(throws: PackedPayloadError.self) { try RankingResultLists(lists + [0]) }
         #expect(throws: PackedPayloadError.self) { try RankingResultTexts(texts + [0]) }
+    }
+
+    @Test
+    func textsOfAnySizeCanBePacked() throws {
+        // Nothing shrinks more than this.
+        let raw = [UInt8](repeating: 0x61, count: 20 * 1_024 * 1_024)
+        let packed = try PackedPayload(packing: raw)
+        #expect(packed.data.count < raw.count / 900)
+        #expect(try packed.unpacked() == raw)
     }
 
     @Test
