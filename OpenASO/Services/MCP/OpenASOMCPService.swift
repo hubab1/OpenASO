@@ -1485,7 +1485,7 @@ final class OpenASOMCPService: Sendable {
       rankingKeywords: before.items.filter { $0.ranking != nil }.map(\.keyword)
     )
     let coverage = KeywordTargetingAnalysis.compare(before, proposed: metadata.fields)
-    let afterByKeyword = Dictionary(uniqueKeysWithValues: after.items.map { ($0.keyword, $0) })
+    let afterByKeyword = Dictionary(after.items.map { ($0.keyword, $0) }) { first, _ in first }
     let rankChanges = before.items.map { item in
       let left = item.ranking
       let right = afterByKeyword[item.keyword]?.ranking
@@ -2713,9 +2713,7 @@ final class OpenASOMCPService: Sendable {
         failure = mapped.localizedDescription
         errors.append(.init(storefront: storefront, error: OpenASOMCPErrorDTO(mapped)))
       }
-      let byKeyword = Dictionary(uniqueKeysWithValues: rows.map {
-        (AppleAdsSearchTermPopularity.normalized($0.keyword), $0)
-      })
+      let byKeyword = Dictionary(rows.map { (AppleAdsSearchTermPopularity.normalized($0.keyword), $0) }) { first, _ in first }
       items.append(contentsOf: keywords.map { keyword in
         let row = byKeyword[AppleAdsSearchTermPopularity.normalized(keyword)]
         return OpenASOMCPKeywordPopularity(
@@ -2792,9 +2790,9 @@ final class OpenASOMCPService: Sendable {
         keywords: keywords, storefronts: [storefront], platform: platform.rawValue
       )
       appleAds.errors.append(contentsOf: popularity.providerErrors)
-      let byKeyword = Dictionary(uniqueKeysWithValues: popularity.items.map {
+      let byKeyword = Dictionary(popularity.items.map {
         (AppleAdsSearchTermPopularity.normalized($0.keyword), $0)
-      })
+      }) { first, _ in first }
       for index in appleAds.suggestions.indices where appleAds.suggestions[index].requestedStorefront == storefront {
         let term = appleAds.suggestions[index].keyword
         let key = TrackedAppKeyword.makeQueryKey(term: term, storefront: storefront, platform: platform)
@@ -2815,7 +2813,7 @@ final class OpenASOMCPService: Sendable {
     appleAds.notes.append("Suggestions are ordered by fresh market popularity, then contextual suggestion score. Use relevant above-floor terms as new seed_keyword values; use suggestionPages.nextOffset to explore another page. ranking_limit: 0 skips ranking searches during expansion.")
     // Put Apple's candidates inside the existing verification budget. Keep the
     // complete bounded suggestion page in the response even when ranking is capped.
-    var seedsByKeyword = Dictionary(uniqueKeysWithValues: seeds.map { ($0.keyword, $0) })
+    var seedsByKeyword = Dictionary(seeds.map { ($0.keyword, $0) }) { first, _ in first }
     var appleKeywords: [String] = []
     for suggestion in appleAds.suggestions {
       let keyword = AppleAdsSearchTermPopularity.normalized(suggestion.keyword)
@@ -3150,6 +3148,7 @@ final class OpenASOMCPService: Sendable {
       limit: keywordLimit * 2,
       websiteMarkdown: websiteMarkdown
     )
+    let trackedKeys = try await trackedQueryKeys(appStoreID: appStoreID)
     let verification = try await verifyKeywordSeeds(
       seeds,
       appStoreID: appStoreID,
@@ -3158,6 +3157,7 @@ final class OpenASOMCPService: Sendable {
       limit: keywordLimit,
       persistResults: true
     )
+    let addedCount = try await trackedQueryKeys(appStoreID: appStoreID).subtracting(trackedKeys).count
     let competitors = try await landscapeCompetitors(
       from: verification.candidates,
       appStoreID: appStoreID,
@@ -3167,7 +3167,8 @@ final class OpenASOMCPService: Sendable {
       includeReviews: includeReviews
     )
     let notes = Self.landscapeNotes(
-      candidates: verification.candidates, competitors: competitors, includeReviews: includeReviews)
+      addedCount: addedCount, candidates: verification.candidates, competitors: competitors,
+      includeReviews: includeReviews)
     return OpenASOMCPKeywordLandscapeResult(
       app: app,
       generatedAt: now(),
@@ -4190,11 +4191,17 @@ extension OpenASOMCPService {
   }
 
   fileprivate static func landscapeNotes(
+    addedCount: Int,
     candidates: [OpenASOMCPKeywordCandidate],
     competitors: [OpenASOMCPLandscapeCompetitor],
     includeReviews: Bool
   ) -> [String] {
     var notes: [String] = []
+    if addedCount > 0 {
+      notes.append(
+        "Added \(DisplayText.count(addedCount, "keyword")) to the app's tracked keywords. list_keywords shows them all, and remove_keywords takes out those that don't fit."
+      )
+    }
     if candidates.isEmpty {
       notes.append("No verified keyword candidates were found from the available app metadata.")
     }
@@ -4817,7 +4824,8 @@ extension OpenASOMCPService {
     let evidence = context.relevance(keyword.keyword)
     let filler = KeywordTargetingText.filler(context.locale)
     let genericRatio = words.isEmpty ? 1 : Double(words.filter { filler.contains($0) }.count) / Double(words.count)
-    let nativeRank = keyword.latestRankingSource == RankingSource.appStoreWeb.rawValue ? keyword.latestRank : nil
+    let source = keyword.latestRankingSource.flatMap(RankingSource.init(rawValue:))
+    let nativeRank = keyword.latestRank.flatMap { source?.isFromAppStorePage(rank: $0) == true ? $0 : nil }
     let hasDemand = (keyword.popularityScore ?? 0) > 5
     let noiseScore = words.isEmpty || genericRatio >= 0.6 ? 0.9 : (evidence.score == 0 ? 0.4 : 0.0)
     let priority: String

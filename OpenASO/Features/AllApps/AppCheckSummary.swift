@@ -67,7 +67,7 @@ extension KeywordChange {
         switch self {
         case .up: "Up"
         case .down: "Down"
-        case .droppedOut: "Dropped Out"
+        case .droppedOut: "Dropped out"
         case .new: "New"
         case .same: "No Change"
         case .unknown: "Unknown"

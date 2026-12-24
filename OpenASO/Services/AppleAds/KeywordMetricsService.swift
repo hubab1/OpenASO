@@ -1217,6 +1217,16 @@ final class KeywordMetricsService: Sendable {
                 statusMessage: "Popularity unavailable. Apple Ads returned no eligible row for this keyword and country or region; terms need at least 500 searches and 10 impressions in the reporting period.",
                 outcomeDisposition: .skipped
             )
+        case .failure(AppleAdsPopularityFallbackMessaging.webConnectionRequired):
+            // Most keywords without a value are searched too rarely, so this is no failed refresh.
+            return KeywordMetricsPayload(
+                popularityScore: nil,
+                difficultyScore: nil,
+                source: .appleAdsPopularity,
+                statusMessage: "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)",
+                outcomeDisposition: .skipped,
+                preservesExistingPopularity: true
+            )
         case .failure(let message):
             if isUnsupportedAppleAdsStorefrontMessage(message) {
                 return KeywordMetricsPayload(
@@ -1361,7 +1371,7 @@ struct KeywordMetricsBatchError: Equatable, Sendable {
 
     static let appleAdsAppMissing = KeywordMetricsBatchError(
         code: .appleAdsAppMissing,
-        message: "Apple Ads found no app with a campaign in your account. Popularity needs one."
+        message: "OpenASO found none of your apps in Apple Ads. Choose one in Settings."
     )
 }
 

@@ -801,7 +801,7 @@ private extension OpenASOMCPServerFactory {
                 required: ["appStoreID"],
                 optional: ["appStoreID": .integer, "storefronts": .stringArray, "batch_page_count": .integer]
             ), readOnly: false, destructive: false, idempotent: false, openWorld: true),
-            tool("discover_keyword_landscape", "Run bounded onboarding discovery: seed keywords, verify a capped ranking sample, derive competitors, and optionally sample competitor reviews.", schema(
+            tool("discover_keyword_landscape", "Run bounded onboarding discovery: seed keywords, check the ranks of a capped sample, derive competitors, and optionally sample competitor reviews. Every checked keyword is added to the app's tracked keywords; notes says how many are new.", schema(
                 required: ["appStoreID"],
                 optional: commonAppFilters.merging([
                     "keyword_limit": .integer,

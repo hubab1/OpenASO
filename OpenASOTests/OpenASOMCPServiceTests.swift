@@ -575,8 +575,10 @@ struct OpenASOMCPServiceTests {
         #expect(export.completed.allSatisfy { FileManager.default.fileExists(atPath: $0.filePath) })
     }
 
-    @Test
-    func scoreKeywordsClassifiesTrackedKeywordsForTriage() async throws {
+    @Test(arguments: [
+        (RankingSource.appStoreWeb, "defend"), (.appStoreWebFirst(12), "defend"), (.iTunesFallback, "long_tail")
+    ])
+    func scoreKeywordsClassifiesTrackedKeywordsForTriage(source: RankingSource, priority: String) async throws {
         let context = try MCPTestContext()
         let storeApp = try context.insertTrackedApp(appStoreID: 123, name: "ScreenZen").storeApp
         try context.insertMetadata(for: storeApp, storefront: "us", description: "Screen time control and focus tools")
@@ -589,13 +591,13 @@ struct OpenASOMCPServiceTests {
             query: screenTime.query,
             storefront: "us",
             observedAt: isoDate("2026-05-01T10:00:00Z"),
-            source: .appStoreWeb,
+            source: source,
             rows: [
                 RankingRow(position: 1, appStoreID: 123, name: "ScreenZen"),
                 RankingRow(position: 2, appStoreID: 456, name: "Competitor")
             ]
         )
-        try context.insertDailyRanking(track: screenTime, rank: 1, resultCount: 2, source: .appStoreWeb)
+        try context.insertDailyRanking(track: screenTime, rank: 1, resultCount: 2, source: source)
         try context.insertRankingCrawl(
             keyword: brand.term,
             query: brand.query,
@@ -614,7 +616,7 @@ struct OpenASOMCPServiceTests {
         )
 
         #expect(result.summary.totalCount == 3)
-        #expect(result.items.first { $0.keyword == "screen time control" }?.priority == "defend")
+        #expect(result.items.first { $0.keyword == "screen time control" }?.priority == priority)
         #expect(result.items.first { $0.keyword == "screenzen screen time" }?.priority == "brand")
         #expect(result.items.first { $0.keyword == "the to" }?.priority == "noisy")
     }
@@ -1314,6 +1316,8 @@ struct OpenASOMCPServiceTests {
             limit: 10
         )
         #expect(competitors.first?.appStoreID == "456")
+
+        #expect(result.notes.contains { $0.hasPrefix("Added \(DisplayText.count(keywords.items.count, "keyword")) to the app") })
     }
 
     @Test(arguments: [false, true])
@@ -1335,6 +1339,7 @@ struct OpenASOMCPServiceTests {
         let result = try await context.service.discoverKeywordLandscape(
             appStoreID: 123, storefronts: ["us"], platform: "iphone", keywordLimit: 1, competitorLimit: 1, includeReviews: false
         )
+        #expect(!result.notes.contains { $0.hasPrefix("Added") })
         #expect(result.verifiedKeywords.map(\.targetRank) == [1])
         let stored = ModelContext(context.container)
         let tracks = try stored.fetch(FetchDescriptor<TrackedAppKeyword>())

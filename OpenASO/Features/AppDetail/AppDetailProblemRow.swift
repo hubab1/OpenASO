@@ -79,8 +79,8 @@ struct AppDetailProblemRow: View {
             }
         case .appleAdsExpired:
             MessageRow(
-                .needsYou, "Reconnect Apple Ads to update popularity.",
-                action: .init("Reconnect…") { openAppleAdsSettings(.webSession) }
+                .needsYou, "Your Apple Ads sign-in has expired, so popularity can't be updated.",
+                action: .init("Sign In Again…") { openAppleAdsSettings(.webSession) }
             )
         case .appleAdsRefused:
             MessageRow(

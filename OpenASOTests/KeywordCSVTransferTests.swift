@@ -60,7 +60,9 @@ struct KeywordCSVExportTests {
             [18, 11], of: insertKeyword("budget", of: app, in: modelContext), sources: [.iTunesFallback, .appStoreWebFirst(12)]
         )
         #expect(rows(of: try export().keywords(in: modelContext)).map(\.["Change"]) == [""])
-        #expect(rows(of: try export().rankingHistory(in: modelContext)).map(\.["Change"]) == ["", ""])
+        let history = rows(of: try export().rankingHistory(in: modelContext))
+        #expect(history.map(\.["Change"]) == ["", ""])
+        #expect(history.map(\.["Source"]) == ["iTunesFallback", "appStoreWeb"])
     }
 
     @Test

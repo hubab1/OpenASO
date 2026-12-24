@@ -30,7 +30,7 @@ struct KeywordPopularityNote: Equatable {
         var title: String {
             switch self {
             case .refresh: "Refresh This Keyword"
-            case .reconnect: "Reconnect…"
+            case .reconnect: "Sign In Again…"
             case .openSettings: "Open Settings…"
             }
         }
@@ -52,7 +52,7 @@ struct KeywordPopularityNote: Equatable {
             let isCountryMissing = message.contains("does not support") || message.contains("not available")
             text = isCountryMissing
                 ? "Apple Ads doesn't cover this country."
-                : "Too few searches. Apple only reports keywords with at least 500 searches in the period."
+                : "Too few searches. Apple only reports keywords with at least 500 searches and 10 impressions in the period."
             action = nil
             return
         }

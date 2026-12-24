@@ -133,7 +133,7 @@ struct KeywordCSVExport: Sendable {
                 popularity,
                 difficulty,
                 String(check.resultCount),
-                check.source.rawValue,
+                check.source.origin(ofRank: check.rank).rawValue,
                 CSVTable.text(check.errorMessage),
                 KeywordCheckStatus(check).rawValue
             ]

@@ -88,7 +88,7 @@ struct SidebarRefreshProblemCards: View {
     /// Popularity only comes back when a person signs in again.
     private func action(for card: RefreshProblemCard) -> FinishedActivityCard.Action {
         if card.missesOnlyPopularity, services.appleAdsWebSessionStore.requiresReconnect {
-            return .init(title: "Reconnect…") {
+            return .init(title: "Sign In Again…") {
                 services.settingsStore.requestSettingsFocus(.webSession)
                 openSettings()
             }

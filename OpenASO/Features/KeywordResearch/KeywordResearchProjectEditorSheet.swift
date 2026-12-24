@@ -83,7 +83,7 @@ struct KeywordResearchProjectEditorSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top, spacing: 20) {
                     FormField("App Name") {
-                        TextField("App Name", text: $appName, prompt: Text("Granola"))
+                        TextField("App Name", text: $appName, prompt: Text("My App"))
                     }
                     FormField("Bundle ID", error: problems?.bundleID) {
                         TextField("Bundle ID", text: $draft.bundleID, prompt: Text("com.example.app"))
