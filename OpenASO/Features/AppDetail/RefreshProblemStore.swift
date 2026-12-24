@@ -93,8 +93,9 @@ final class RefreshProblemStore {
     /// Hides what one page says about an app.
     func close(ofApp appStoreID: Int64, on page: AppDetailWorkspaceView) {
         guard let problem = problems[appStoreID] else { return }
-        problems[appStoreID] = problem.closed(on: page)
-        didClose(appStoreID, hadKeywords: page == .keywords && !problem.keywords.isEmpty)
+        let rest = problem.closed(on: page)
+        problems[appStoreID] = rest
+        didClose(appStoreID, on: rest == nil ? nil : page, hadKeywords: page == .keywords && !problem.keywords.isEmpty)
     }
 
     /// Hides the card of the refreshes that a person started.
@@ -111,11 +112,9 @@ final class RefreshProblemStore {
         dailyProblem = nil
     }
 
-    private func didClose(_ appStoreID: Int64, hadKeywords: Bool) {
-        settings?.updateBackgroundRefreshRun { record in
-            guard record.failedApps?.contains(where: { $0.appStoreID == appStoreID }) == true else { return }
-            record.closedAppStoreIDs = (record.closedAppStoreIDs ?? []).union([appStoreID])
-        }
+    /// - Parameter page: Nil when nothing is left on the other page.
+    private func didClose(_ appStoreID: Int64, on page: AppDetailWorkspaceView? = nil, hadKeywords: Bool) {
+        settings?.updateBackgroundRefreshRun { $0.close(appStoreID, on: page) }
         if hadKeywords { settings?.closeKeywordFailures(ofApp: appStoreID) }
     }
 

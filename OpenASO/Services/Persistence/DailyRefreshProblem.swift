@@ -43,7 +43,7 @@ struct DailyRefreshProblem: Equatable, Sendable {
             return nil
         }
         if !failedApps.isEmpty {
-            apps = failedApps.filter { record.closedAppStoreIDs?.contains($0.appStoreID) != true }
+            apps = record.shownFailedApps
             guard !apps.isEmpty else { return nil }
             let updated = max(0, record.plannedAppCount - failedApps.count)
             title = "\(name): \(updated.formatted()) of \(DisplayText.count(record.plannedAppCount, "app")) updated"

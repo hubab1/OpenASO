@@ -71,6 +71,25 @@ extension BackgroundRefreshRunRecord {
         return failedApps.count == plannedAppCount && failedApps.allSatisfy { $0.reason == .unreachable }
     }
 
+    /// The failed apps without what a person took off the screen.
+    var shownFailedApps: [FailedAppRefresh] {
+        (failedApps ?? []).filter { closedAppStoreIDs?.contains($0.appStoreID) != true }.compactMap { app in
+            AppDetailWorkspaceView.allCases.reduce(app) { rest, page in
+                closedPages?[page.rawValue]?.contains(app.appStoreID) == true ? rest?.closed(on: page) : rest
+            }
+        }
+    }
+
+    /// - Parameter page: Nil for everything about the app.
+    mutating func close(_ appStoreID: Int64, on page: AppDetailWorkspaceView?) {
+        guard failedApps?.contains(where: { $0.appStoreID == appStoreID }) == true else { return }
+        if let page {
+            closedPages = (closedPages ?? [:]).merging([page.rawValue: [appStoreID]]) { $0.union($1) }
+        } else {
+            closedAppStoreIDs = (closedAppStoreIDs ?? []).union([appStoreID])
+        }
+    }
+
     /// Leaves out an app that was refreshed in the meantime, or a part of it.
     mutating func updateFailedApp(_ appStoreID: Int64, _ update: (FailedAppRefresh) -> FailedAppRefresh?) {
         guard let index = failedApps?.firstIndex(where: { $0.appStoreID == appStoreID }), let app = failedApps?[index]

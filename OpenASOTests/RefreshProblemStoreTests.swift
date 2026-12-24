@@ -123,6 +123,25 @@ struct RefreshProblemStoreTests {
     }
 
     @Test
+    func closingOnePageKeepsWhatTheNightSaysAboutTheOther() {
+        let parts = FailedAppRefresh.Parts(keywordIDs: ["1-0"], ratingsCountries: ["de"], includesRatings: true)
+        readNight(failed: [RefreshSample.failedApp(1, "Otter", parts: parts), RefreshSample.failedApp(2, "Fireflies")])
+        store.close(ofApp: 1, on: .ratings)
+        store.readDailyRecord(lastClaimedAt: nil, isRunning: false)
+        #expect(store.problems[1]?.failedParts == [.keywords(["1-0"])])
+
+        // Also after OpenASO was opened again.
+        let nextStore = RefreshProblemStore(settings: settings)
+        nextStore.readDailyRecord(lastClaimedAt: nil, isRunning: false)
+        #expect(nextStore.problems[1]?.failedParts == [.keywords(["1-0"])])
+
+        nextStore.close(ofApp: 1, on: .keywords)
+        nextStore.readDailyRecord(lastClaimedAt: nil, isRunning: false)
+        #expect(nextStore.problems.keys.sorted() == [2])
+        #expect(settings.lastBackgroundRefreshRun?.failedApps?.count == 2)
+    }
+
+    @Test
     func anAppThatAPersonRefreshedLeavesTheResultOfTheNight() {
         let parts = FailedAppRefresh.Parts(keywordIDs: ["1-0"])
         readNight(failed: [RefreshSample.failedApp(1, "Otter", parts: parts), RefreshSample.failedApp(2, "Fireflies")])

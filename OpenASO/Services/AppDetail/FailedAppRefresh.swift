@@ -110,6 +110,20 @@ struct FailedAppRefresh: Codable, Hashable, Sendable {
         return with(parts)
     }
 
+    /// What is left when a person closes the line on one page. Nil when that was all.
+    func closed(on page: AppDetailWorkspaceView) -> FailedAppRefresh? {
+        guard var parts else { return nil }
+        switch page {
+        case .keywords:
+            parts.keywordIDs = []
+            parts.includesInformation = false
+        case .ratings:
+            parts.includesRatings = false
+            parts.ratingsCountries = []
+        }
+        return with(parts)
+    }
+
     private func with(_ parts: Parts) -> FailedAppRefresh? {
         var failure = self
         failure.parts = parts

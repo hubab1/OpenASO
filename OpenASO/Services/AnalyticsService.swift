@@ -27,6 +27,8 @@ struct BackgroundRefreshRunRecord: Codable, Equatable, Sendable {
   var failedApps: [FailedAppRefresh]?
   /// The failed apps that a person took off the screen.
   var closedAppStoreIDs: Set<Int64>?
+  /// The same for only one page of an app, by the name of the page.
+  var closedPages: [String: Set<Int64>]?
   /// When a person closed a result without any app to blame.
   var closedAt: Date?
 
