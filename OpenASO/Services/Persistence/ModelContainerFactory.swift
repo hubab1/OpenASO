@@ -7,23 +7,38 @@ import SwiftData
 import Synchronization
 
 enum PersistentStoreError: LocalizedError, Sendable {
-    case locationUnavailable(diagnosticDescription: String)
-    case openFailed(storeURL: URL, diagnosticDescription: String)
+    case locationUnavailable(
+        folderURL: URL? = nil, problem: PersistentStoreProblem = .other, diagnosticDescription: String
+    )
+    case openFailed(storeURL: URL, problem: PersistentStoreProblem = .other, diagnosticDescription: String)
     /// The upgrade needs the store alone, but another process has it open.
     case inUse(storeURL: URL)
     case unexpected(diagnosticDescription: String)
 
     var storeURL: URL? {
         switch self {
-        case .openFailed(let storeURL, _), .inUse(let storeURL): storeURL
+        case .openFailed(let storeURL, _, _), .inUse(let storeURL): storeURL
         case .locationUnavailable, .unexpected: nil
+        }
+    }
+
+    /// The file or folder that a person has to look at.
+    var fileURL: URL? {
+        if case .locationUnavailable(let folderURL, _, _) = self { folderURL } else { storeURL }
+    }
+
+    var problem: PersistentStoreProblem {
+        switch self {
+        case .locationUnavailable(_, let problem, _), .openFailed(_, let problem, _): problem
+        case .inUse: .inUse
+        case .unexpected: .other
         }
     }
 
     var diagnosticDescription: String {
         switch self {
-        case .locationUnavailable(let diagnosticDescription),
-             .openFailed(_, let diagnosticDescription),
+        case .locationUnavailable(_, _, let diagnosticDescription),
+             .openFailed(_, _, let diagnosticDescription),
              .unexpected(let diagnosticDescription):
             diagnosticDescription
         case .inUse:
@@ -31,38 +46,20 @@ enum PersistentStoreError: LocalizedError, Sendable {
         }
     }
 
-    var errorDescription: String? {
-        switch self {
-        case .locationUnavailable:
-            "OpenASO couldn’t access its local data folder."
-        case .openFailed:
-            "OpenASO couldn’t open its local database."
-        case .inUse:
-            "OpenASO can’t update its database while it is in use."
-        case .unexpected:
-            "OpenASO couldn’t prepare its local database."
-        }
-    }
+    var errorDescription: String? { problem.title }
 
-    var recoverySuggestion: String? {
-        switch self {
-        case .inUse:
-            "This version has to update the database once. Quit other copies of OpenASO and the apps that use its MCP server, such as Claude or Codex, then try again. Your data is safe."
-        case .locationUnavailable, .openFailed, .unexpected:
-            "OpenASO did not delete or replace your database files. Quit OpenASO before changing them, and copy the entire data folder before attempting recovery."
-        }
-    }
+    var recoverySuggestion: String? { problem.advice }
 
     var diagnosticReport: String {
-        var lines = [
-            errorDescription ?? "OpenASO couldn’t prepare its local database.",
-            recoverySuggestion ?? "No database files were removed."
-        ]
+        var lines = ["\(problem.title). \(problem.advice)"]
         if let storeURL {
             lines.append("Database: \(storeURL.path(percentEncoded: false))")
         }
         lines.append("Details: \(diagnosticDescription)")
-        return lines.joined(separator: "\n")
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        lines.append("OpenASO \(version), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        // People paste this into public pages, so the name of their account stays out of it.
+        return lines.joined(separator: "\n").replacing(NSHomeDirectory(), with: "~")
     }
 }
 
@@ -98,6 +95,8 @@ enum ModelContainerFactory {
             persistentStoreURL = try storeURL(namespace: namespace)
         } catch {
             throw PersistentStoreError.locationUnavailable(
+                folderURL: (error as NSError).userInfo[NSFilePathErrorKey].map { URL(filePath: "\($0)") },
+                problem: PersistentStoreProblem(error, fileURL: nil),
                 diagnosticDescription: String(reflecting: error)
             )
         }
@@ -123,11 +122,11 @@ enum ModelContainerFactory {
             }
             progress?(.ready)
             return container
-        } catch StorageUpgradeError.storeInUse {
-            throw PersistentStoreError.inUse(storeURL: storeURL)
         } catch {
+            let problem = PersistentStoreProblem(error, fileURL: storeURL)
+            if problem == .inUse { throw PersistentStoreError.inUse(storeURL: storeURL) }
             throw PersistentStoreError.openFailed(
-                storeURL: storeURL,
+                storeURL: storeURL, problem: problem,
                 diagnosticDescription: String(reflecting: error)
             )
         }
@@ -147,6 +146,9 @@ enum ModelContainerFactory {
                 return isUpgradeComplete(states) && isMaintained ? container : nil
             }
             if let ready { return ready }
+        }
+        guard !PersistentStoreProblem.isSavedByNewerVersion(storeAt: storeURL) else {
+            throw StorageUpgradeError.newerVersion
         }
         // A failed migration owner also releases its lock. Shared access
         // alone does not prove that the upgrade finished.
@@ -302,9 +304,12 @@ enum ModelContainerFactory {
         let exclusive = flock(descriptor, LOCK_EX | LOCK_NB) == 0
         if !exclusive {
             guard errno == EWOULDBLOCK || errno == EAGAIN else { throw CocoaError(.fileLocking) }
-            progress?(.waitingForClients)
-            while flock(descriptor, LOCK_SH) != 0 {
-                guard errno == EINTR else { throw CocoaError(.fileLocking) }
+            if flock(descriptor, LOCK_SH | LOCK_NB) != 0 {
+                progress?(.waitingForClients)
+                while flock(descriptor, LOCK_SH) != 0 {
+                    guard errno == EINTR else { throw CocoaError(.fileLocking) }
+                }
+                progress?(.opening)
             }
         }
         let container = try operation(exclusive)

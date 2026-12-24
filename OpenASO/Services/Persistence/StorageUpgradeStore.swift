@@ -3,6 +3,7 @@ import Foundation
 
 enum StorageUpgradeError: LocalizedError {
     case storeInUse
+    case newerVersion
     case incompleteCopy(String)
     case damagedSource(entity: String, attribute: String)
 
@@ -10,6 +11,8 @@ enum StorageUpgradeError: LocalizedError {
         switch self {
         case .storeInUse:
             "Another process has the database open, but its upgrade needs it alone."
+        case .newerVersion:
+            "The database has a newer format than this version knows."
         case .incompleteCopy(let part):
             "The compressed copy of the \(part) did not match the original. The original was kept."
         case .damagedSource(let entity, let attribute):

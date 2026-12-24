@@ -716,6 +716,12 @@
 		AC6F6FE5E8B23CA5DCFDB376 /* RatingsChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 584013D3B8839B0C106E691B /* RatingsChartView.swift */; };
 		39DEEBD0C7651B9B26BDF30A /* RatingsCountryTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC17D246503D7150EAED7C4 /* RatingsCountryTable.swift */; };
 		53E65EFAA6400B7C7177D530 /* RatingsOverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B969A7BD4924FF01FA8458C /* RatingsOverviewTests.swift */; };
+		438D66CAF8D51C5D7CCB8F8B /* StoreInUseMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F6329348E38062EA87047EA /* StoreInUseMessage.swift */; };
+		E7143FCE2D58AE71FE2B92BA /* StoreUser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56CEE89D8F3EF53B6D8C6B0C /* StoreUser.swift */; };
+		DC2B653168D40249F4E84239 /* PersistentStoreProblem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48FC89A2FB1271E6B5345C7A /* PersistentStoreProblem.swift */; };
+		DC2B653168D40249F4E8423A /* PersistentStoreProblem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48FC89A2FB1271E6B5345C7A /* PersistentStoreProblem.swift */; };
+		2794FFCA488EE1B54F3D526A /* PersistentStoreProblemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F70F1218F5119DCDBAC1286 /* PersistentStoreProblemTests.swift */; };
+		D9FC10C447FFD838F7D1C638 /* StoreUserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19C14A9114D40EACD16B9DF /* StoreUserTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1351,6 +1357,11 @@
 		584013D3B8839B0C106E691B /* RatingsChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsChartView.swift; sourceTree = "<group>"; };
 		3AC17D246503D7150EAED7C4 /* RatingsCountryTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsCountryTable.swift; sourceTree = "<group>"; };
 		5B969A7BD4924FF01FA8458C /* RatingsOverviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingsOverviewTests.swift; sourceTree = "<group>"; };
+		8F6329348E38062EA87047EA /* StoreInUseMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreInUseMessage.swift; sourceTree = "<group>"; };
+		56CEE89D8F3EF53B6D8C6B0C /* StoreUser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreUser.swift; sourceTree = "<group>"; };
+		48FC89A2FB1271E6B5345C7A /* PersistentStoreProblem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentStoreProblem.swift; sourceTree = "<group>"; };
+		9F70F1218F5119DCDBAC1286 /* PersistentStoreProblemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentStoreProblemTests.swift; sourceTree = "<group>"; };
+		F19C14A9114D40EACD16B9DF /* StoreUserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreUserTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1472,6 +1483,7 @@
 				2B1F324154B4F05A15906D34 /* KeyCheckProblemTests.swift */,
 				3240DB9AFA5C12B289A29B44 /* KeyFormTests.swift */,
 				D02000000000000000000003 /* PersistenceMigrationTests.swift */,
+				9F70F1218F5119DCDBAC1286 /* PersistentStoreProblemTests.swift */,
 				5ADB871B4897CC4221E7808F /* PriceColumnsTests.swift */,
 				D718CF584CD777A40B212EAB /* PriceProblemTests.swift */,
 				1808B120734B8F4758C319F2 /* PublicReviewFeedTests.swift */,
@@ -1525,6 +1537,7 @@
 				D34E00000000000000000012 /* KeywordResearchModelFactoryTests.swift */,
 				D34J00000000000000000012 /* KeywordResearchProjectCopyServiceTests.swift */,
 				D34K00000000000000000013 /* KeywordResearchProjectCopyModelTests.swift */,
+				F19C14A9114D40EACD16B9DF /* StoreUserTests.swift */,
 				D09D00000000000000000007 /* TrackedKeywordRefreshStatusTests.swift */,
 				D20B00000000000000000015 /* EstimatedKeywordDifficultyStoreTests.swift */,
 				D02000000000000000000004 /* v0.3.2-v1 */,
@@ -1592,6 +1605,7 @@
 				AA5245DE33F15703FE6049F3 /* SidebarFooter.swift */,
 				93CE7A548AC3A98454113016 /* SidebarRow.swift */,
 				CB256CF0926C83D254D3F409 /* SidebarScrolling.swift */,
+				8F6329348E38062EA87047EA /* StoreInUseMessage.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -2165,6 +2179,8 @@
 				128305657F58BF3AD5802D96 /* KeywordResearchProjectCopyPreview.swift */,
 				61CBD1A58031259F9FFA6A09 /* KeywordResearchProjectSettings.swift */,
 				833EAF3C4A4EEF4559A6416D /* KeywordResearchProjectStoreKeywords.swift */,
+				48FC89A2FB1271E6B5345C7A /* PersistentStoreProblem.swift */,
+				56CEE89D8F3EF53B6D8C6B0C /* StoreUser.swift */,
 			);
 			path = Persistence;
 			sourceTree = "<group>";
@@ -2376,6 +2392,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DC2B653168D40249F4E84239 /* PersistentStoreProblem.swift in Sources */,
+				E7143FCE2D58AE71FE2B92BA /* StoreUser.swift in Sources */,
+				438D66CAF8D51C5D7CCB8F8B /* StoreInUseMessage.swift in Sources */,
 				39DEEBD0C7651B9B26BDF30A /* RatingsCountryTable.swift in Sources */,
 				AC6F6FE5E8B23CA5DCFDB376 /* RatingsChartView.swift in Sources */,
 				7CC38DF0911950F0FF45736C /* RatingsTrend.swift in Sources */,
@@ -2820,6 +2839,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D9FC10C447FFD838F7D1C638 /* StoreUserTests.swift in Sources */,
+				2794FFCA488EE1B54F3D526A /* PersistentStoreProblemTests.swift in Sources */,
 				53E65EFAA6400B7C7177D530 /* RatingsOverviewTests.swift in Sources */,
 				827559A04DE78F05CE024FCA /* FakeAppStore.swift in Sources */,
 				271FFF540684B577AA3AA5B1 /* RatingsReviewsRefresherTests.swift in Sources */,
@@ -3000,6 +3021,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DC2B653168D40249F4E8423A /* PersistentStoreProblem.swift in Sources */,
 				A93D2F3A25DB4BCABD1B9E18 /* AddKeywordsQueryResolver.swift in Sources */,
 				AD5100000000000000000002 /* AppleAds/AppleAdsPlatformService.swift in Sources */,
 				C15A0000000000000000000A /* MCP/OpenASOMCPMain.swift in Sources */,

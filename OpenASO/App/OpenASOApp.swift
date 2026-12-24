@@ -40,7 +40,12 @@ struct OpenASOApp: App {
     }
 
     private func prepareStartupIfNeeded() async {
-        guard case .preparing = startupState, !isPreparingStartup else { return }
+        guard case .preparing = startupState else { return }
+        await prepareStartup()
+    }
+
+    private func prepareStartup() async {
+        guard !isPreparingStartup else { return }
         isPreparingStartup = true
         defer { isPreparingStartup = false }
         let (updates, continuation) = AsyncStream<StoragePreparationProgress>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -66,6 +71,17 @@ struct OpenASOApp: App {
         case .failure(let error):
             startupState = .storeUnavailable(error)
         }
+    }
+
+    /// The window keeps the message while the database is opened again. An attempt that takes
+    /// longer does real work, such as an upgrade, and shows its progress.
+    private func retryStartup() async {
+        let showsProgress = Task {
+            try await Task.sleep(for: .seconds(2))
+            if case .storeUnavailable = startupState { startupState = .preparing }
+        }
+        await prepareStartup()
+        showsProgress.cancel()
     }
 
     private func observePreparationProgress(_ updates: AsyncStream<StoragePreparationProgress>) async {
@@ -149,7 +165,7 @@ struct OpenASOApp: App {
                         )
                     }
             case .storeUnavailable(let error):
-                PersistentStoreRecoveryView(error: error) { startupState = .preparing }
+                PersistentStoreRecoveryView(error: error, retry: retryStartup)
                     .frame(idealWidth: 680, idealHeight: 480)
             }
         }
@@ -174,7 +190,7 @@ struct OpenASOApp: App {
                     .environment(services)
                     .modelContainer(modelContainer)
             case .storeUnavailable(let error):
-                PersistentStoreRecoveryView(error: error) { startupState = .preparing }
+                PersistentStoreRecoveryView(error: error, retry: retryStartup)
                     .frame(idealWidth: 680, idealHeight: 480)
             }
         }
@@ -239,9 +255,9 @@ private struct StoragePreparationView: View {
                 Text("This happens once and can take a few minutes. Everything you collected stays.")
                     .font(.caption).foregroundStyle(.secondary)
             case .compacting:
-                ProgressView("Reclaiming database space…")
+                ProgressView("Freeing up disk space…")
             case .waitingForClients:
-                ProgressView("Waiting for another OpenASO process to finish preparing the database…")
+                ProgressView("Waiting for another copy of OpenASO to update your data…")
             case .opening, .ready:
                 DelayedProgressView(title: "Opening your workspace…")
             }
