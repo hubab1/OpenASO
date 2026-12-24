@@ -4,7 +4,7 @@ import SwiftUI
 /// The ratings page. One instance shows every app and only takes over their
 /// values, because building the lists anew takes much longer.
 struct AppRatingsView: View {
-    /// The overview needs 450 points and the reviews 420.
+    /// The overview needs 459 points, the reviews 420 and the line between them one.
     private nonisolated static let minWidthForBoth: CGFloat = 880
 
     @Environment(AppServices.self) private var services
@@ -18,6 +18,8 @@ struct AppRatingsView: View {
 
     @State private var reviews: ReviewListModel
     @State private var showsBoth = false
+    /// Whether there is room for more than the narrowest overview next to the reviews.
+    @State private var isRoomy = false
 
     init(
         model: AppRatingsModel, bundleID: String?, storefront: StorefrontFilter,
@@ -41,7 +43,7 @@ struct AppRatingsView: View {
             Divider()
 
             if let loadError = model.loadError {
-                MessageRow(.failed, "The rating history could not be loaded.", details: loadError, action: .tryAgain {
+                MessageRow(.failed, "The saved ratings could not be read.", details: loadError, action: .tryAgain {
                     Task { await model.reload() }
                 })
                 .padding(.horizontal, 20)
@@ -50,11 +52,12 @@ struct AppRatingsView: View {
 
             HSplitView {
                 if section != .reviews {
-                    RatingsSidebar(
-                        appStoreID: model.appStoreID, ratings: model.ratings,
-                        storefront: storefront, period: options.ratingsPeriod
-                    )
-                        .frame(minWidth: 450, idealWidth: 520, maxWidth: showsBoth ? 640 : .infinity, maxHeight: .infinity)
+                    RatingsOverviewView(
+                        model: model, countryCode: storefront.storefrontCode, period: options.ratingsPeriod
+                    ) { code in
+                        options.storefrontCode = code
+                    }
+                    .frame(minWidth: showsBoth && isRoomy ? 540 : 459, maxWidth: showsBoth ? 640 : .infinity, maxHeight: .infinity)
                 }
                 if section != .overview {
                     RatingsReviewsView(
@@ -72,6 +75,7 @@ struct AppRatingsView: View {
             .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= Self.minWidthForBoth } action: { showsBoth = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 1_100 } action: { isRoomy = $0 }
         // Every country of a refresh is stored at once.
         .followDatabase(model.appStoreID, every: .seconds(2)) { _ in
             await model.reload()
@@ -131,6 +135,8 @@ private struct RatingsFilterBar: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                // Purple is for the line and the chosen country.
+                .tint(Color(white: 0.45))
                 .labelsHidden()
                 .fixedSize()
             }
@@ -139,8 +145,18 @@ private struct RatingsFilterBar: View {
                 ReviewFilterBar(list: reviews, appStoreConnectStatus: appStoreConnectStatus) { countryPicker }
             } else {
                 countryPicker
-                PeriodPicker(period: $options.ratingsPeriod)
-                Spacer(minLength: 8)
+                    .layoutPriority(1)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        PeriodPicker(period: $options.ratingsPeriod)
+                        lastCheck
+                            // At the end of the row, unless the filters of the reviews are there.
+                            .frame(maxWidth: section == nil ? nil : .infinity, alignment: .trailing)
+                    }
+                    PeriodPicker(period: $options.ratingsPeriod)
+                    PeriodPicker(period: $options.ratingsPeriod, isCompact: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 20)
@@ -149,8 +165,20 @@ private struct RatingsFilterBar: View {
 
     private var countryPicker: some View {
         @Bindable var options = options
-        let counts = (ratings?.countries ?? [:]).compactMapValues(\.latest.count)
-        return CountryPicker(selectionOrAll: $options.storefrontCode, counts: CountryCounts(title: "Ratings", values: counts))
+        return CountryPicker(
+            selectionOrAll: $options.storefrontCode,
+            counts: CountryCounts(title: "Ratings", values: ratings?.counts ?? [:])
+        )
+    }
+
+    /// How old the numbers are. Without enough room for it, the table still says it for each country.
+    @ViewBuilder
+    private var lastCheck: some View {
+        if let date = ratings?.checks(in: options.storefrontCode).last?.date {
+            CheckedAgeText(date: date)
+                .captionText()
+                .fixedSize()
+        }
     }
 }
 

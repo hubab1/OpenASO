@@ -15,7 +15,7 @@ struct ReviewEmptyState: Equatable {
     let actions: [Action]
 
     init(filter: ReviewFilter, summary: ReviewSummary) {
-        let country = filter.storefrontCode.map(Self.nameInSentence)
+        let country = filter.storefrontCode.map { CountryNames.inSentence($0) }
 
         if summary.totalCount == 0 {
             title = "No Reviews Yet"
@@ -47,15 +47,6 @@ struct ReviewEmptyState: Equatable {
             systemImage = "line.3.horizontal.decrease.circle"
             actions = [.showAllReviews]
         }
-    }
-
-    /// "Germany", but "the United States".
-    private static func nameInSentence(ofCountry code: String) -> String {
-        let country = StorefrontCatalog.country(code)
-        let codesWithArticle: Set = [
-            "ae", "bs", "cd", "cg", "cz", "do", "fm", "gb", "gm", "ky", "mv", "nl", "ph", "sb", "sc", "tc", "us", "vg"
-        ]
-        return codesWithArticle.contains(country.code) ? "the \(country.name)" : country.name
     }
 }
 

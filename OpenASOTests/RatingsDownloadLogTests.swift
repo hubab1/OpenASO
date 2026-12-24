@@ -115,6 +115,20 @@ struct RatingsCoverageTests {
     }
 
     @Test
+    func anAppWithoutRatingsNamesTheCheckedCountries() {
+        func title(_ countries: Set<String>) -> String {
+            RatingsCoverage(
+                RatingsDownload(checkedCountries: countries), ratingCounts: [:], allCountries: allCountries
+            ).titleWithoutRatings
+        }
+        #expect(title([]) == "Not checked yet")
+        #expect(title(["us"]) == "No ratings yet in the United States")
+        #expect(title(["us", "jp", "de"]) == "No ratings yet in Germany, Japan and the United States")
+        #expect(title(["us", "de", "jp", "fr"]) == "No ratings yet in the 4 checked countries")
+        #expect(title(allCountries) == "No ratings yet in any country")
+    }
+
+    @Test
     func ratingsFromARankingCountAsLoaded() {
         let coverage = RatingsCoverage(nil, ratingCounts: ["us": 4, "xx": 1], allCountries: allCountries)
         #expect(coverage.loadedCountries == ["us"])

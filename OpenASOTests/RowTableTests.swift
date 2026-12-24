@@ -48,11 +48,12 @@ struct RowTableTests {
     private struct TestView: View {
         @Bindable var content: Content
         let allowsSelection: Bool
+        let selectsOneRow: Bool
 
         var body: some View {
             let cellState = content.cellState
 
-            RowTable(
+            let table = RowTable(
                 content.ids.map(Item.init),
                 columns: [
                     RowTableColumn("Number", sortedBy: KeyPathComparator(\Item.id), min: 50, ideal: 100, alignment: .trailing)
@@ -78,19 +79,30 @@ struct RowTableTests {
             .rowLabel { "Row \($0.id)" }
             .scrolls(to: content.scrollTarget)
             .takingFocus(content.takesFocus)
-            .environment(\.isCovered, content.isCovered)
+
+            return (selectsOneRow ? table.selectingOneRow() : table)
+                .environment(\.isCovered, content.isCovered)
         }
     }
 
+    /// Tables ignore a click in a window that is not in front, and this one never is.
+    private final class FrontWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
     private let content = Content()
-    private let window = NSWindow(
+    private let window = FrontWindow(
         contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: .titled, backing: .buffered, defer: false
     )
 
     /// Shows the table and returns its views.
-    private func show(allowsSelection: Bool = true) throws -> (table: NSTableView, scrollView: NSScrollView) {
+    private func show(
+        allowsSelection: Bool = true, selectsOneRow: Bool = false
+    ) throws -> (table: NSTableView, scrollView: NSScrollView) {
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: TestView(content: content, allowsSelection: allowsSelection))
+        window.contentView = NSHostingView(rootView: TestView(
+            content: content, allowsSelection: allowsSelection, selectsOneRow: selectsOneRow
+        ))
         window.layoutIfNeeded()
         let table = try #require(window.contentView.flatMap(findTable))
         return (table, try #require(table.enclosingScrollView))
@@ -189,9 +201,11 @@ struct RowTableTests {
     }
 
     @Test
-    func rowsCannotBeSelectedWithoutASelection() throws {
+    func rowsCannotBeSelectedWithoutASelection() async throws {
         let (table, _) = try show(allowsSelection: false)
-        #expect(table.delegate?.tableView?(table, shouldSelectRow: 0) == false)
+        try await eventually { table.numberOfRows == 100 }
+        try click(row: 3, of: table)
+        #expect(table.selectedRowIndexes.isEmpty)
         #expect(table.selectionHighlightStyle == .none)
     }
 
@@ -474,10 +488,58 @@ struct RowTableTests {
         #expect(table.validateUserInterfaceItem(copy))
     }
 
-    private func key(_ characters: String) throws -> NSEvent {
+    @Test
+    func aRowThatIsAChoiceCanBeTakenBack() async throws {
+        let (table, _) = try show(selectsOneRow: true)
+        try await eventually { table.numberOfRows == 100 }
+        #expect(!table.allowsMultipleSelection)
+
+        try click(row: 3, of: table)
+        #expect(content.selection == [3])
+        try click(row: 4, of: table)
+        #expect(content.selection == [4])
+        try click(row: 4, of: table)
+        #expect(content.selection == [])
+
+        // A double-click counts as one click.
+        try click(row: 5, of: table)
+        try click(row: 5, of: table, count: 2)
+        #expect(content.selection == [5])
+
+        try table.keyDown(with: key("\u{1b}"))
+        #expect(content.selection == [])
+        try table.keyDown(with: key("\u{F701}", code: 125))
+        #expect(content.selection == [0])
+    }
+
+    @Test
+    func aClickOnASelectedRowUsuallyKeepsIt() async throws {
+        let (table, _) = try show()
+        try await eventually { table.numberOfRows == 100 }
+        #expect(table.allowsMultipleSelection)
+        try click(row: 3, of: table)
+        try click(row: 3, of: table)
+        #expect(content.selection == [3])
+    }
+
+    /// The table waits for the end of the click itself, so that comes first.
+    private func click(row: Int, of table: NSTableView, count: Int = 1) throws {
+        let rect = table.rect(ofRow: row)
+        let location = table.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1
+            ))
+        }
+        NSApplication.shared.postEvent(try event(.leftMouseUp), atStart: false)
+        table.mouseDown(with: try event(.leftMouseDown))
+    }
+
+    private func key(_ characters: String, code: UInt16 = 0) throws -> NSEvent {
         try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
         ))
     }
 

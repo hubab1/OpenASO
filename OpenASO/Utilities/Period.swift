@@ -20,7 +20,7 @@ enum Period: CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// For a control where all periods are next to each other.
+    /// For a control where all periods are next to each other, or one with little room.
     var shortTitle: String {
         switch self {
         case .last7Days: "7 Days"
