@@ -130,7 +130,9 @@ final class SidebarListCoordinator: NSObject {
         isUpdating = true
         defer { isUpdating = false }
 
-        let hasOtherRows = oldTree.allItems != newTree.allItems
+        // An app can leave its folder without changing the order of the rows.
+        let hasOtherRows = oldTree.topLevel != newTree.topLevel
+            || oldTree.folders.map(\.apps) != newTree.folders.map(\.apps)
         if hasOtherRows {
             let items = Set(newTree.allItems)
             nodes = nodes.filter { items.contains($0.key) }

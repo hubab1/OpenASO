@@ -145,6 +145,25 @@ struct SidebarListTests {
         #expect(!list.outlineView(outlineView, shouldSelectItem: node))
     }
 
+    /// The rows stay in the same order, but the app is no longer in the folder.
+    @Test
+    func anAppMovesOutOfTheFolderAboveIt() throws {
+        func tree(appFolder: UUID?) -> SidebarTree {
+            SidebarTree(
+                apps: [.init(id: 1, name: "App", folderID: appFolder, isPinned: false, position: 0)],
+                folders: [SidebarTree.Folder(id: folder, isOpen: true)], pinnedOrder: []
+            )
+        }
+        show(tree(appFolder: folder), openApp: 1)
+        let row = try #require(list.row(of: .app(1)))
+        #expect(outlineView.level(forRow: row) == 1)
+        show(tree(appFolder: nil), openApp: 1)
+        #expect(list.row(of: .app(1)) == row)
+        #expect(outlineView.level(forRow: row) == 0)
+        show(tree(appFolder: folder), openApp: 1)
+        #expect(outlineView.level(forRow: row) == 1)
+    }
+
     // MARK: - Scrolling
 
     /// The app opens before the window has given the list its height.
