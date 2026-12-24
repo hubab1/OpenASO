@@ -2,47 +2,43 @@ import SwiftData
 import SwiftUI
 
 struct RootSidebarView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.modelContext) var modelContext
+    @Environment(\.undoManager) var undoManager
     @Environment(AppServices.self) var services
     @Environment(MainNavigation.self) var navigation
+    @Environment(UndoOffer.self) var undoOffer
 
     @Query(sort: [
         SortDescriptor(\TrackedApp.sidebarSortOrder, order: .forward),
         SortDescriptor(\TrackedApp.appStoreID, order: .forward)
     ])
-    var trackedApps: [TrackedApp]
+    private var trackedApps: [TrackedApp]
     @Query(sort: [
         SortDescriptor(\AppFolder.sortOrder, order: .forward),
         SortDescriptor(\AppFolder.name, order: .forward)
     ])
     var appFolders: [AppFolder]
+    /// The pinned apps from top to bottom.
+    @CodableAppStorage("sidebarPinnedApps", defaultValue: [], store: .openASOShared) var pinnedOrder: [Int64]
 
     @State private var isPresentingAddApp = false
-    @State var isPresentingNewFolder = false
-    @State var isPresentingRenameFolder = false
-    @State var folderName = ""
-    @State var selectedFolderColorRaw = SidebarFolderColor.defaultColor.rawValue
-    @State var folderPendingRename: AppFolder?
-    @State var folderPendingDeletion: AppFolder?
-    @State var appPendingDeletion: TrackedApp?
-    @State private var currentAlert: SidebarAlertContext?
     @State private var isPresentingMCPServer = false
+    @State var folderSheet: SidebarFolderSheetContext?
+    @State var deletion: SidebarDeletion?
+    @State var currentAlert: SidebarAlertContext?
     /// Apps that disappear at once, while they are still being deleted.
-    @State var deletedAppIDs: Set<PersistentIdentifier> = []
+    @State var deletedAppIDs: Set<Int64> = []
 
-    private var shownApps: [TrackedApp] {
-        trackedApps.filter { !deletedAppIDs.contains($0.persistentModelID) }
-    }
-
-    var isEmpty: Bool {
-        appFolders.isEmpty && shownApps.isEmpty
+    var shownApps: [TrackedApp] {
+        deletedAppIDs.isEmpty ? trackedApps : trackedApps.filter { !deletedAppIDs.contains($0.appStoreID) }
     }
 
     var body: some View {
         VStack(spacing: 12) {
-            if !isEmpty { header }
+            SidebarAllAppsRow()
             appList
-            SidebarFooter(trackedApps: trackedApps) {
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            SidebarFooter(trackedApps: shownApps) {
                 isPresentingAddApp = true
             } openMCPServer: {
                 isPresentingMCPServer = true
@@ -51,35 +47,32 @@ struct RootSidebarView: View {
         .sheet(isPresented: $isPresentingAddApp) {
             AddAppSheet()
         }
-        .sheet(isPresented: $isPresentingNewFolder) {
-            NewFolderSheet(
-                folderName: $folderName,
-                selectedColorRaw: $selectedFolderColorRaw,
-                createAction: createFolder,
-                cancelAction: resetNewFolderForm
-            )
-        }
         .sheet(isPresented: $isPresentingMCPServer) {
             MCPServerSheet()
         }
-        .alert("Rename Folder", isPresented: $isPresentingRenameFolder) {
-            TextField("Folder Name", text: $folderName)
-
-            Button("Rename") {
-                renameFolder()
-            }
-            .disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-            Button("Cancel", role: .cancel) {
-                folderPendingRename = nil
-                folderName = ""
+        .sheet(item: $folderSheet) { context in
+            SidebarFolderSheet(
+                folder: context.folder,
+                otherFolders: appFolders.filter { $0.id != context.folder?.id }
+            ) { draft in
+                saveFolder(draft, for: context)
             }
         }
-        .onChange(of: trackedApps.map(\.appStoreID), initial: true) {
+        .onChange(of: trackedApps.map(\.appStoreID), initial: true) { _, ids in
+            deletedAppIDs.formIntersection(ids)
             updateNavigation()
         }
         .onChange(of: navigation.requestedAppStoreID) {
             updateNavigation()
+        }
+        .onChange(of: navigation.sheetRequest) { _, request in
+            switch request {
+            case .addApp: isPresentingAddApp = true
+            case .newFolder: presentNewFolder()
+            case .mcpServer: isPresentingMCPServer = true
+            case nil: return
+            }
+            navigation.sheetRequest = nil
         }
         .alert(item: $currentAlert) { alert in
             Alert(
@@ -89,149 +82,38 @@ struct RootSidebarView: View {
             )
         }
         .confirmationDialog(
-            pendingDeletionTitle,
-            isPresented: Binding(
-                get: { appPendingDeletion != nil || folderPendingDeletion != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        appPendingDeletion = nil
-                        folderPendingDeletion = nil
-                    }
-                }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let appPendingDeletion {
-                Button("Delete App", role: .destructive) {
-                    deleteApp(appPendingDeletion)
-                }
-            }
-
-            if let folderPendingDeletion {
-                Button("Delete Folder", role: .destructive) {
-                    deleteFolder(folderPendingDeletion)
-                }
-            }
-        } message: {
-            if let appPendingDeletion {
-                Text("Delete \(appPendingDeletion.name) and its keyword tracks from OpenASO.")
-            } else if let folderPendingDeletion {
-                Text("Delete \(folderPendingDeletion.name). Apps inside it will remain tracked and move back to the main app list.")
-            }
+            deletion?.title ?? "",
+            isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+            titleVisibility: .visible,
+            presenting: deletion
+        ) { deletion in
+            Button(deletion.buttonTitle, role: .destructive) { delete(deletion.target) }
+        } message: { deletion in
+            Text(deletion.message)
         }
-    }
-
-    private var pendingDeletionTitle: String {
-        folderPendingDeletion == nil ? "Delete App?" : "Delete Folder?"
-    }
-
-    var suggestedFolderName: String {
-        var index = appFolders.count + 1
-        var name = "New Folder"
-
-        while appFolders.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
-            name = "New Folder \(index)"
-            index += 1
-        }
-
-        return name
-    }
-
-    private var nextFolderSortOrder: Int {
-        (appFolders.map(\.sortOrder).max() ?? -1) + 1
-    }
-
-    private var nextUnfiledAppSortOrder: Int {
-        (unfiledApps.map(\.sidebarSortOrder).max() ?? -1) + 1
-    }
-
-    private func createFolder() {
-        let trimmedName = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else {
-            return
-        }
-
-        modelContext.insert(AppFolder(
-            name: trimmedName,
-            sortOrder: nextFolderSortOrder,
-            colorRaw: selectedFolderColorRaw
-        ))
-        resetNewFolderForm()
-        saveSidebarChanges()
-    }
-
-    private func resetNewFolderForm() {
-        folderName = ""
-        selectedFolderColorRaw = SidebarFolderColor.defaultColor.rawValue
-        isPresentingNewFolder = false
-    }
-
-    private func renameFolder() {
-        let trimmedName = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let folderPendingRename, !trimmedName.isEmpty else {
-            return
-        }
-
-        folderPendingRename.name = trimmedName
-        folderName = ""
-        self.folderPendingRename = nil
-        saveSidebarChanges()
     }
 
     func saveSidebarChanges() {
         do {
             try modelContext.save()
         } catch {
-            currentAlert = SidebarAlertContext(
-                title: "Sidebar Update Failed",
-                message: OpenASOError.map(error).localizedDescription
-            )
+            modelContext.rollback()
+            currentAlert = SidebarAlertContext(title: "The Change Was Not Saved", error: error)
         }
     }
 
-    private func deleteFolder(_ folder: AppFolder) {
-        var sortOrder = nextUnfiledAppSortOrder
-        for trackedApp in sortedApps(in: folder) {
-            trackedApp.folder = nil
-            trackedApp.sidebarSortOrder = sortOrder
-            sortOrder += 1
-        }
-
-        modelContext.delete(folder)
-        folderPendingDeletion = nil
-        saveSidebarChanges()
-    }
-
-    private func updateNavigation() {
+    func updateNavigation() {
         navigation.update(apps: shownApps)
-    }
-
-    /// This happens in the background, because an app can have tens of
-    /// thousands of daily ranks.
-    private func deleteApp(_ trackedApp: TrackedApp) {
-        let (appID, appStoreID) = (trackedApp.persistentModelID, trackedApp.appStoreID)
-        deletedAppIDs.insert(appID)
-        updateNavigation()
-
-        Task {
-            do {
-                let keywordCount = try await services.keywordWorkspaces.deleteApp(appStoreID)
-                services.analyticsService.capture(.trackedAppRemoved(keywordCount: keywordCount))
-            } catch {
-                // The app is still in the database, so it comes back to the sidebar and to the page.
-                deletedAppIDs.remove(appID)
-                updateNavigation()
-                currentAlert = SidebarAlertContext(
-                    title: "Delete Failed",
-                    message: OpenASOError.map(error).localizedDescription
-                )
-            }
-        }
     }
 }
 
-private struct SidebarAlertContext: Identifiable {
+struct SidebarAlertContext: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+
+    init(title: String, error: any Error) {
+        self.title = title
+        message = ErrorText(error).message
+    }
 }

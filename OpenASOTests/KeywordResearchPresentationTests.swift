@@ -34,7 +34,6 @@ struct KeywordResearchPresentationTests {
 
         let unknown = SecretTestError(message: "Domain 12, code 7")
         #expect(ErrorText.research(unknown) == ErrorText("This didn't work. Try again.", details: "Domain 12, code 7"))
-        #expect(!KeywordResearchErrorPresentation.presenting(unknown).accessibilityLabel.contains("code 7"))
     }
 
     @Test

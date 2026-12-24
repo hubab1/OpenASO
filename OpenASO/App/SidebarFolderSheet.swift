@@ -1,99 +1,147 @@
 import SwiftUI
 
-struct NewFolderSheet: View {
-    @Binding var folderName: String
-    @Binding var selectedColorRaw: String
+/// Makes a folder, or changes the name and the colour of one.
+struct SidebarFolderSheet: View {
+    @Environment(\.dismiss) private var dismiss
 
-    let createAction: () -> Void
-    let cancelAction: () -> Void
+    /// Nil for a new folder.
+    let folder: AppFolder?
+    /// The names of the other folders.
+    let takenNames: [String]
+    let save: (SidebarFolderDraft) -> Void
+
+    @State private var draft: SidebarFolderDraft
+
+    init(folder: AppFolder?, otherFolders: [AppFolder], save: @escaping (SidebarFolderDraft) -> Void) {
+        self.folder = folder
+        takenNames = otherFolders.map(\.name)
+        self.save = save
+        _draft = State(initialValue: SidebarFolderDraft(
+            name: folder?.name ?? "",
+            color: folder.flatMap { SidebarFolderColor(rawValue: $0.colorRaw) } ?? .defaultColor
+        ))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("New Folder")
-                .font(.title3)
-                .fontWeight(.semibold)
+        VStack(alignment: .leading, spacing: 20) {
+            SheetHeader(folder == nil ? "New Folder" : "Edit Folder")
 
-            TextField("Folder Name", text: $folderName)
-                .textFieldStyle(.roundedBorder)
+            FormField("Name", error: draft.nameProblem(takenNames: takenNames)) {
+                TextField("Name", text: $draft.name, prompt: Text("Competitors"))
+            }
 
-            HStack(spacing: 12) {
-                ForEach(SidebarFolderColor.allCases) { folderColor in
-                    Button {
-                        selectedColorRaw = folderColor.rawValue
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(folderColor.color)
-                                .frame(width: 24, height: 24)
+            FormField("Color") {
+                SidebarFolderColorPicker(selection: $draft.color)
+            }
 
-                            if selectedColorRaw == folderColor.rawValue {
+            SheetFooter {
+                CancelButton()
+                Button(folder == nil ? "Create" : "Save") {
+                    save(draft)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(!draft.canBeSaved(takenNames: takenNames))
+            }
+        }
+        .padding(20)
+        .frame(width: 360)
+    }
+}
+
+struct SidebarFolderDraft: Equatable {
+    var name: String
+    var color: SidebarFolderColor
+
+    var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func nameProblem(takenNames: [String]) -> String? {
+        let isTaken = takenNames.contains { $0.localizedCaseInsensitiveCompare(trimmedName) == .orderedSame }
+        return isTaken ? "There is already a folder “\(trimmedName)”. Choose another name." : nil
+    }
+
+    func canBeSaved(takenNames: [String]) -> Bool {
+        !trimmedName.isEmpty && nameProblem(takenNames: takenNames) == nil
+    }
+}
+
+/// The colours as one stop for the Tab key. The arrow keys choose one.
+private struct SidebarFolderColorPicker: View {
+    @Binding var selection: SidebarFolderColor
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(SidebarFolderColor.allCases) { color in
+                Button {
+                    selection = color
+                } label: {
+                    Circle()
+                        .fill(color.color)
+                        .frame(width: 22, height: 22)
+                        .overlay {
+                            if selection == color {
                                 Circle()
-                                    .stroke(.primary, lineWidth: 2)
+                                    .strokeBorder(.primary, lineWidth: 2)
                                     .frame(width: 32, height: 32)
                             }
                         }
                         .frame(width: 36, height: 36)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(folderColor.accessibilityName)
-                    .help(folderColor.accessibilityName)
+                        .contentShape(.rect)
                 }
-            }
-
-            HStack {
-                Spacer()
-
-                Button("Cancel", role: .cancel, action: cancelAction)
-
-                Button("Create", action: createAction)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityLabel(color.name)
+                .accessibilityAddTraits(selection == color ? .isSelected : [])
+                .help(color.name)
             }
         }
-        .padding(24)
-        .frame(width: 340)
+        .padding(2)
+        .focusable(interactions: .edit)
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .overlay {
+            if isFocused {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(.tint, lineWidth: 2)
+            }
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            selection = selection.next(press.key == .rightArrow ? 1 : -1)
+            return .handled
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Color")
     }
 }
 
 enum SidebarFolderColor: String, CaseIterable, Identifiable {
-    case blue
-    case cyan
-    case green
-    case orange
-    case pink
+    case blue, cyan, green, orange, pink
 
     static let defaultColor: SidebarFolderColor = .blue
 
     var id: String { rawValue }
 
+    var name: String { rawValue.capitalized }
+
     var color: Color {
         switch self {
-        case .blue:
-            return .blue
-        case .cyan:
-            return .cyan
-        case .green:
-            return .green
-        case .orange:
-            return .orange
-        case .pink:
-            return .pink
+        case .blue: .blue
+        case .cyan: .cyan
+        case .green: .green
+        case .orange: .orange
+        case .pink: .pink
         }
     }
 
-    var accessibilityName: String {
-        switch self {
-        case .blue:
-            return "Blue"
-        case .cyan:
-            return "Cyan"
-        case .green:
-            return "Green"
-        case .orange:
-            return "Orange"
-        case .pink:
-            return "Pink"
-        }
+    /// The colour some places further. It stops at the ends.
+    func next(_ distance: Int) -> SidebarFolderColor {
+        let all = Self.allCases
+        let index = (all.firstIndex(of: self) ?? 0) + distance
+        return all[min(max(index, 0), all.count - 1)]
     }
 
     static func color(for rawValue: String) -> Color {

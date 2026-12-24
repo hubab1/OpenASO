@@ -7,7 +7,11 @@ struct SavedKeyCheck: Codable, Equatable, Sendable {
     var problem: String?
     /// The technical text behind the problem.
     var details: String?
+    /// The first of several checks in a row that Apple accepted. Nil when this check is the first one.
+    var firstAcceptedAt: Date?
 
+    /// Since when the key works. Nil when it doesn't.
+    var worksSince: Date? { isAccepted ? firstAcceptedAt ?? date : nil }
     var isAccepted: Bool { problem == nil }
 }
 

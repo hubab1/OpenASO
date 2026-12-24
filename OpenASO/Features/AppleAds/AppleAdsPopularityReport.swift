@@ -76,9 +76,7 @@ struct AppleAdsPopularityRow: Identifiable, Equatable, Sendable {
         return ([term, popularityText] + ranks.map(\.text)).joined(separator: ", ")
     }
 
-    var popularitySortValue: Int { popularity ?? 0 }
-    var changeSortValue: Int { change ?? .min }
-    var rankSortValue: Int { ranks.first?.rank ?? .max }
+    var bestRank: Int? { ranks.first?.rank }
 }
 
 /// Apple's answer to a query, with one row for each search term.
@@ -172,9 +170,9 @@ extension AppleAdsPopularityReport {
     /// "No popularity data for these 3 terms in United States"
     var emptyTitle: String {
         guard missingTerms.count > 1 else {
-            return "No popularity data for “\(missingTerms.first ?? "")” in \(query.countryName)"
+            return "No popularity data for “\(missingTerms.first ?? "")” in \(CountryNames.inSentence(query.countryCode))"
         }
-        return "No popularity data for these \(missingTerms.count.formatted()) terms in \(query.countryName)"
+        return "No popularity data for these \(missingTerms.count.formatted()) terms in \(CountryNames.inSentence(query.countryCode))"
     }
 
     /// "No data: standup notes." or, with many of them, "No data: a, b, c, d, e and 12 more."

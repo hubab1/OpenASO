@@ -212,6 +212,10 @@ private struct AppDetailTransferDialogs: ViewModifier {
             ) { selection in
                 transfer.importFile(selection)
             }
+            // Would also show when a file is saved.
+            .fileDialogMessage(transfer.isSaving ? nil : Text(
+                "The file needs a column Keyword. Columns for country, device and note are optional."
+            ))
             .sheet(item: $transfer.keywordImport, onDismiss: {
                 guard transfer.choosesOtherFile else { return }
                 transfer.choosesOtherFile = false

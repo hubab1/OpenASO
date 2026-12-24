@@ -114,7 +114,7 @@ private struct RankingIconStrip: View {
             scale: displayScale,
             isMissingIcons: icons.contains(nil)
         )) {
-            await loadMissingIcons()
+            await loadIcons(missing: zip(apps, icons).filter { $0.1 == nil }.map(\.0))
         }
     }
 
@@ -124,8 +124,7 @@ private struct RankingIconStrip: View {
         )
     }
 
-    private func loadMissingIcons() async {
-        let missingApps = apps.filter { cachedIcon(of: $0) == nil && loadedIcons[IconID($0)] == nil }
+    private func loadIcons(missing missingApps: [KeywordRankingAppSummary]) async {
         guard !missingApps.isEmpty else { return }
         // The row showed other icons before.
         let iconIDs = Set(apps.map(IconID.init))

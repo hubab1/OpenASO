@@ -67,9 +67,9 @@ struct AppleAdsPopularityReportTests {
 
     @Test
     func anAnswerWithoutAnyDataSaysWhatWasSearched() {
-        #expect(report(["a", "b", "c"], []).emptyTitle == "No popularity data for these 3 terms in United States")
-        #expect(report(["standup notes"], []).emptyTitle == "No popularity data for “standup notes” in United States")
-        #expect(report(["standup notes"], []).summary == "No popularity data for “standup notes” in United States")
+        #expect(report(["a", "b", "c"], []).emptyTitle == "No popularity data for these 3 terms in the United States")
+        #expect(report(["standup notes"], []).emptyTitle == "No popularity data for “standup notes” in the United States")
+        #expect(report(["standup notes"], []).summary == "No popularity data for “standup notes” in the United States")
         #expect(report(["standup notes"], []).latestWeek == nil)
     }
 
@@ -126,6 +126,17 @@ struct AppleAdsPopularityReportTests {
         #expect(row.ranks.isEmpty)
         #expect(row.accessibilityText == "notes, no popularity")
         #expect(row.trendText == "Not enough data for a trend")
+    }
+
+    @Test
+    func termsWithoutARankStayAtTheEnd() {
+        let rows = report(["first", "none", "second"], [
+            value("first", "2026-12-13", 50, rank: 9), value("none", "2026-12-13", 50), value("second", "2026-12-13", 50, rank: 40)
+        ]).rows
+        for (order, terms) in [(SortOrder.forward, ["first", "second", "none"]), (.reverse, ["second", "first", "none"])] {
+            let byRank = KeyPathComparator(\AppleAdsPopularityRow.bestRank, comparator: MissingLastComparator<Int>(), order: order)
+            #expect(rows.sorted(using: byRank).map(\.term) == terms)
+        }
     }
 
     @Test

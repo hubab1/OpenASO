@@ -32,6 +32,7 @@ private struct AppleAdsPage: View {
                     AppleAdsToolbar(model: model, isNarrow: isNarrow)
                 }
                 .navigationSubtitle(isNarrow ? "" : weekText)
+                .focusedSceneValue(\.pageRefresh, PageRefreshAction(isRunning: !model.canRefresh, start: model.refresh))
             } else {
                 AppleAdsConnectView()
             }
@@ -40,6 +41,9 @@ private struct AppleAdsPage: View {
         .onGeometryChange(for: Bool.self) { $0.size.width < 1_060 } action: { isNarrow = $0 }
         .onChange(of: services.appleAdsCredentialStore.apiCredentials, initial: true) {
             model.connectionDidChange()
+        }
+        .onChange(of: services.appleAdsCredentialStore.lastAPICheck?.isAccepted) { _, isAccepted in
+            if isAccepted == true { model.keyWasAccepted() }
         }
     }
 
@@ -57,7 +61,7 @@ private struct AppleAdsPage: View {
     private var accountMessage: some View {
         if let failure = model.accountsRequest.failure, model.tabRequest.failure == nil {
             AppleAdsFailureRow(failure: failure, tryAgain: model.loadAccounts)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .padding(.top, 12)
         }
     }

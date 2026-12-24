@@ -33,8 +33,8 @@ enum ScreenshotDownloadStep: Equatable, Sendable {
     }
 }
 
-/// Runs one download of screenshots at a time. It goes on when the sheet closes that started it, and its result stays
-/// until a person closes it.
+/// Runs one download of screenshots at a time. It goes on when the sheet closes that started it. The result stays there
+/// until a person closes it. The card in the sidebar disappears earlier when everything worked.
 @MainActor
 @Observable
 final class ScreenshotDownloadProgressStore {
@@ -43,9 +43,13 @@ final class ScreenshotDownloadProgressStore {
     ) async -> ScreenshotDownloadSummary
 
     private(set) var activeDownload: ScreenshotDownloadProgress?
+    /// Whether the sidebar shows it.
+    private(set) var isCardVisible = false
+    private(set) var isStopping = false
 
     @ObservationIgnored private var operation: Operation?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private let resultTimer = ResultTimer()
 
     var isDownloading: Bool {
         if case .running = activeDownload?.phase { true } else { false }
@@ -54,14 +58,22 @@ final class ScreenshotDownloadProgressStore {
     func start(title: String, operation: @escaping Operation) {
         guard !isDownloading else { return }
         self.operation = operation
+        resultTimer.stop()
+        isCardVisible = true
         activeDownload = ScreenshotDownloadProgress(title: title, phase: .running(.preparing))
         task = Task {
             let summary = await operation { step in await self.show(step) }
+            isStopping = false
             activeDownload?.phase = .finished(summary)
+            if !summary.isIncomplete, summary.outcome != .nothingToSave {
+                resultTimer.start { self.isCardVisible = false }
+            }
         }
     }
 
     func stop() {
+        guard isDownloading else { return }
+        isStopping = true
         task?.cancel()
     }
 
@@ -72,8 +84,15 @@ final class ScreenshotDownloadProgressStore {
 
     func close() {
         guard !isDownloading else { return }
+        resultTimer.stop()
+        isCardVisible = false
         activeDownload = nil
         operation = nil
+    }
+
+    /// Keeps the card as long as the pointer is over it.
+    func holdResult(_ isHeld: Bool) {
+        resultTimer.hold(isHeld)
     }
 
     private func show(_ step: ScreenshotDownloadStep) {

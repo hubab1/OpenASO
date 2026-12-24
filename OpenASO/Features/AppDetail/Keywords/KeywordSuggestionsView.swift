@@ -104,7 +104,7 @@ private struct KeywordSuggestionList: View {
                             .captionText()
                             .padding(.vertical, 4)
                     } else if suggestions.isEmpty {
-                        Text("No more suggestions for \(StorefrontCatalog.country(country).name).")
+                        Text("No more suggestions for \(CountryNames.inSentence(country)).")
                             .captionText()
                     }
                 }

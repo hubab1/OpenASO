@@ -197,7 +197,7 @@ struct KeywordWorkspaceStoreTests {
         // The app has this keyword already.
         #expect(try await store.add([.init(term: "caf\u{E9}", storefront: "us", platform: .iphone)], toApp: 1).isEmpty)
 
-        #expect(try await store.deleteApp(1) == 2)
+        #expect(try await store.deleteApp(1).keywordCount == 2)
         #expect(try await countRanks() == 0)
         #expect(try await modelStore.read { try $0.fetchCount(FetchDescriptor<TrackedAppKeyword>()) } == 0)
     }
@@ -367,7 +367,7 @@ struct KeywordWorkspaceStoreTests {
         #expect(store.workspace(for: 1).rows?.map(\.track.term) == ["budget app"])
         #expect(try await countRanks() == 3)
 
-        #expect(try await store.deleteApp(1) == 1)
+        #expect(try await store.deleteApp(1).keywordCount == 1)
         #expect(try await countRanks() == 2)
         await store.workspace(for: 2).reload()
         #expect(store.workspace(for: 2).rows?.map(\.currentRank) == [1, 1])
@@ -468,7 +468,7 @@ struct KeywordWorkspaceStoreTests {
         // The sidebar can know the keywords already.
         #expect(try mainContext.fetch(FetchDescriptor<TrackedAppKeyword>()).count == 2)
 
-        #expect(try await store.deleteApp(1) == 2)
+        #expect(try await store.deleteApp(1).keywordCount == 2)
         #expect(try mainContext.fetch(FetchDescriptor<TrackedApp>()).map(\.appStoreID) == [2])
         #expect(try mainContext.fetchCount(FetchDescriptor<TrackedAppKeyword>()) == 0)
         #expect(try await countRanks() == 0)

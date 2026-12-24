@@ -83,6 +83,41 @@ struct AppleAdsWorkspaceModelTests {
     }
 
     @Test
+    func settingsShowTheSameAccountsAndCheck() async throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let model = AppleAdsPlatformWorkspaceModel(
+            api: api, credentialStore: store, appResolver: FakeAppResolver(), now: { date }
+        )
+        model.connectionDidChange()
+        try await eventually { !model.accounts.isEmpty }
+
+        #expect(store.adAccounts == model.accounts)
+        #expect(store.lastAPICheck == SavedKeyCheck(date: date))
+
+        api.fail("accounts", with: OpenASOError.networkUnavailable)
+        model.loadAccounts()
+        try await eventually { model.accountsRequest.failure != nil }
+        #expect(store.adAccounts.count == 2)
+        #expect(store.lastAPICheck?.isAccepted == true)
+
+        api.fail("accounts", with: OpenASOError.providerUnavailable("HTTP 401: invalid_client"))
+        model.loadAccounts()
+        try await eventually { model.accountsRequest.failure?.needsSettings == true }
+        #expect(store.lastAPICheck?.isAccepted == false)
+    }
+
+    @Test
+    func savedAccountsAreThereAtOnce() async throws {
+        store.saveAdAccounts([AppleAdsPlatformAccount(id: 1, name: "First", orgID: 1, roles: [])])
+        api.hold("accounts")
+        model.connectionDidChange()
+        #expect(model.accounts.map(\.name) == ["First"])
+
+        api.release("accounts")
+        try await eventually { model.accounts.count == 2 }
+    }
+
+    @Test
     func anAccountThatIsGoneIsReplaced() async throws {
         var credentials = AppleAdsCredentials.sample
         credentials.adAccountID = "99"

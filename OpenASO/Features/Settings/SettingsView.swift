@@ -40,6 +40,10 @@ struct SettingsView: View {
         .onChange(of: services.settingsStore.requestedSettingsFocusSection) { _, place in
             show(place)
         }
+        .onChange(of: services.appleAdsWebSessionStore.requiresReconnect) { _, requiresReconnect in
+            // A refresh that runs while Settings is open can find out that the sign-in has expired.
+            if requiresReconnect { webAccess.load(from: services) }
+        }
     }
 
     private func show(_ place: AppleAdsSettingsFocusSection?) {

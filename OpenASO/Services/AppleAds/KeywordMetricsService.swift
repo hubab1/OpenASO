@@ -171,12 +171,19 @@ final class KeywordMetricsService: Sendable {
         credentials: AppleAdsCredentials,
         asOf date: Date
     ) async throws -> [String: Int] {
-        let rows = try await apiClient.searchTermPopularity(
-            for: searchTerms,
-            countryOrRegion: countryOrRegion,
-            window: .recentCompletedWeeks(asOf: date),
-            using: credentials
-        )
+        let rows: [AppleAdsSearchTermPopularity]
+        do {
+            rows = try await apiClient.searchTermPopularity(
+                for: searchTerms,
+                countryOrRegion: countryOrRegion,
+                window: .recentCompletedWeeks(asOf: date),
+                using: credentials
+            )
+            await keyWasAccepted(credentials)
+        } catch {
+            await keyMayBeRefused(credentials, error: error)
+            throw error
+        }
 
         var latestRows: [String: AppleAdsSearchTermPopularity] = [:]
         for row in rows where row.popularity1to100 != nil {
@@ -195,6 +202,20 @@ final class KeywordMetricsService: Sendable {
         }
 
         return latestRows.compactMapValues(\.popularity1to100)
+    }
+
+    @MainActor
+    private func keyWasAccepted(_ credentials: AppleAdsCredentials) {
+        // Settings needs no new date for each of many requests.
+        guard credentialStore.lastAPICheck?.isAccepted == false else { return }
+        credentialStore.recordAPICheck(SavedKeyCheck(date: .now), of: credentials)
+    }
+
+    @MainActor
+    private func keyMayBeRefused(_ credentials: AppleAdsCredentials, error: any Error) {
+        guard AppleAdsFailure(error).needsSettings,
+              let check = KeyCheckProblem.appleAds(error).savedCheck(at: .now) else { return }
+        credentialStore.recordAPICheck(check, of: credentials)
     }
 
     private func fetchPopularityScoresWithFallback(
@@ -1196,6 +1217,16 @@ final class KeywordMetricsService: Sendable {
                 statusMessage: "Popularity unavailable. Apple Ads returned no eligible row for this keyword and country or region; terms need at least 500 searches and 10 impressions in the reporting period.",
                 outcomeDisposition: .skipped
             )
+        case .failure(AppleAdsPopularityFallbackMessaging.webConnectionRequired):
+            // Most keywords without a value are searched too rarely, so this is no failed refresh.
+            return KeywordMetricsPayload(
+                popularityScore: nil,
+                difficultyScore: nil,
+                source: .appleAdsPopularity,
+                statusMessage: "Popularity failed to fetch. \(AppleAdsPopularityFallbackMessaging.webConnectionRequired)",
+                outcomeDisposition: .skipped,
+                preservesExistingPopularity: true
+            )
         case .failure(let message):
             if isUnsupportedAppleAdsStorefrontMessage(message) {
                 return KeywordMetricsPayload(
@@ -1340,7 +1371,7 @@ struct KeywordMetricsBatchError: Equatable, Sendable {
 
     static let appleAdsAppMissing = KeywordMetricsBatchError(
         code: .appleAdsAppMissing,
-        message: "Apple Ads found no app with a campaign in your account. Popularity needs one."
+        message: "OpenASO found none of your apps in Apple Ads. Choose one in Settings."
     )
 }
 

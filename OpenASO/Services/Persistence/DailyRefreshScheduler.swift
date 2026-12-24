@@ -140,6 +140,8 @@ struct DailyRefreshScheduleClaim: Hashable, Sendable {
     let claimedAt: Date
     let scheduledFor: Date
     let refreshRatingsAndReviews: Bool
+    /// Set when the refresh of the day ran already and did not get everything.
+    var retry: DailyRefreshRetry?
 }
 
 struct DailyRefreshClaimEvaluation: Hashable, Sendable {
@@ -184,10 +186,7 @@ struct DailyRefreshScheduler: Sendable {
         self.runIteration = { date, calendar in
             let evaluation = await evaluateAndClaim(date, calendar)
             if let claim = evaluation.claim, !Task.isCancelled {
-                _ = await runHeadlessRefresh(HeadlessRefreshRunRequest(
-                    scheduledFor: claim.scheduledFor,
-                    refreshRatingsAndReviews: claim.refreshRatingsAndReviews
-                ))
+                _ = await runHeadlessRefresh(HeadlessRefreshRunRequest(claim))
             }
             return DailyRefreshSchedulerIteration(nextCheckAt: evaluation.nextCheckAt)
         }

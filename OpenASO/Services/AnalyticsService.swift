@@ -25,6 +25,12 @@ struct BackgroundRefreshRunRecord: Codable, Equatable, Sendable {
   let research: HeadlessRefreshResearchCounts?
   /// The apps that were not fully updated. Nil in records of older versions, which did not keep them.
   var failedApps: [FailedAppRefresh]?
+  /// The failed apps that a person took off the screen.
+  var closedAppStoreIDs: Set<Int64>?
+  /// The same for only one page of an app, by the name of the page.
+  var closedPages: [String: Set<Int64>]?
+  /// When a person closed a result without any app to blame.
+  var closedAt: Date?
 
   init(summary: HeadlessRefreshRunSummary) {
     scheduledFor = summary.scheduledFor
@@ -74,6 +80,9 @@ final class AppSettingsStore {
       "dailyRefresh.automaticClaimMigrationCompleted"
     static let lastRatingsReviewsRefreshAt = "dailyRefresh.lastRatingsReviewsRefreshAt"
     static let lastBackgroundRefreshRun = "dailyRefresh.lastBackgroundRefreshRun"
+    /// The page of an app reads it, too.
+    static let closedKeywordFailures = "closedKeywordFailuresByApp"
+    static let automaticRetryCount = "dailyRefresh.automaticRetryCount"
     static let mcpServerPort = "mcp.serverPort"
   }
 
@@ -124,6 +133,10 @@ final class AppSettingsStore {
           migratedLastAutomaticRefreshClaimedAt,
           forKey: DefaultsKey.lastAutomaticRefreshClaimedAt
         )
+        // The older version kept no result, so nothing is known that would have to be tried again that day.
+        let noMoreTries = DailyRefreshRetryCount(
+          day: migratedLastAutomaticRefreshClaimedAt, count: DailyRefreshRetryPolicy.maximumPerDay)
+        defaults.set(try? JSONEncoder().encode(noMoreTries), forKey: DefaultsKey.automaticRetryCount)
       }
       defaults.set(true, forKey: DefaultsKey.automaticRefreshClaimMigrationCompleted)
     }
@@ -238,23 +251,38 @@ final class AppSettingsStore {
       now: date,
       calendar: calendar
     )
-    guard let dueSlot = decision.dueSlot else {
+    let record = Self.loadBackgroundRefreshRun(from: defaults)
+    let retryPlan = decision.dueSlot == nil && isAutomaticRefreshEnabled
+      ? DailyRefreshRetryPolicy.plan(
+        record: record, lastClaimedAt: persistedClaim, count: automaticRetryCount, now: date, calendar: calendar)
+      : nil
+    let retry = retryPlan.flatMap { $0.earliestDate <= date ? $0.retry : nil }
+    guard let scheduledFor = decision.dueSlot?.scheduledFor ?? retry.map({ _ in
+      // A refresh that was shut down half-way left no result behind.
+      record.map(\.scheduledFor).flatMap { calendar.isDate($0, inSameDayAs: date) ? $0 : nil } ?? date
+    })
+    else {
       return DailyRefreshClaimEvaluation(
         claim: nil,
-        nextCheckAt: decision.nextCheckAt
+        nextCheckAt: [decision.nextCheckAt, retryPlan?.earliestDate].compactMap(\.self).min()
       )
     }
 
     let claim = DailyRefreshScheduleClaim(
       claimedAt: date,
-      scheduledFor: dueSlot.scheduledFor,
-      refreshRatingsAndReviews: !hasRefreshedRatingsReviews(on: date, calendar: calendar)
+      scheduledFor: scheduledFor,
+      refreshRatingsAndReviews: !hasRefreshedRatingsReviews(on: date, calendar: calendar),
+      retry: retry
     )
 
     // The automatic claim is the work gate and must be durable before any
     // storefront, credential, persistence, or provider dependency is consulted.
     defaults.set(date, forKey: DefaultsKey.lastAutomaticRefreshClaimedAt)
     lastAutomaticRefreshClaimedAt = date
+    if retry != nil {
+      let count = DailyRefreshRetryPolicy.triesToday(automaticRetryCount, now: date, calendar: calendar)
+      automaticRetryCount = DailyRefreshRetryCount(day: date, count: count + 1)
+    }
 
     // Preserve the existing user-facing "Last triggered" value without allowing
     // manual ranking refreshes to mutate the automatic schedule claim.
@@ -263,7 +291,8 @@ final class AppSettingsStore {
 
     return DailyRefreshClaimEvaluation(
       claim: claim,
-      nextCheckAt: decision.nextCheckAt
+      // Then it is known whether something has to be tried again.
+      nextCheckAt: min(decision.nextCheckAt ?? .distantFuture, date.addingTimeInterval(DailyRefreshRetryPolicy.minimumInterval))
     )
   }
 
@@ -294,8 +323,34 @@ final class AppSettingsStore {
     lastBackgroundRefreshRun = record
   }
 
+  /// Changes the stored result. The background item can have written another one in the meantime.
+  func updateBackgroundRefreshRun(_ update: (inout BackgroundRefreshRunRecord) -> Void) {
+    guard let stored = Self.loadBackgroundRefreshRun(from: defaults) else { return }
+    var record = stored
+    update(&record)
+    if record != stored { recordBackgroundRefreshRun(record) }
+  }
+
+  /// Hides the failed keywords on the page of an app until another check fails.
+  func closeKeywordFailures(ofApp appStoreID: Int64, at date: Date = .now) {
+    let key = DefaultsKey.closedKeywordFailures
+    var closed = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([String: Date].self, from: $0) } ?? [:]
+    closed["\(appStoreID)"] = date
+    defaults.set(try? JSONEncoder().encode(closed), forKey: key)
+  }
+
+  /// How often the daily refresh was tried again today.
+  var automaticRetryCount: DailyRefreshRetryCount? {
+    get {
+      defaults.data(forKey: DefaultsKey.automaticRetryCount)
+        .flatMap { try? JSONDecoder().decode(DailyRefreshRetryCount.self, from: $0) }
+    }
+    set { defaults.set(try? JSONEncoder().encode(newValue), forKey: DefaultsKey.automaticRetryCount) }
+  }
+
   func reloadBackgroundRefreshState() {
-    lastBackgroundRefreshRun = Self.loadBackgroundRefreshRun(from: defaults)
+    let record = Self.loadBackgroundRefreshRun(from: defaults)
+    if record != lastBackgroundRefreshRun { lastBackgroundRefreshRun = record }
     lastRefreshTriggeredAt = defaults.object(forKey: DefaultsKey.lastRefreshTriggeredAt) as? Date
     lastAutomaticRefreshClaimedAt =
       defaults.object(forKey: DefaultsKey.lastAutomaticRefreshClaimedAt) as? Date

@@ -53,7 +53,6 @@ struct KeywordResearchProjectEditorSheet: View {
 
     init(
         context: ProjectEditorContext,
-        storefronts _: [BundledStorefront] = [],
         save: @escaping @MainActor (
             _ context: ProjectEditorContext,
             _ draft: KeywordResearchProjectDraft
@@ -83,7 +82,7 @@ struct KeywordResearchProjectEditorSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top, spacing: 20) {
                     FormField("App Name") {
-                        TextField("App Name", text: $appName, prompt: Text("Granola"))
+                        TextField("App Name", text: $appName, prompt: Text("My App"))
                     }
                     FormField("Bundle ID", error: problems?.bundleID) {
                         TextField("Bundle ID", text: $draft.bundleID, prompt: Text("com.example.app"))
@@ -124,9 +123,7 @@ struct KeywordResearchProjectEditorSheet: View {
 
             SheetFooter {
                 CancelButton()
-                Button(context.project == nil ? "Create Project" : "Save", action: submit)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                KeywordResearchSaveButton(title: context.project == nil ? "Create Project" : "Save", save: submit)
             }
             .disabled(isSaving)
         }

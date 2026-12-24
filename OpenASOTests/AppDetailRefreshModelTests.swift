@@ -9,7 +9,7 @@ struct AppDetailRefreshModelTests {
     private let modelStore: BackgroundModelStore
     private let services: AppServices
     private let network = PausedNetwork()
-    private let model = AppDetailRefreshModel()
+    private var model: AppDetailRefreshModel { services.appRefresh }
 
     init() throws {
         modelStore = BackgroundModelStore(
@@ -61,6 +61,44 @@ struct AppDetailRefreshModelTests {
         #expect(model.problems.isEmpty)
         #expect(model.checkingKeywordIDs.isEmpty)
         try await eventually { !model.isBusy(services) }
+    }
+
+    @Test
+    func onlyTheRefreshOfADeletedAppStops() async throws {
+        try await addApps([1, 2])
+        _ = try await model.add(try await makeRequest(["budget"], ["us"], app: 1), services: services)
+        await network.waitUntilUsed()
+        _ = try await model.add(try await makeRequest(["savings"], ["us"], app: 2), services: services)
+
+        #expect(services.refreshProgressStore.checkedAppID == 1)
+
+        model.stop(ofApp: 1)
+        #expect(services.refreshProgressStore.jobs.filter(\.isStopping).map(\.deletedAppStoreIDs) == [[1]])
+        #expect(!model.isStopping)
+
+        // The other app is checked as if nothing happened. Its error shows that it was.
+        await network.resume()
+        try await eventually { !model.isBusy(services) }
+        #expect(model.problems.keys.map(\.self) == [2])
+        #expect(services.refreshProgressStore.result == nil)
+    }
+
+    @Test
+    func aRefreshOfAllAppsGoesOnWithoutADeletedApp() async throws {
+        try await addApps([1, 2, 3])
+        model.start(.allApps, appStoreID: 1, workspace: .keywords, services: services)
+        await network.waitUntilUsed()
+
+        // The app that is refreshed at the moment, and one that waits.
+        model.stop(ofApp: 1)
+        model.stop(ofApp: 3)
+        #expect(services.refreshProgressStore.currentJob?.appStoreIDs == [2])
+        #expect(services.refreshProgressStore.currentJob?.isStopping == false)
+
+        await network.resume()
+        try await eventually { !model.isBusy(services) }
+        #expect(model.problems.keys.map(\.self) == [2])
+        #expect(model.checkingKeywordIDs.isEmpty)
     }
 
     @Test
@@ -184,13 +222,16 @@ struct AppDetailRefreshModelTests {
         options.workspaceView = .ratings
         options.storefrontCode = "de"
         options.searchText = "notes"
-        options.show([track("us")])
+        let table = options.keywordTable(for: 1)
+        options.show([track("us")], ofApp: 1)
         #expect(options.workspaceView == .keywords)
         #expect(options.storefrontCode == nil)
         #expect(options.searchText.isEmpty)
+        #expect(table.selection == [track("us").identityKey])
+        #expect(table.revealsSelection)
 
         options.storefrontCode = "de"
-        options.show([track("us"), track("de")])
+        options.show([track("us"), track("de")], ofApp: 1)
         #expect(options.storefrontCode == "de")
     }
 
@@ -207,7 +248,47 @@ struct AppDetailRefreshModelTests {
         await workspace.reload()
         #expect(Set(workspace.failedChecks.map(\.keywordID)) == ids)
         #expect(workspace.failedChecks.allSatisfy { !$0.reason.isEmpty && !$0.reason.hasPrefix("Ranking failed") })
+        #expect(model.problems.keys.map(\.self) == [1])
+        #expect(Set((model.problems[1]?.keywords ?? [:]).keys) == ids)
+    }
+
+    @Test
+    func tryAgainChecksOnlyTheKeywordsThatFailed() async throws {
+        try await addApps([1])
+        let added = try await model.add(try await makeRequest(["budget"], ["us", "de"], app: 1), services: services)
+        await network.resume()
+        try await eventually { model.problems[1] != nil && !services.refreshProgressStore.hasJobs }
+        #expect(services.refreshProgressStore.result == nil)
+        // The database has the reason, for the row of the keyword and for the page.
+        #expect(try await failedKeywordCount() == 2)
+
+        await network.pause()
+        model.tryAgain([1], services: services)
+        try await eventually { model.checkingKeywordIDs == Set(added.map(\.id)) }
+        let job = try #require(services.refreshProgressStore.currentJob)
+        #expect(job.steps == [.init(appStoreID: 1, appName: "App 1", keywordCount: 2)])
+        #expect(job.covers(1))
+        await network.resume()
+        try await eventually { !model.isBusy(services) }
+        #expect(model.problems[1]?.keywords.count == 2)
+    }
+
+    @Test
+    func stopEndsWaitingWorkTooAndSaysWhatWasDone() async throws {
+        try await addApps([1, 2])
+        _ = try await model.add(try await makeRequest(["budget"], ["us", "de"], app: 1), services: services)
+        await network.waitUntilUsed()
+        _ = try await model.add(try await makeRequest(["savings"], ["us"], app: 2), services: services)
+        let store = services.refreshProgressStore
+        #expect(RefreshJob.waitingText(store.waitingJobs) == "1 keyword waiting")
+
+        model.stop()
+        #expect(store.jobs.map(\.isStopping) == [true, true])
+        await network.resume()
+        try await eventually { !store.hasJobs }
+        #expect(store.result?.text == "Stopped. 0 of 2 keywords updated.")
         #expect(model.problems.isEmpty)
+        #expect(model.checkingKeywordIDs.isEmpty)
     }
 
     // MARK: - Helpers
@@ -227,6 +308,14 @@ struct AppDetailRefreshModelTests {
             identityKey: country, appStoreID: 1, queryKey: country, term: "notes", storefront: country, platform: .iphone,
             rankingAppCount: nil, lastRefreshAt: nil, notes: "", statusMessage: nil, createdAt: .now
         )
+    }
+
+    private func failedKeywordCount() async throws -> Int {
+        try await modelStore.read { modelContext in
+            let tracks = try modelContext.fetch(FetchDescriptor<TrackedAppKeyword>())
+            return try TrackedKeywordRefreshStatusStore.snapshots(for: tracks.map(\.identityKey), in: modelContext).values
+                .count { $0.rankingMessage != nil }
+        }
     }
 
     private func addApps(_ appStoreIDs: [Int64]) async throws {
@@ -278,6 +367,10 @@ private actor PausedNetwork: HTTPClient {
     func waitUntilUsed() async {
         guard requestCount == 0 else { return }
         await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func pause() {
+        isPaused = true
     }
 
     func resume() {

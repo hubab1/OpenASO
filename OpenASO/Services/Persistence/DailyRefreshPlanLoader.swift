@@ -18,12 +18,15 @@ struct HeadlessRefreshAppPlan: Sendable {
     let sidebarSortOrder: Int
     let metadataRequest: AppMetadataRefreshRequest
     let appDetailRequest: AppDetailRefreshRequest
+    /// False when another try needs only ranks or ratings.
+    let refreshesInformation: Bool
 
     init(
         appStoreID: Int64,
         sidebarSortOrder: Int = 0,
         metadataRequest: AppMetadataRefreshRequest,
-        appDetailRequest: AppDetailRefreshRequest
+        appDetailRequest: AppDetailRefreshRequest,
+        refreshesInformation: Bool = true
     ) {
         precondition(metadataRequest.appStoreID == appStoreID)
         precondition(appDetailRequest.app.appStoreID == appStoreID)
@@ -31,6 +34,7 @@ struct HeadlessRefreshAppPlan: Sendable {
         self.sidebarSortOrder = sidebarSortOrder
         self.metadataRequest = metadataRequest
         self.appDetailRequest = appDetailRequest
+        self.refreshesInformation = refreshesInformation
     }
 }
 

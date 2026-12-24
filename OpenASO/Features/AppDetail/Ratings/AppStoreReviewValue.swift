@@ -92,6 +92,9 @@ struct AppStoreReviewValue: Identifiable, Hashable, Sendable {
 
     var replyState: ReviewReplyState? { ReviewReplyState(code: developerResponseState) }
 
+    /// False also when Apple does not have the answer any more.
+    var isAnswered: Bool { reply != nil && replyState != .removed }
+
     // MARK: - Copying
 
     /// The title in the language that the card shows.

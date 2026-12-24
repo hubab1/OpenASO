@@ -45,6 +45,8 @@ struct FirstStepsView: View {
                 .padding(.vertical, 20)
         }
         .frame(minWidth: 480, minHeight: 386)
+        // After the last app was deleted, "Undo" appears above the notes.
+        .undoBarInset(48)
         .background { FirstStepsBackground() }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }

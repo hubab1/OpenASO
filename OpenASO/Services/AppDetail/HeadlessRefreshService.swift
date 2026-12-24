@@ -6,17 +6,21 @@ struct HeadlessRefreshRunRequest: Hashable, Sendable {
     let refreshRatingsAndReviews: Bool
     /// The only apps to refresh. Nil stands for all apps.
     let appStoreIDs: Set<Int64>?
+    /// The only parts of these apps to refresh. The others are refreshed completely.
+    let parts: [Int64: FailedAppRefresh.Parts]
 
     init(
         id: UUID = UUID(),
         scheduledFor: Date,
         refreshRatingsAndReviews: Bool,
-        appStoreIDs: Set<Int64>? = nil
+        appStoreIDs: Set<Int64>? = nil,
+        parts: [Int64: FailedAppRefresh.Parts] = [:]
     ) {
         self.id = id
         self.scheduledFor = scheduledFor
         self.refreshRatingsAndReviews = refreshRatingsAndReviews
         self.appStoreIDs = appStoreIDs
+        self.parts = parts
     }
 }
 
@@ -209,9 +213,9 @@ struct HeadlessRefreshAppAdapter: Sendable {
         _ plan: HeadlessRefreshAppPlan
     ) async throws -> HeadlessRefreshAppExecutionResult {
         try Task.checkCancellation()
-        let metadata: Result<AppMetadataRefreshResult, OpenASOError>
+        let metadata: Result<AppMetadataRefreshResult, OpenASOError>?
         do {
-            metadata = .success(try await refreshMetadata(plan.metadataRequest))
+            metadata = plan.refreshesInformation ? .success(try await refreshMetadata(plan.metadataRequest)) : nil
         } catch {
             if error is CancellationError || Task.isCancelled {
                 throw CancellationError()
@@ -236,7 +240,7 @@ struct HeadlessRefreshAppAdapter: Sendable {
         try Task.checkCancellation()
 
         var result = HeadlessRefreshAppResultAdapter.map(
-            metadataStatus: (try? metadata.get().status) ?? .failed,
+            metadataStatus: metadata.map { (try? $0.get().status) ?? .failed } ?? .succeeded,
             detailResult: try? detail.get(),
             request: plan.appDetailRequest
         )
@@ -539,7 +543,10 @@ actor HeadlessRefreshService {
             try Task.checkCancellation()
             var plan = try await dependencies.loadPlan(request)
             if let appStoreIDs = request.appStoreIDs {
-                plan = HeadlessRefreshPlan(apps: plan.apps.filter { appStoreIDs.contains($0.appStoreID) })
+                plan = HeadlessRefreshPlan(
+                    apps: plan.apps.filter { appStoreIDs.contains($0.appStoreID) }
+                        .map { app in request.parts[app.appStoreID].map(app.only) ?? app }
+                )
             }
             try Task.checkCancellation()
             updateActiveRun(id: request.id) { activeRun in

@@ -41,10 +41,12 @@ struct KeywordRankingScreenshotExport: Sendable {
         let jobs = apps.flatMap { self.jobs(for: $0) }
         guard !jobs.isEmpty else { return ScreenshotDownloadResult(completed: [], failed: []) }
 
+        // Another try in the same minute saves into the same folder, which can have screenshots already.
+        let isNewFolder = !FileManager.default.fileExists(atPath: folder.path)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let result = await downloader.download(jobs: jobs, to: folder, progress: progress)
         guard !result.completed.isEmpty else {
-            try? FileManager.default.removeItem(at: folder)
+            if isNewFolder { try? FileManager.default.removeItem(at: folder) }
             return result
         }
         let encoder = JSONEncoder()

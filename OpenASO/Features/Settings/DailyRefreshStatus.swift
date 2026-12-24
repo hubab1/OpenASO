@@ -225,7 +225,7 @@ struct LastRefresh: Equatable {
         }
         return messages.compactMap { message in
             guard let apps = appsByMessage[message], let reason = apps.first?.reason else { return nil }
-            let names = nameList(apps.map { DisplayText.shortAppName($0.name) })
+            let names = nameList(DisplayText.shortAppNames(apps.map(\.name)))
             return switch reason {
             case .rateLimited: "Apple limited the requests for \(names)."
             case .unreachable: "OpenASO couldn't reach Apple for \(names)."

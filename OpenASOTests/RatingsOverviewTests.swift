@@ -348,7 +348,7 @@ struct RatingsLoadingTests {
     ) -> AppRefreshProgress {
         let none = AppRefreshStepProgress.pending(total: 0)
         return AppRefreshProgress(
-            id: UUID(), appStoreID: 1, appName: "Granola", trigger: "test", startedAt: .june(1), phase: phase,
+            id: UUID(), jobID: nil, appStoreID: 1, appName: "Granola", trigger: "test", startedAt: .june(1), phase: phase,
             keywordProgress: none, metricsProgress: none,
             ratingsProgress: AppRefreshStepProgress(status: status, completed: completed, total: total, failureCount: failed),
             reviewsProgress: none

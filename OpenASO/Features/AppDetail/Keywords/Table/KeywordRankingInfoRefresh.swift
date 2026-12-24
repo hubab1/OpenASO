@@ -110,7 +110,7 @@ final class KeywordRankingInfoRefresh {
         default:
             // The sidebar keeps showing it, for people who have closed the sheet.
             result.failed.append(app)
-            result.error = result.error ?? store.batch?.error
+            result.error = result.error ?? store.batch?.firstError
         }
     }
 
@@ -158,8 +158,8 @@ struct KeywordRankingInfoRefreshResult: Equatable {
 
 private extension AppMetadataRefreshProgressStore.Batch {
     /// Why the App Store info is not complete.
-    var error: ErrorText? {
-        if let message { return ErrorText(message) }
+    var firstError: ErrorText? {
+        if let error { return error }
         for provider in storefronts.flatMap(\.providers) {
             if case .failed(let failure) = provider.state { return ErrorText(failure.error) }
         }

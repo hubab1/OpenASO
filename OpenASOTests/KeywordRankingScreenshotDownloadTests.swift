@@ -149,6 +149,21 @@ struct KeywordRankingScreenshotDownloadTests {
     }
 
     @Test
+    func anotherTryThatFailsKeepsWhatWasSaved() async throws {
+        defer { try? FileManager.default.removeItem(at: parentFolder) }
+        let first = await download(from: Catalog([app(1, rank: 1, screenshots: ["https://example.com/1.png"])])).run { _ in }
+        let folder = try #require(first.folder)
+        let savedFiles = try files(in: folder)
+        #expect(savedFiles.count == 2)
+
+        // It saves into the same folder.
+        let broken = Catalog([app(1, rank: 1, screenshots: ["https://example.com/broken.png"])])
+        let second = await download(from: broken).run { _ in }
+        #expect(second.outcome == .failed)
+        #expect(try files(in: folder) == savedFiles)
+    }
+
+    @Test
     func aStoppedDownloadLoadsNoMorePagesAndSaysThatItWasStopped() async {
         defer { try? FileManager.default.removeItem(at: parentFolder) }
         let catalog = Catalog(
@@ -229,6 +244,7 @@ struct ScreenshotDownloadProgressStoreTests {
         try await eventually { !store.isDownloading }
         #expect(runs == 1)
         #expect(store.activeDownload?.phase == .finished(ScreenshotDownloadSummary(savedCount: 2)))
+        #expect(store.isCardVisible)
 
         store.tryAgain()
         #expect(store.isDownloading)
@@ -236,6 +252,7 @@ struct ScreenshotDownloadProgressStoreTests {
         #expect(runs == 2)
         store.close()
         #expect(store.activeDownload == nil)
+        #expect(!store.isCardVisible)
         store.tryAgain()
         #expect(!store.isDownloading)
     }
@@ -249,6 +266,7 @@ struct ScreenshotDownloadProgressStoreTests {
         }
 
         store.stop()
+        #expect(store.isStopping)
         try await eventually { !store.isDownloading }
 
         #expect(store.activeDownload?.phase == .finished(ScreenshotDownloadSummary(savedCount: 1, wasStopped: true)))

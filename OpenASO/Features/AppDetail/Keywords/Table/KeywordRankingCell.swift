@@ -11,11 +11,19 @@ enum KeywordRankingCellAction {
 /// Everything the cells show that is not part of their row.
 struct KeywordRankingCellState: Equatable {
     let keyword: RankedKeyword
+    /// Where the ranks of the shown check come from.
+    let source: RankingSource?
     let columns: [KeywordRankingColumn]
     let canTickMore: Bool
     let isLoadingPrices: Bool
     /// Apps whose App Store info is being refreshed or waits for it.
     let refreshingIDs: Set<Int64>
+
+    /// Explains the ranks that are not from the App Store's page.
+    func note(forRank rank: Int) -> String? {
+        guard source?.origin(ofRank: rank) == .iTunesFallback else { return nil }
+        return RankText.searchServiceNote(for: [keyword.platform])
+    }
 }
 
 struct KeywordRankingCell: View {
@@ -30,7 +38,7 @@ struct KeywordRankingCell: View {
         case .tick:
             TickCell(row: row, canTickMore: state.canTickMore) { perform(.toggleTick(row.id)) }
         case .rank:
-            RankCell(rank: row.rank)
+            RankCell(rank: row.rank, note: state.note(forRank: row.rank))
         case .app:
             AppCell(
                 row: row, keyword: state.keyword, icons: icons, showsScreenshots: state.columns.contains(.screenshots)
@@ -116,6 +124,7 @@ private struct TickCell: View {
 
 private struct RankCell: View {
     let rank: Int
+    let note: String?
 
     @Environment(\.backgroundProminence) private var backgroundProminence
 
@@ -134,6 +143,7 @@ private struct RankCell: View {
         }
         .frame(width: 58, alignment: .trailing)
         .readAloud(as: "Rank \(rank)")
+        .help(note ?? "")
     }
 }
 

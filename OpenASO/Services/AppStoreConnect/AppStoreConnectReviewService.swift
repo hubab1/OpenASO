@@ -119,12 +119,27 @@ final class AppStoreConnectReviewService: Sendable {
             bundleID: normalizedBundleID,
             credentials: credentials
         ) {
-            try await Self.resolveApp(
-                bundleID: normalizedBundleID,
-                credentials: credentials,
-                httpClient: self.httpClient
-            )
+            do {
+                let app = try await Self.resolveApp(
+                    bundleID: normalizedBundleID,
+                    credentials: credentials,
+                    httpClient: self.httpClient
+                )
+                await self.credentialStore.recordCheck(SavedKeyCheck(date: .now), of: credentials)
+                return app
+            } catch {
+                await self.recordFailure(error, of: credentials)
+                throw error
+            }
         }
+    }
+
+    private func recordFailure(_ error: any Error, of credentials: AppStoreConnectCredentials) {
+        // Apple accepted the key, but the app belongs to somebody else.
+        let check = OpenASOError.map(error) == .appNotFound
+            ? SavedKeyCheck(date: .now)
+            : KeyCheckProblem.appStoreConnect(error, credentials: credentials).savedCheck(at: .now)
+        if let check { credentialStore.recordCheck(check, of: credentials) }
     }
 
     nonisolated

@@ -18,7 +18,10 @@ struct ScreenshotDownloadStatusView: View {
     var body: some View {
         if let download = progressStore.activeDownload {
             switch placement {
-            case .sidebar: ScreenshotDownloadCard(download: download, store: progressStore)
+            case .sidebar:
+                if progressStore.isCardVisible {
+                    ScreenshotDownloadCard(download: download, store: progressStore)
+                }
             case .sheet: ScreenshotDownloadLine(download: download, store: progressStore, listTitle: listTitle)
             }
         }
@@ -64,60 +67,21 @@ private struct ScreenshotDownloadCard: View {
     let store: ScreenshotDownloadProgressStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Screenshots")
-                        .fontWeight(.semibold)
-                    Text(download.title)
-                        .captionText()
-                        .lineLimit(1)
-                        .help(download.title)
-                }
-                Spacer(minLength: 0)
-                if case .finished = download.phase {
-                    Button("Close", systemImage: "xmark", action: store.close)
-                        .labelStyle(.iconOnly)
-                        .imageScale(.small)
-                        .foregroundStyle(.secondary)
-                        .iconHitArea()
-                        .buttonStyle(.plain)
-                        .help("Close")
-                }
-            }
-
-            switch download.phase {
-            case .running(let step):
-                ProgressView(value: step.fraction)
-                    .accessibilityHidden(true)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(step.text)
-                        .monospacedDigit()
-                        .captionText()
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button("Stop", action: store.stop)
-                        .help("Stop saving screenshots")
-                }
-            case .finished(let summary):
-                MessageRow(summary.outcome.messageKind, summary.message)
-                    .font(.subheadline)
-                HStack(spacing: 8) {
-                    ForEach(summary.actions(tryAgain: store.tryAgain), id: \.title) { action in
-                        Button(action.title, action: action.perform)
-                    }
-                }
-            }
+        switch download.phase {
+        case .running(let step):
+            RunningActivityCard(
+                title: "Saving Screenshots", fraction: step.fraction, detail: step.text, waiting: download.title,
+                isStopping: store.isStopping, stop: store.stop
+            )
+        case .finished(let summary):
+            FinishedActivityCard(
+                kind: summary.outcome.cardKind, title: "Screenshots", text: download.title,
+                reasons: summary.sentences, details: summary.error?.details,
+                actions: summary.actions(tryAgain: store.tryAgain).map { .init(title: $0.title, perform: $0.perform) },
+                close: store.close
+            )
+            .onHover(perform: store.holdResult)
         }
-        .controlSize(.small)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12).strokeBorder(.separator)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Screenshots of \(download.title)")
     }
 }
 
@@ -126,12 +90,19 @@ private extension ScreenshotDownloadSummary {
         let showInFinder = folder.map { folder in
             MessageRow.Action("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         }
-        let isIncomplete = outcome == .incomplete || outcome == .failed
         return [showInFinder, isIncomplete ? .tryAgain(tryAgain) : nil].compactMap { $0 }
     }
 }
 
 private extension ScreenshotDownloadSummary.Outcome {
+    var cardKind: ActivityCardKind {
+        switch self {
+        case .complete: .done
+        case .incomplete, .failed: .problem
+        case .nothingToSave, .stopped: .stopped
+        }
+    }
+
     var messageKind: MessageRow.Kind {
         switch self {
         case .complete: .done

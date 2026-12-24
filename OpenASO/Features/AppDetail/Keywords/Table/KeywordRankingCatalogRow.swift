@@ -42,7 +42,9 @@ struct KeywordRankingCatalogRow: Identifiable, Sendable {
             ?? item.name
     }
     var subtitle: String? {
-        trimmed(storefrontMetadata?.subtitle)
+        // An empty one is known to be missing in this country.
+        if storefrontMetadata?.subtitle == "" { return trimmed(item.subtitle) }
+        return trimmed(storefrontMetadata?.subtitle)
             ?? trimmed(usMetadata?.subtitle)
             ?? trimmed(storeApp?.subtitle)
             ?? trimmed(item.subtitle)

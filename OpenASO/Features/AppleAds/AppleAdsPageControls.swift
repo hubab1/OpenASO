@@ -44,7 +44,7 @@ struct AppleAdsAccountRow: View {
                 .labelStyle(.iconOnly)
         }
         .frame(height: 28)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .padding(.top, 12)
     }
 
@@ -127,7 +127,6 @@ private struct AppleAdsRefreshButton: View {
                     if model.isLoading { ProgressView().controlSize(.small) }
                 }
         }
-        .keyboardShortcut("r")
         .disabled(!model.canRefresh)
         .help(help)
     }

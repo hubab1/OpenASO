@@ -8,7 +8,7 @@ enum RatingsMetric: CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .ratingCount: "Ratings Count"
+        case .ratingCount: "Ratings"
         case .averageRating: "Average Rating"
         }
     }

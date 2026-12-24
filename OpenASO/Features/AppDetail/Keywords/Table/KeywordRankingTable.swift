@@ -15,6 +15,8 @@ struct KeywordRankingAppActions {
 /// columns, so the place, the order, the ticks and the selection stay when people switch between them.
 struct KeywordRankingTable: View {
     let keyword: RankedKeyword
+    /// Where the ranks of the shown check come from.
+    let source: RankingSource?
     @Bindable var apps: KeywordRankingAppsModel
     let showsScreenshots: Bool
     let isWide: Bool
@@ -30,8 +32,8 @@ struct KeywordRankingTable: View {
     var body: some View {
         let columns = availableColumns.filter { choice.shows($0, isWide: isWide) }
         let state = KeywordRankingCellState(
-            keyword: keyword, columns: columns, canTickMore: apps.canTickMore, isLoadingPrices: isLoadingPrices,
-            refreshingIDs: refreshingIDs
+            keyword: keyword, source: source, columns: columns, canTickMore: apps.canTickMore,
+            isLoadingPrices: isLoadingPrices, refreshingIDs: refreshingIDs
         )
 
         RowTable(
@@ -40,6 +42,8 @@ struct KeywordRankingTable: View {
             selection: $apps.selectedIDs,
             sortOrder: $apps.sortOrder,
             rowHeight: showsScreenshots ? KeywordRankingScreenshotsCell.pictureHeight + 36 : 53,
+            // What a search finds is shown from its beginning. Without the search the list is where it was.
+            listID: apps.searchText,
             cellState: state,
             menu: KeywordRankingMenu(apps: apps, actions: actions).items(for:),
             perform: performInCell

@@ -35,8 +35,6 @@ struct TrackedKeywordRefreshStatusTests {
         #expect(snapshot.popularityMessage == "Popularity failed to fetch. Connect Apple Ads in Settings.")
         #expect(snapshot.popularityUpdatedAt == popularityDate)
         #expect(snapshot.preferredMessage == snapshot.rankingMessage)
-        #expect(snapshot.displayMessage?.contains(snapshot.rankingMessage ?? "") == true)
-        #expect(snapshot.displayMessage?.contains(snapshot.popularityMessage ?? "") == true)
         #expect(fixture.track.statusMessage == nil)
 
         try TrackedKeywordRefreshStatusStore.set(

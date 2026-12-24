@@ -320,6 +320,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             updateSortDescriptors()
             if oldContent.rows.count != newContent.rows.count {
                 tableView.noteNumberOfRowsChanged()
+                if newContent.rows.count < oldContent.rows.count { scrollBackToRows() }
             }
             updateCellFrames()
             updateSelection()
@@ -404,8 +405,23 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             guard let clipView = tableView.enclosingScrollView?.contentView else { return }
             let insets = clipView.contentInsets
             let y = tableView.rect(ofRow: row).minY - distance - insets.top
-            let end = tableView.frame.height - clipView.bounds.height + insets.bottom
-            tableView.scroll(CGPoint(x: clipView.bounds.minX, y: max(min(y, end), topPosition.y)))
+            tableView.scroll(CGPoint(x: clipView.bounds.minX, y: min(y, endPosition)))
+        }
+
+        /// A list that was scrolled down and got shorter would otherwise show the empty space below its last row.
+        private func scrollBackToRows() {
+            guard let clipView = tableView.enclosingScrollView?.contentView else { return }
+            tableView.tile()
+            if clipView.bounds.minY > endPosition {
+                tableView.scroll(CGPoint(x: clipView.bounds.minX, y: endPosition))
+            }
+        }
+
+        /// How far down the table can be scrolled.
+        private var endPosition: CGFloat {
+            guard let clipView = tableView.enclosingScrollView?.contentView else { return topPosition.y }
+            let rowsEnd = tableView.numberOfRows > 0 ? tableView.rect(ofRow: tableView.numberOfRows - 1).maxY : 0
+            return max(rowsEnd - clipView.bounds.height + clipView.contentInsets.bottom, topPosition.y)
         }
 
         /// The header lies above the rows, so the top is above the first row.
@@ -415,14 +431,18 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         }
 
         /// Columns that stay keep their width, because a person can have
-        /// changed it.
+        /// changed it, as far as the new list allows it.
         private func updateColumns() {
             let titles = content.columns.map(\.title)
             for tableColumn in tableView.tableColumns where !titles.contains(tableColumn.title) {
                 tableView.removeTableColumn(tableColumn)
             }
             for (index, column) in content.columns.enumerated() {
-                guard !tableView.tableColumns.contains(where: { $0.title == column.title }) else { continue }
+                if let tableColumn = tableView.tableColumns.first(where: { $0.title == column.title }) {
+                    tableColumn.minWidth = column.minWidth
+                    tableColumn.maxWidth = column.maxWidth
+                    continue
+                }
                 let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.title))
                 tableColumn.title = column.title
                 tableColumn.minWidth = column.minWidth
@@ -705,6 +725,13 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             }
             cell.frame = frame
             return cell.isEmpty ? nil : cell
+        }
+
+        /// On macOS 15 a row that grows before it was drawn would show only its former part.
+        override func setFrameSize(_ newSize: NSSize) {
+            let isTaller = newSize.height > frame.height
+            super.setFrameSize(newSize)
+            if isTaller { needsDisplay = true }
         }
 
         private func updateLabel() {

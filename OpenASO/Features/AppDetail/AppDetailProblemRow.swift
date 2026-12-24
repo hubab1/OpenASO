@@ -21,6 +21,7 @@ struct AppDetailProblemRow: View {
         VStack(spacing: 0) {
             if let message {
                 row(for: message)
+                    .environment(\.announcesFailures, !message.isInSidebar)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 9)
                 Divider()
@@ -64,26 +65,37 @@ struct AppDetailProblemRow: View {
     private func row(for message: AppDetailMessage) -> some View {
         switch message {
         case .refreshFailed(let error):
-            MessageRow(error: error, action: tryAgain(.app), close: closeProblem)
+            MessageRow(error: error, action: tryFailedPartsAgain, close: closeProblem)
         case .readingFailed(let error):
             MessageRow(error: error, action: .tryAgain { Task { await workspace.reload() } })
         case .keywordsNotRefreshed(let failures):
             MessageRow(
                 .failed, failures.text.message, details: failures.text.details,
-                action: tryAgain(.keywords(failures.keywordIDs)),
+                action: tryAgain { start(.keywords(failures.keywordIDs)) },
                 otherAction: showAction(for: failures)
             ) {
                 closedFailures["\(app.appStoreID)"] = failures.lastFailedAt
+                closeProblem()
             }
         case .appleAdsExpired:
             MessageRow(
-                .needsYou, "Reconnect Apple Ads to update popularity.",
-                action: .init("Reconnect…") { openAppleAdsSettings(.webSession) }
+                .needsYou, "Your Apple Ads sign-in has expired, so popularity can't be updated.",
+                action: .init("Sign In Again…") { openAppleAdsSettings(.webSession) }
+            )
+        case .appleAdsRefused:
+            MessageRow(
+                .failed, "Apple Ads doesn't accept your key, so popularity can't be updated.",
+                action: .init("Open Settings…") { openAppleAdsSettings(.platformAPI) }
             )
         case .popularityNotRefreshed(let error):
             MessageRow(
                 .failed, "Popularity could not be updated.", details: error.fullText,
-                action: tryAgain(.app), close: closeProblem
+                action: tryFailedPartsAgain, close: closeProblem
+            )
+        case .informationNotRefreshed(let error):
+            MessageRow(
+                .failed, "App Store information could not be updated.", details: error.fullText,
+                action: tryFailedPartsAgain, close: closeProblem
             )
         case .appleAdsMissing:
             MessageRow(
@@ -95,7 +107,7 @@ struct AppDetailProblemRow: View {
         case .ratingsNotRefreshed(let error):
             MessageRow(
                 .failed, "Some ratings or reviews could not be updated.", details: error.fullText,
-                action: tryAgain(.app), close: closeProblem
+                action: tryFailedPartsAgain, close: closeProblem
             )
         }
     }
@@ -103,10 +115,16 @@ struct AppDetailProblemRow: View {
     // MARK: - Actions
 
     /// Only one refresh runs at a time.
-    private func tryAgain(_ scope: AppDetailManualRefreshScope) -> MessageRow.Action {
-        .tryAgain(isEnabled: !refresh.isRefreshing) {
-            refresh.start(scope, appStoreID: app.appStoreID, workspace: options.workspaceView, services: services)
-        }
+    private func tryAgain(_ action: @escaping () -> Void) -> MessageRow.Action {
+        .tryAgain(isEnabled: !refresh.isRefreshing, action)
+    }
+
+    private var tryFailedPartsAgain: MessageRow.Action {
+        tryAgain { refresh.tryAgain([app.appStoreID], services: services) }
+    }
+
+    private func start(_ scope: AppDetailManualRefreshScope) {
+        refresh.start(scope, appStoreID: app.appStoreID, workspace: options.workspaceView, services: services)
     }
 
     /// Nil when the list has only these keywords already.
@@ -130,7 +148,9 @@ struct AppDetailProblemRow: View {
 private extension AppServices {
     var appleAdsPopularityAccess: AppleAdsPopularityAccess {
         // A Keychain that could not be read yet is no reason to ask for a sign-in.
-        if hasAppleAdsPopularityConnection || appleAdsWebSessionStore.hasPendingTransientReadRecovery {
+        if keywordPopularityAccess == .refused {
+            .refused
+        } else if hasAppleAdsPopularityConnection || appleAdsWebSessionStore.hasPendingTransientReadRecovery {
             .connected
         } else if appleAdsWebSessionStore.hasSession {
             .expired

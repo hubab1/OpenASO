@@ -31,7 +31,7 @@ struct KeywordResearchWorkspaceView: View {
         case addKeywords(KeywordResearchProjectDetailModel)
         case editKeyword(KeywordResearchKeywordSnapshot, KeywordResearchProjectDetailModel)
         case rankingApps(KeywordResearchKeywordSnapshot, KeywordResearchProjectDetailModel)
-        case copyKeywords(Set<UUID>, appStoreID: Int64, KeywordResearchProjectDetailModel)
+        case copyKeywords(Set<UUID>, appStoreID: Int64?, KeywordResearchProjectDetailModel)
     }
 
     @Environment(AppServices.self) private var services
@@ -39,7 +39,6 @@ struct KeywordResearchWorkspaceView: View {
     @Environment(UndoOffer.self) private var undoOffer
     @Environment(\.undoManager) private var undoManager
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.appearsActive) private var isWindowActive
 
     let projectsModel: KeywordResearchProjectsModel
 
@@ -55,11 +54,9 @@ struct KeywordResearchWorkspaceView: View {
                     KeywordResearchToolbar(model: model, perform: perform)
                 }
             }
-            .task(id: services.backgroundModelStoreRevision) { await load() }
-            .onChange(of: isWindowActive) {
-                // Another window can have changed the projects.
-                if isWindowActive { Task { await load() } }
-            }
+            .focusedSceneValue(\.pageRefresh, pageRefresh)
+            // Another window, the daily refresh, or an AI assistant can change the projects and the results.
+            .followDatabase(services.backgroundModelStoreRevision, every: .seconds(2)) { _ in await load() }
             .onChange(of: services.hasAppleAdsPopularityConnection) {
                 // Someone has just connected Apple Ads to see popularity.
                 if services.hasAppleAdsPopularityConnection { projectsModel.openProject?.getMissingPopularity() }
@@ -110,6 +107,16 @@ struct KeywordResearchWorkspaceView: View {
             KeywordResearchLoadFailureView("Projects Could Not Be Opened", error: failure, tryAgain: load)
         } else {
             DelayedProgressView(title: "Loading projects…")
+        }
+    }
+
+    /// For the menu bar. Nil when there is nothing to check.
+    private var pageRefresh: PageRefreshAction? {
+        guard let model = projectsModel.openProject, !model.keywords.isEmpty else { return nil }
+        return PageRefreshAction(isRunning: model.refresher.isRunning) {
+            perform(.refreshAll)
+        } stop: {
+            model.refresher.stop()
         }
     }
 
@@ -196,11 +203,7 @@ struct KeywordResearchWorkspaceView: View {
     private var sheetContent: some View {
         switch sheet {
         case .project(let context):
-            KeywordResearchProjectEditorSheet(
-                context: context,
-                storefronts: (try? services.storefrontCatalog.bundledStorefronts()) ?? [],
-                save: save
-            )
+            KeywordResearchProjectEditorSheet(context: context, save: save)
         case .addKeywords(let model):
             KeywordResearchAddKeywordsSheet(model: model)
         case .editKeyword(let keyword, let model):
@@ -277,30 +280,5 @@ extension Binding {
         } set: { isPresent in
             if !isPresent { wrappedValue = nil }
         }
-    }
-}
-
-struct KeywordResearchStatusRow: View {
-    let title: String
-    let message: String
-    let systemImage: String
-    let actionTitle: String
-    let action: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: systemImage)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).fontWeight(.medium)
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            Button(actionTitle, action: action)
-                .controlSize(.small)
-        }
-        .padding(10)
     }
 }

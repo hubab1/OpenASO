@@ -49,8 +49,6 @@ struct KeywordRankingScreenshotsCell: View {
             .frame(height: Self.pictureHeight + 20)
         }
         .scrollIndicators(.never)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Screenshots of \(row.name)")
     }
 }
 

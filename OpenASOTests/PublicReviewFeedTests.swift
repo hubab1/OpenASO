@@ -43,6 +43,9 @@ struct PublicReviewFeedTests {
         try insertReviews(498, storefront: "us", in: modelContext)
 
         #expect(try PublicReviewFeed.storefrontsAtLimit(appStoreID: 1, in: modelContext) == ["de", "us"])
+        #expect(try PublicReviewFeed.reachesLimit(appStoreID: 1, storefront: nil, in: modelContext))
+        #expect(try PublicReviewFeed.reachesLimit(appStoreID: 1, storefront: "de", in: modelContext))
+        #expect(try !PublicReviewFeed.reachesLimit(appStoreID: 1, storefront: "gb", in: modelContext))
     }
 
     @Test

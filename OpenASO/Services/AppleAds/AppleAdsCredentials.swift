@@ -176,10 +176,20 @@ final class AppleAdsCredentialStore {
         defaults.set(trimmedCredentials.adAccountID, forKey: DefaultsKey.adAccountID)
         self.apiCredentials = trimmedCredentials
         if adAccounts != nil || isNewKey { saveAdAccounts(adAccounts ?? []) }
-        if check != nil || isNewKey { recordAPICheck(check) }
+        if isNewKey { recordAPICheck(nil) }
+        if check != nil { recordAPICheck(check) }
+    }
+
+    /// Keeps what Apple says about the key while other pages use it, so that Settings never claims something else.
+    /// Answers for a key that was replaced in the meantime don't count.
+    func recordAPICheck(_ check: SavedKeyCheck, of credentials: AppleAdsCredentials) {
+        guard credentials.trimmed.keyParts == apiCredentials.keyParts else { return }
+        recordAPICheck(check)
     }
 
     func recordAPICheck(_ check: SavedKeyCheck?) {
+        var check = check
+        if check?.isAccepted == true { check?.firstAcceptedAt = lastAPICheck?.worksSince }
         defaults.setCodable(check, forKey: DefaultsKey.lastCheck)
         lastAPICheck = check
     }

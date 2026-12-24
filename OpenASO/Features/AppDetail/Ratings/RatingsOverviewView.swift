@@ -106,10 +106,14 @@ private struct RatingsNumber: View {
         let fullTitle = place.map { "\(title) \($0)" } ?? title
 
         VStack(alignment: .leading, spacing: 1) {
-            Text(fullTitle)
-                .font(.callout)
-                .foregroundStyle(.caption)
-                .help(fullTitle)
+            ViewThatFits(in: .horizontal) {
+                Text(fullTitle)
+                // Long names of countries don't fit next to each other. The flag always does.
+                Text([title, countryCode.map { StorefrontCatalog.country($0).flagEmoji }].compactMap(\.self).joined(separator: " "))
+            }
+            .font(.callout)
+            .foregroundStyle(.caption)
+            .help(fullTitle)
             if isWide {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     value

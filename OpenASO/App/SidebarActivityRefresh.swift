@@ -1,161 +1,164 @@
 import SwiftUI
 
-struct SidebarRefreshActivityView: View {
+/// The running refresh, or for a few seconds what it has done. Its numbers change many times a second,
+/// and only this view follows them.
+struct SidebarRefreshCard: View {
     @Environment(AppServices.self) private var services
 
     var body: some View {
-        if let activeRefresh = services.refreshProgressStore.activeRefresh {
-            SidebarRefreshProgressView(
-                refresh: activeRefresh,
-                pendingAppRefreshCount: services.refreshProgressStore.pendingAppRefreshCount,
-                pendingKeywordTrackCount: services.refreshProgressStore.pendingKeywordTrackCount
+        let store = services.refreshProgressStore
+
+        if let job = store.currentJob {
+            RunningActivityCard(
+                title: job.title,
+                fraction: store.fraction,
+                detail: job.detail(store.activeRefresh),
+                waiting: RefreshJob.waitingText(store.waitingJobs),
+                isStopping: job.isStopping,
+                stop: services.appRefresh.stop
             )
+        } else if let result = store.result {
+            FinishedActivityCard(
+                kind: result.wasStopped ? .stopped : .done, title: result.title, text: result.text,
+                close: store.closeResult
+            )
+            .onHover(perform: store.holdResult)
         }
     }
 }
 
-private struct SidebarRefreshProgressView: View {
-    let refresh: AppRefreshProgress
-    let pendingAppRefreshCount: Int
-    let pendingKeywordTrackCount: Int
+/// What refreshes could not update. A card stays until a person closes it or another refresh works.
+struct SidebarRefreshProblemCards: View {
+    @Environment(AppServices.self) private var services
+    @Environment(\.openSettings) private var openSettings
 
-    private var progressValue: Double {
-        Double(refresh.completedUnits)
-    }
+    let trackedApps: [TrackedApp]
 
-    private var progressTotal: Double {
-        Double(max(refresh.totalUnits, 1))
-    }
+    @State private var retryProblem: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                    .opacity(refresh.phase == .completed || refresh.phase == .failed ? 0 : 1)
+        let store = services.appRefresh.problemStore
+        let problems = shownProblems
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(refresh.appName)
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
-                    Text(statusTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        if let daily = store.dailyProblem, !runsDailyRefresh,
+           let card = RefreshProblemCard(daily: daily, problems: problems) {
+            FinishedActivityCard(
+                kind: .problem, title: card.title, text: card.text,
+                reasons: card.reasons + [retryProblem].compactMap(\.self), details: card.details,
+                actions: daily.retry.map { retry in
+                    [.init(title: "Try Again", isEnabled: !isBusy) { tryAgain(retry, of: card) }]
+                } ?? [],
+                close: {
+                    retryProblem = nil
+                    store.closeDailyCard()
                 }
+            )
+        }
+        if let card = RefreshProblemCard(
+            problems: problems.filter { !$0.value.isFromDailyRefresh },
+            popularityProblem: runsPopularityRefresh ? nil : store.popularityProblem, lastRun: store.lastRun
+        ) {
+            FinishedActivityCard(
+                kind: .problem, title: card.title, text: card.text, reasons: card.reasons, details: card.details,
+                actions: [action(for: card)],
+                close: store.closeCard
+            )
+        }
+    }
 
-                Spacer(minLength: 4)
+    /// Without the apps that are being refreshed again, and those that were deleted.
+    private var shownProblems: [Int64: AppRefreshProblem] {
+        let problems = services.appRefresh.problems
+        guard !problems.isEmpty else { return [:] }
+        let trackedIDs = Set(trackedApps.map(\.appStoreID))
+        let jobs = services.refreshProgressStore.jobs
+        return problems.filter { id, _ in trackedIDs.contains(id) && !jobs.contains { $0.covers(id) } }
+    }
+
+    private var isBusy: Bool { services.refreshProgressStore.hasJobs }
+
+    private var runsDailyRefresh: Bool {
+        services.refreshProgressStore.jobs.contains { $0.kind == .daily }
+    }
+
+    private var runsPopularityRefresh: Bool {
+        services.refreshProgressStore.jobs.contains { $0.kind == .popularity(appName: nil) }
+    }
+
+    /// Popularity only comes back when a person signs in again.
+    private func action(for card: RefreshProblemCard) -> FinishedActivityCard.Action {
+        if card.missesOnlyPopularity, services.appleAdsWebSessionStore.requiresReconnect {
+            return .init(title: "Sign In Again…") {
+                services.settingsStore.requestSettingsFocus(.webSession)
+                openSettings()
             }
-
-            ProgressView(value: progressValue, total: progressTotal)
-                .controlSize(.small)
-
-            VStack(spacing: 6) {
-                SidebarRefreshProgressRow(title: "Keywords & Metrics", progress: refresh.keywordAndMetricsProgress)
-                SidebarRefreshProgressRow(title: "Ratings", progress: refresh.ratingsProgress)
-                SidebarRefreshProgressRow(title: "Reviews", progress: refresh.reviewsProgress)
-                SidebarPendingAppRefreshesRow(appCount: pendingAppRefreshCount)
-                SidebarPendingKeywordAdditionsRow(trackCount: pendingKeywordTrackCount)
-            }
-
-            if let errorMessage = refresh.errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    .lineLimit(2)
+        }
+        return .init(title: "Try Again", isEnabled: !isBusy) {
+            if card.appStoreIDs.isEmpty {
+                services.appRefresh.refreshStalePopularity(services: services)
+            } else {
+                services.appRefresh.tryAgain(card.appStoreIDs, services: services)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.accentColor.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.accentColor.opacity(0.16))
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel)
     }
 
-    private var accessibilityLabel: String {
-        "\(statusTitle), \(refresh.appName), \(refresh.completedUnits) of \(refresh.totalUnits) steps complete"
+    private func tryAgain(_ retry: LastRefresh.Retry, of card: RefreshProblemCard) {
+        retryProblem = nil
+        // Some of the apps can have been refreshed since the night.
+        let retry = if case .apps = retry { LastRefresh.Retry.apps(Set(card.appStoreIDs)) } else { retry }
+        Task {
+            do {
+                let didRun = try await services.retryDailyRefresh(retry)
+                retryProblem = didRun ? nil : "A refresh runs in the background already. Its result appears here."
+                if didRun { await services.appRefresh.readDailyResult(services: services, isRetry: true) }
+            } catch {
+                retryProblem = "OpenASO couldn't start the refresh. Try again in a moment."
+            }
+        }
     }
+}
 
-    private var statusTitle: String {
-        switch refresh.trigger {
-        case "after_add_app":
-            return addedAppStatusTitle
-        case "after_add_keyword":
-            return addedKeywordStatusTitle
-        case "after_import_keywords":
-            return importedKeywordStatusTitle
-        case "manual_all":
-            return refresh.phase == .completed ? "All apps refreshed" : refresh.phase == .failed ? "Refresh all failed" : "Refreshing all apps"
-        case "daily_refresh":
-            return refresh.phase == .completed ? "Daily refresh complete" : refresh.phase == .failed ? "Daily refresh failed" : "Running daily refresh"
-        case "apple_ads_connection":
-            return refresh.phase == .completed ? "Popularity refreshed" : refresh.phase == .failed ? "Popularity refresh failed" : "Refreshing keyword popularity"
-        default:
-            return refresh.phase.title
+extension View {
+    /// Shows the result of the daily refresh, which mostly runs in the background item, another process.
+    func followsDailyRefresh() -> some View {
+        modifier(DailyRefreshFollower())
+    }
+}
+
+private struct DailyRefreshFollower: ViewModifier {
+    @Environment(AppServices.self) private var services
+    @Environment(\.appearsActive) private var appearsActive
+
+    func body(content: Content) -> some View {
+        content
+            // Starts anew when a person comes back to the window, in the morning for example.
+            .task(id: appearsActive) {
+                while !Task.isCancelled {
+                    let isRunning = await services.appRefresh.readDailyResult(services: services)
+                    try? await Task.sleep(for: isRunning ? .seconds(20) : .seconds(5 * 60))
+                }
+            }
+    }
+}
+
+/// Marks an app in the sidebar that refreshes could not update.
+struct SidebarProblemSign: View {
+    @Environment(AppServices.self) private var services
+
+    let appStoreID: Int64
+
+    var body: some View {
+        if let text {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .imageScale(.small)
+                .foregroundStyle(.attention)
+                .help(text)
+                .accessibilityLabel(text)
         }
     }
 
-    private var addedAppStatusTitle: String {
-        switch refresh.phase {
-        case .preparing:
-            return "Setting up app data"
-        case .refreshingRatings:
-            return "Fetching ratings"
-        case .refreshingReviews:
-            return "Fetching reviews"
-        case .finishing:
-            return "Finishing app setup"
-        case .completed:
-            return "App data ready"
-        case .failed:
-            return "App data update failed"
-        case .refreshingKeywords, .refreshingMetrics:
-            return refresh.phase.title
-        }
-    }
-
-    private var addedKeywordStatusTitle: String {
-        switch refresh.phase {
-        case .preparing:
-            return "Preparing keyword data"
-        case .refreshingKeywords:
-            return "Fetching keyword rankings"
-        case .refreshingMetrics:
-            return "Fetching keyword metrics"
-        case .finishing:
-            return "Finishing keyword data"
-        case .completed:
-            return "Keyword data ready"
-        case .failed:
-            return "Keyword data update failed"
-        case .refreshingRatings, .refreshingReviews:
-            return refresh.phase.title
-        }
-    }
-
-    private var importedKeywordStatusTitle: String {
-        switch refresh.phase {
-        case .preparing:
-            return "Preparing imported keywords"
-        case .refreshingKeywords:
-            return "Fetching imported rankings"
-        case .refreshingMetrics:
-            return "Fetching imported metrics"
-        case .finishing:
-            return "Finishing imported keywords"
-        case .completed:
-            return "Imported keywords ready"
-        case .failed:
-            return "Imported keyword update failed"
-        case .refreshingRatings, .refreshingReviews:
-            return refresh.phase.title
-        }
+    private var text: String? {
+        if let problem = services.appRefresh.problems[appStoreID] { return problem.fullText }
+        return services.appMetadataRefreshProgressStore.problemText(ofApp: appStoreID)
     }
 }

@@ -60,8 +60,14 @@ struct KeywordResearchSelectionBar: View {
             }
             .disabled(!hasTicks)
         } else {
-            Button("Copy to App…") {}
-                .disabled(true)
+            // The window that opens helps to add an app and goes on with it.
+            let button = Button("Copy to App…") { perform(.copyKeywords(model.tickedIDs, appStoreID: nil)) }
+                .disabled(!hasTicks)
+            if hasTicks {
+                button.buttonStyle(.borderedProminent)
+            } else {
+                button
+            }
         }
     }
 }

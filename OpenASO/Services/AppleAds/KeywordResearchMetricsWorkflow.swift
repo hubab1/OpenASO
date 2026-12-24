@@ -593,7 +593,7 @@ private extension KeywordResearchMetricsWorkflow {
         let message: String
         switch code {
         case .missingContextApp:
-            message = "Apple Ads found no app with a campaign in your account. Popularity needs one."
+            message = KeywordMetricsBatchError.appleAdsAppMissing.message
         case .missingSession:
             message = "Connect Apple Ads to see popularity."
         case .reconnectRequired:

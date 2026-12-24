@@ -87,6 +87,8 @@ final class AppServices {
     let refreshCoordinator: RankingRefreshCoordinator
     let appDetailRefreshService: AppDetailRefreshService?
     let refreshProgressStore: AppRefreshProgressStore
+    /// Runs what people start, in all windows.
+    let appRefresh: AppDetailRefreshModel
     let mcpServerProvider: OpenASOMCPServerProvider
     let mcpServerController: OpenASOMCPServerController
     let keywordResearchProjectStore: KeywordResearchProjectStore?
@@ -438,6 +440,7 @@ final class AppServices {
                     },
                     recordObservation: { observation in
                         await headlessRefreshObservationRecorder.record(observation)
+                        await refreshProgressStore.showDaily(observation.snapshot)
                     }
                 )
             )
@@ -448,6 +451,7 @@ final class AppServices {
         self.appleAdsWebSessionStore = appleAdsWebSessionStore
         self.appleAdsWebSessionManager = appleAdsWebSessionManager
         self.settingsStore = settingsStore
+        appRefresh = AppDetailRefreshModel(settings: settingsStore)
         self.backgroundRefreshAgentController = backgroundRefreshAgentController
         self.analyticsService = analyticsService
         self.refreshMetricsRecorder = refreshMetricsRecorder
@@ -553,13 +557,7 @@ final class AppServices {
                                     calendar: calendar
                                 )
                             if let claim = evaluation.claim, !Task.isCancelled {
-                                _ = await self?.runAutomaticHeadlessRefresh(
-                                    HeadlessRefreshRunRequest(
-                                        scheduledFor: claim.scheduledFor,
-                                        refreshRatingsAndReviews: claim
-                                            .refreshRatingsAndReviews
-                                    )
-                                )
+                                _ = await self?.runAutomaticHeadlessRefresh(HeadlessRefreshRunRequest(claim))
                             }
                             return DailyRefreshSchedulerIteration(
                                 nextCheckAt: evaluation.nextCheckAt
@@ -584,14 +582,21 @@ final class AppServices {
         self.appMetadataRefreshProgressStore.setRevisionHandler { [weak self] _, _ in
             self?.markBackgroundModelStoreChanged()
         }
+        appMetadataRefreshProgressStore.didUpdate = { [weak self] appStoreID in
+            self?.appRefresh.problemStore.clearInformation(ofApp: appStoreID)
+        }
     }
 
     func markBackgroundModelStoreChanged() {
         backgroundModelStoreRevision += 1
     }
 
-    func recordHeadlessRefreshCompletion(_ summary: HeadlessRefreshRunSummary) {
-        settingsStore.recordBackgroundRefreshRun(BackgroundRefreshRunRecord(summary: summary))
+    /// - Parameter retriedAppStoreIDs: The apps that had failed before, when only they were refreshed.
+    func recordHeadlessRefreshCompletion(
+        _ summary: HeadlessRefreshRunSummary, retriedAppStoreIDs: Set<Int64>? = nil, in settingsStore: AppSettingsStore? = nil
+    ) {
+        let settingsStore = settingsStore ?? self.settingsStore
+        settingsStore.recordDailyRefresh(BackgroundRefreshRunRecord(summary: summary), retriedAppStoreIDs: retriedAppStoreIDs)
         if summary.plannedAppCount > 0 || summary.research.planned > 0 {
             markBackgroundModelStoreChanged()
         }
@@ -601,7 +606,7 @@ final class AppServices {
     }
 
     func runAutomaticHeadlessRefresh(
-        _ request: HeadlessRefreshRunRequest
+        _ request: HeadlessRefreshRunRequest, recordsIn settingsStore: AppSettingsStore? = nil
     ) async -> HeadlessRefreshRunSummary {
         guard let headlessRefreshService else {
             let now = Date.now
@@ -629,8 +634,11 @@ final class AppServices {
         )
         defer { ProcessInfo.processInfo.endActivity(activity) }
 
-        let summary = await headlessRefreshService.run(request)
-        recordHeadlessRefreshCompletion(summary)
+        let summary = await appRefresh.runDaily(services: self) {
+            await headlessRefreshService.run(request)
+        }
+        recordHeadlessRefreshCompletion(summary, retriedAppStoreIDs: request.appStoreIDs, in: settingsStore)
+        await appRefresh.readDailyResult(services: self)
         return summary
     }
 
@@ -650,69 +658,8 @@ final class AppServices {
     }
 
     func refreshStaleKeywordPopularityAfterAppleAdsConnection() {
-        guard let backgroundModelStore,
-              hasAppleAdsPopularityConnection
-        else {
-            return
-        }
-
-        let keywordMetricsService = keywordMetricsService
-        let refreshProgressStore = refreshProgressStore
-        Task {
-            let preparation: StalePopularityRefreshPreparation
-            do {
-                preparation = try await keywordMetricsService.prepareStalePopularityRefresh(
-                    using: backgroundModelStore
-                )
-            } catch {
-                let refreshID = refreshProgressStore.beginAppleAdsPopularityRefresh(total: 0)
-                refreshProgressStore.finish(
-                    refreshID: refreshID,
-                    error: OpenASOError.map(error)
-                )
-                return
-            }
-            if preparation.clearedStatusCount > 0 {
-                self.markBackgroundModelStoreChanged()
-            }
-            let trackIdentityKeys = preparation.trackIdentityKeys
-            guard !trackIdentityKeys.isEmpty else { return }
-
-            let refreshID = refreshProgressStore.beginAppleAdsPopularityRefresh(
-                total: preparation.refreshQueryCount
-            )
-            do {
-                let result = try await keywordMetricsService.refreshMetricsBatch(
-                    for: trackIdentityKeys,
-                    using: backgroundModelStore,
-                    progress: { completed, total, failureCount in
-                        await refreshProgressStore.updateStep(
-                            .metrics,
-                            status: completed >= total ? (failureCount > 0 ? .failed : .completed) : .running,
-                            completed: completed,
-                            total: total,
-                            failureCount: failureCount,
-                            refreshID: refreshID
-                        )
-                    }
-                )
-
-                if !result.outcomes.isEmpty {
-                    await MainActor.run {
-                        self.markBackgroundModelStoreChanged()
-                    }
-                }
-                refreshProgressStore.finish(
-                    refreshID: refreshID,
-                    error: result.firstErrorMessage.map(OpenASOError.providerUnavailable)
-                )
-            } catch {
-                refreshProgressStore.finish(
-                    refreshID: refreshID,
-                    error: OpenASOError.map(error)
-                )
-            }
-        }
+        guard backgroundModelStore != nil, hasAppleAdsPopularityConnection else { return }
+        appRefresh.refreshStalePopularity(services: self)
     }
 
     var hasAppleAdsPopularityConnection: Bool {

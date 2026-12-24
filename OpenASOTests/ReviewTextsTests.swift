@@ -121,6 +121,15 @@ struct ReviewReplyTextTests {
     }
 
     @Test
+    func aReplyThatAppleRemovedCanBeSentAgain() {
+        var reply = ReviewReplyText(sentText: "Thanks", wasRemoved: true)
+        #expect(reply.canBeSent)
+        #expect(!reply.hasChanges)
+        reply.text = ""
+        #expect(!reply.canBeSent)
+    }
+
+    @Test
     func theCountAppearsNearTheLimit() {
         var reply = ReviewReplyText(sentText: nil)
         reply.text = String(repeating: "a", count: 5_470)
@@ -224,7 +233,7 @@ struct ReviewEmptyStateTests {
         func progress(_ status: AppRefreshStepStatus, phase: AppRefreshPhase = .refreshingReviews, total: Int = 10) -> AppRefreshProgress {
             let none = AppRefreshStepProgress.pending(total: 0)
             return AppRefreshProgress(
-                id: UUID(), appStoreID: 1, appName: "Granola", trigger: "manual", startedAt: .now, phase: phase,
+                id: UUID(), jobID: nil, appStoreID: 1, appName: "Granola", trigger: "manual", startedAt: .now, phase: phase,
                 keywordProgress: none, metricsProgress: none, ratingsProgress: none,
                 reviewsProgress: AppRefreshStepProgress(status: status, completed: 3, total: total, failureCount: 0)
             )

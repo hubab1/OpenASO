@@ -52,9 +52,9 @@ struct AppleAdsPopularityTable: View {
                 min: 200, ideal: 200
             ),
             RowTableColumn(
-                "Popularity", sortedBy: KeyPathComparator(\.popularitySortValue), min: 95, ideal: 95, max: 200,
+                "Popularity", sortedBy: KeyPathComparator(\.popularity, comparator: MissingLastComparator<Int>()), min: 95, ideal: 95, max: 200,
                 help: """
-                How often people searched for the term in \(query.countryName) in the latest week, from 1 to 100. \
+                How often people searched for the term in \(CountryNames.inSentence(query.countryCode)) in the latest week, from 1 to 100. \
                 100 is the most popular. Apple Ads shows the same value as 1 to 5.
                 The keyword table also goes from 1 to 100, but its value can be a week older or come from \
                 the Apple Ads website.
@@ -62,14 +62,14 @@ struct AppleAdsPopularityTable: View {
             ),
             RowTableColumn(
                 AppleAdsPopularityQuery.title(forWeeks: query.weekCount),
-                sortedBy: KeyPathComparator(\.changeSortValue), min: 110, ideal: 120, max: 260,
+                sortedBy: KeyPathComparator(\.change, comparator: MissingLastComparator<Int>()), min: 110, ideal: 120, max: 260,
                 help: """
                 The popularity in each week, and how much it changed from the first to the latest one. \
                 A gap means that Apple has no data for that week.
                 """
             ),
             RowTableColumn(
-                "Rank in Genre", sortedBy: KeyPathComparator(\.rankSortValue), min: 140, ideal: 140,
+                "Rank in Genre", sortedBy: KeyPathComparator(\.bestRank, comparator: MissingLastComparator<Int>()), min: 140, ideal: 140,
                 help: "The place among the most searched terms of a genre. Apple ranks up to 500 terms for each genre."
             )
         ]

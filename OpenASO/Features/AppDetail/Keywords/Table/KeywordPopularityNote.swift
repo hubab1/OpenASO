@@ -7,10 +7,14 @@ enum KeywordPopularityAccess: Equatable {
     case connected
     /// The only connection is a sign-in that has expired.
     case expired
+    /// Apple doesn't accept the saved key any more. OpenASO doesn't ask Web Access then.
+    case refused
 }
 
 extension AppServices {
     var keywordPopularityAccess: KeywordPopularityAccess {
+        let credentials = appleAdsCredentialStore
+        if credentials.hasCompleteAPICredentials, credentials.lastAPICheck?.isAccepted == false { return .refused }
         if hasAppleAdsPopularityConnection { return .connected }
         return appleAdsWebSessionStore.hasSession ? .expired : .notConnected
     }
@@ -26,7 +30,7 @@ struct KeywordPopularityNote: Equatable {
         var title: String {
             switch self {
             case .refresh: "Refresh This Keyword"
-            case .reconnect: "Reconnect…"
+            case .reconnect: "Sign In Again…"
             case .openSettings: "Open Settings…"
             }
         }
@@ -48,7 +52,7 @@ struct KeywordPopularityNote: Equatable {
             let isCountryMissing = message.contains("does not support") || message.contains("not available")
             text = isCountryMissing
                 ? "Apple Ads doesn't cover this country."
-                : "Too few searches. Apple only reports keywords with at least 500 searches in the period."
+                : "Too few searches. Apple only reports keywords with at least 500 searches and 10 impressions in the period."
             action = nil
             return
         }
@@ -60,6 +64,9 @@ struct KeywordPopularityNote: Equatable {
         if access == .expired {
             reason = "Your Apple Ads sign-in has expired."
             action = .reconnect
+        } else if access == .refused {
+            reason = "Apple Ads doesn't accept your key."
+            action = .openSettings
         } else if let message {
             let cause = message.trimmingPrefix("Popularity failed to fetch.").trimmingCharacters(in: .whitespaces)
             // A technical text such as "HTTP 503" is no sentence and helps nobody.
@@ -74,7 +81,12 @@ struct KeywordPopularityNote: Equatable {
             reason = "The next refresh updates it."
             action = .refresh
         }
-        let state = updatedAt.map { "Popularity is from \(Self.day($0, now: now))." } ?? "No popularity yet."
+        let state = switch updatedAt {
+        case nil: "No popularity yet."
+        // The file did not say when.
+        case .distantPast?: "Popularity is from an imported file."
+        case let date?: "Popularity is from \(Self.day(date, now: now))."
+        }
         text = "\(state) \(reason)"
     }
 

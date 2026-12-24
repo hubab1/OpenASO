@@ -28,6 +28,8 @@ private struct DailyRefreshSection: View {
                 Text("Daily Refresh")
                 Text("Updates ranks, ratings and reviews of all apps in OpenASO, even while it is closed.")
                     .captionText()
+                Text("Also checks the keywords of research projects with “Refresh daily” switched on.")
+                    .captionText()
             }
 
             Picker(selection: hour) {

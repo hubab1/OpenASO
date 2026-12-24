@@ -38,11 +38,13 @@ struct KeywordTableView: View {
         }
 
         rowTable(columns)
+            .showsRequestedKeyword(in: workspace, scrollTarget: $scrollTarget)
             .onChange(of: page.rows) {
                 guard !table.selection.isEmpty else { return }
                 deselectMissingKeywords()
                 shareSelection()
             }
+            .onChange(of: table.revealsSelection, initial: true) { revealSelection() }
             .onChange(of: workspace.pendingDeletions) { deselectMissingKeywords() }
             // Every app keeps its own selection.
             .onChange(of: Selection(appStoreID: workspace.appStoreID, keywordIDs: table.selection), initial: true) {
@@ -142,7 +144,9 @@ struct KeywordTableView: View {
         case .help(.refresh, let row):
             refresh([row])
         case .help(.reconnect, _), .help(.openSettings, _):
-            services.settingsStore.requestSettingsFocus(.webSession)
+            services.settingsStore.requestSettingsFocus(
+                services.keywordPopularityAccess == .refused ? .platformAPI : .webSession
+            )
             openSettings()
         }
     }
@@ -269,6 +273,13 @@ struct KeywordTableView: View {
         }
         table.selection = Set(ids)
         scrollTarget = ids.first
+    }
+
+    /// Scrolls to the first of the keywords that "Add Keywords" has just selected.
+    private func revealSelection() {
+        guard table.revealsSelection else { return }
+        table.revealsSelection = false
+        scrollTarget = page.rows.first { table.selection.contains($0.id) }?.id
     }
 
     // MARK: - Deleting

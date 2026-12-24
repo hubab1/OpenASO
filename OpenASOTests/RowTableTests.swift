@@ -26,6 +26,7 @@ struct RowTableTests {
         var rowHeight: CGFloat = 20
         /// Of the text column, which has none in most tests.
         var idealTextWidth: CGFloat = 100
+        var minimumTextWidth: CGFloat = 50
         var textFillsWidth = false
         var takesFocus = false
         var hasThirdColumn = false
@@ -59,7 +60,10 @@ struct RowTableTests {
                     RowTableColumn("Number", sortedBy: KeyPathComparator(\Item.id), min: 50, ideal: 100, alignment: .trailing)
                 ]
                     + (content.hasThirdColumn ? [RowTableColumn("Third", min: 50, ideal: 90)] : [])
-                    + [RowTableColumn("Text", min: 50, ideal: content.idealTextWidth, fillsWidth: content.textFillsWidth)],
+                    + [RowTableColumn(
+                        "Text", min: content.minimumTextWidth, ideal: content.idealTextWidth,
+                        fillsWidth: content.textFillsWidth
+                    )],
                 selection: allowsSelection ? $content.selection : nil,
                 sortOrder: $content.sortOrder,
                 rowHeight: content.rowHeight,
@@ -153,6 +157,26 @@ struct RowTableTests {
         #expect(offset(of: table, in: scrollView) == 0)
     }
 
+    @Test(arguments: [0, 3, 30])
+    func aScrolledListThatGetsShorterShowsItsRows(count: Int) async throws {
+        let (table, scrollView) = try show()
+        try await eventually { table.numberOfRows == 100 }
+        table.scrollRowToVisible(99)
+
+        content.ids = Array(0..<count)
+        try await eventually { table.numberOfRows == count }
+        if count == 30 {
+            #expect(table.rows(in: table.visibleRect).contains(29))
+            #expect(offset(of: table, in: scrollView) > 0)
+        } else {
+            #expect(offset(of: table, in: scrollView) == 0)
+        }
+
+        content.ids = Array(0..<100)
+        try await eventually { table.numberOfRows == 100 }
+        #expect(table.rows(in: table.visibleRect).length > 0)
+    }
+
     @Test
     func theSelectionFollowsItsRowsAndReportsClicks() async throws {
         let (table, _) = try show()
@@ -198,6 +222,20 @@ struct RowTableTests {
         try await eventually { table.numberOfColumns == 3 }
         #expect(abs(table.tableColumns[0].width - table.tableColumns[2].width - 60) <= 3)
         try await eventually { table.frame.width <= scrollView.contentView.bounds.width }
+    }
+
+    /// The names of apps may be narrower next to their screenshots than in the table.
+    @Test
+    func aColumnThatStaysGetsTheLimitsOfTheNewList() async throws {
+        content.minimumTextWidth = 220
+        content.textFillsWidth = true
+        let (table, _) = try show()
+        #expect(table.tableColumns.last?.minWidth == 220)
+
+        content.minimumTextWidth = 60
+        content.hasThirdColumn = true
+        try await eventually { table.numberOfColumns == 3 }
+        #expect(table.tableColumns.last?.minWidth == 60)
     }
 
     @Test
@@ -383,6 +421,30 @@ struct RowTableTests {
         #expect(cell(from: 310, to: 400).isEmpty)
         // Clicks go to the row.
         #expect(cell(from: 0, to: 100).hitTest(CGPoint(x: 50, y: 10)) == nil)
+    }
+
+    @Test
+    func assistiveAppsFindPicturesThatScrollSideways() {
+        let strip = Strip(frame: CGRect(x: 100, y: 0, width: 200, height: 20))
+        let row = StripRow(frame: CGRect(x: 0, y: 0, width: 400, height: 20))
+        row.addSubview(strip)
+        window.contentView = row
+        let cell = RowTableAccessibilityCell(content: row)
+        cell.frame = strip.frame
+        row.addSubview(cell)
+
+        // The system would leave out the strip itself, with everything in it.
+        #expect(cell.accessibilityChildren()?.map { ($0 as? NamedElement)?.name } == ["iPhone screenshot 1 of 4"])
+    }
+
+    private final class StripRow: NSView {
+        override func accessibilityChildren() -> [Any]? { subviews.filter { $0 is Strip } }
+    }
+
+    private final class Strip: NSScrollView {
+        override func accessibilityChildren() -> [Any]? {
+            [NamedElement(name: "iPhone screenshot 1 of 4", frame: .zero)]
+        }
     }
 
     /// A row with three elements.

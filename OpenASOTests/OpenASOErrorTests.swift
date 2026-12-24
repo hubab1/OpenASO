@@ -5,6 +5,7 @@ import Testing
 struct OpenASOErrorTests {
     private static let offline = "Your Mac is offline. Connect to the internet and try again."
     private static let unreachable = "OpenASO can't reach Apple. Check your internet connection and try again."
+    private static let blocked = "OpenASO can't connect. Check your internet connection and your firewall, then try again."
     private static let limited = "Apple is limiting requests. Try again in a few minutes."
     private static let serversFailed = "Apple has a problem with its servers. Try again in a few minutes."
     private static let pageChanged = "The App Store page has changed. Check for an OpenASO update."
@@ -15,6 +16,7 @@ struct OpenASOErrorTests {
         (URLError(.timedOut), unreachable, "NSURLErrorDomain -1001"),
         (URLError(.cannotFindHost), unreachable, "NSURLErrorDomain -1003"),
         (URLError(.cannotParseResponse), unusable, "NSURLErrorDomain -1017"),
+        (POSIXError(.EPERM), blocked, "NSPOSIXErrorDomain 1"),
         (OpenASOError.status(429, from: "itunes.apple.com"), limited, "HTTP 429 from itunes.apple.com"),
         (OpenASOError.status(403, from: "apps.apple.com"), limited, "HTTP 403 from apps.apple.com"),
         (OpenASOError.status(503, from: "itunes.apple.com"), serversFailed, "HTTP 503 from itunes.apple.com"),

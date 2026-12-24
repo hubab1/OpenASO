@@ -31,7 +31,7 @@ struct AppleAdsKeywordTargets {
             return [.action("Add App", perform: addApp)]
         }
         let title = terms.count == 1 ? "Add Keyword" : "Add \(terms.count.formatted()) Keywords"
-        let addToMain = RowTableMenuItem.action("\(title) to \(main.name)…") { add(terms, main) }
+        let addToMain = RowTableMenuItem.action("\(title) to \(DisplayText.shortAppName(main.name))…") { add(terms, main) }
         guard !others.isEmpty else { return [addToMain] }
         return [
             addToMain,
@@ -63,7 +63,7 @@ struct AppleAdsAddKeywordsBar: View {
                 Button("Add App", action: targets.addApp)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .frame(height: 48)
     }
 

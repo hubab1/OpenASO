@@ -60,8 +60,9 @@ struct RatingsEmptyState: View {
                 } actions: {
                     let isPartlyLoaded = coverage.text != nil
                     Button(isPartlyLoaded ? "Load All Countries" : "Refresh Ratings") {
+                        // The ranks of the keywords are not on this page.
                         refresh.start(
-                            isPartlyLoaded ? .countries(coverage.missingCountries) : .allCountries,
+                            isPartlyLoaded ? .countries(coverage.missingCountries) : .ratingsOfAllCountries,
                             appStoreID: appStoreID, workspace: .ratings, services: services
                         )
                     }

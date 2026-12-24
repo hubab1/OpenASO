@@ -24,11 +24,15 @@ private struct ThisAppTag: View {
 
         Text(title)
             .font(.subheadline.weight(.semibold))
-            // Purple letters are hard to read on dark grey, above all in a selected row without the focus.
-            .foregroundStyle(colorScheme == .dark ? .white : color)
+            .foregroundStyle(letterColor)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(color.opacity(0.15), in: .capsule)
+    }
+
+    /// The accent colour itself is hard to read on dark grey and on a tinted row.
+    private var letterColor: Color {
+        colorScheme == .dark || backgroundProminence == .increased ? .white : .accentColor.mix(with: .black, by: 0.3)
     }
 }
 

@@ -16,6 +16,9 @@ enum AppDetailManualRefreshScope: Equatable, Sendable {
     /// Only these keywords, by their IDs, without ratings and reviews.
     case keywords(Set<String>)
 
+    /// Ratings and new reviews of every country, without keywords.
+    static let ratingsOfAllCountries = countries(Set(StorefrontCatalog.definitions.map(\.code)))
+
     var includesRatingsAndReviews: Bool {
         if case .keywords = self { false } else { true }
     }
@@ -152,6 +155,33 @@ struct AppDetailManualRefreshPlan: Sendable {
                 )
             }
             return ranks + ratings
+        }
+    }
+
+    /// Only what did not work for an app before.
+    static func load(
+        _ parts: [AppRefreshPart], ofApp appStoreID: Int64, in modelContext: ModelContext
+    ) throws -> [AppDetailManualRefreshPlan] {
+        try parts.flatMap { part -> [AppDetailManualRefreshPlan] in
+            switch part {
+            case .all:
+                return try load(scope: .app, appStoreID: appStoreID, in: modelContext)
+            case .keywords(let ids):
+                return try load(scope: .keywords(ids), appStoreID: appStoreID, in: modelContext)
+                    .filter { !$0.trackIdentityKeys.isEmpty }
+            case .ratings(let countries) where countries.isEmpty:
+                return try load(scope: .app, appStoreID: appStoreID, in: modelContext).map { plan in
+                    AppDetailManualRefreshPlan(
+                        app: plan.app, storefrontSelection: plan.storefrontSelection, trackIdentityKeys: [],
+                        includesRatingsAndReviews: true
+                    )
+                }
+            case .ratings(let countries):
+                return try load(scope: .countries(countries), appStoreID: appStoreID, in: modelContext)
+            case .popularity, .information:
+                // They have services of their own.
+                return []
+            }
         }
     }
 

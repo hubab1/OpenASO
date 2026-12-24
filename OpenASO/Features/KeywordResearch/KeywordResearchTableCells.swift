@@ -30,12 +30,20 @@ struct KeywordResearchKeywordCell: View {
 
 struct KeywordResearchCountryCell: View {
     let keyword: KeywordResearchKeywordSnapshot
-    /// Shows the code of the country, because its name does not fit.
+    /// Shows the codes of all countries, because most names do not fit.
     let isNarrow: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            CountryLabel(code: keyword.storefront, isCompact: isNarrow)
+            if isNarrow {
+                CountryLabel(code: keyword.storefront, isCompact: true)
+            } else {
+                // A smaller window can leave the column narrow while the others keep their width.
+                ViewThatFits(in: .horizontal) {
+                    CountryLabel(code: keyword.storefront)
+                    CountryLabel(code: keyword.storefront, isCompact: true)
+                }
+            }
             Text(keyword.platform.displayName)
                 .captionText()
         }

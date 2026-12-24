@@ -61,6 +61,9 @@ actor MetadataBaselineStore {
 
     func load(_ id: UUID) throws -> MetadataBaseline {
         let url = directory.appendingPathComponent(id.uuidString + ".json")
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw OpenASOError.providerUnavailable("No baseline has this ID. List the baselines of the app to see their IDs.")
+        }
         let data = try Data(contentsOf: url)
         guard data.count <= 4_000_000 else {
             throw OpenASOError.providerUnavailable("Metadata baseline exceeds the supported record size.")

@@ -4,7 +4,7 @@ extension AppServices {
     /// - Returns: The refresh, to stop it.
     @discardableResult
     func refreshNewApps(_ apps: [AppDetailRefreshAppSnapshot], storefrontCode: String) -> Task<Void, Never>? {
-        guard let appDetailRefreshService, !apps.isEmpty else { return nil }
+        guard !apps.isEmpty else { return nil }
         let run = AppDetailRefreshRun(apps: apps, storefronts: [storefrontCode], takesLong: false)
         let requests = apps.map { app in
             refreshRequest(
@@ -16,10 +16,6 @@ extension AppServices {
                 run: run
             )
         }
-        return Task(priority: .utility) {
-            for request in requests {
-                guard await !appDetailRefreshService.refresh(request).wasCancelled else { return }
-            }
-        }
+        return appRefresh.run(requests, services: self)
     }
 }

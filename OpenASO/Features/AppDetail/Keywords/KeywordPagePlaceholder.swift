@@ -27,10 +27,10 @@ struct KeywordPagePlaceholder: View {
                 FirstStepsView(app: app) { options.isAddingKeywords = true }
             case .noneInCountry(let otherCount):
                 ContentUnavailableView {
-                    Label("No Keywords in \(country.shortTitle)", systemImage: "globe")
+                    Label("No Keywords in \(CountryNames.inSentence(country.id))", systemImage: "globe")
                 } description: {
                     Text(KeywordPageContent.noneInCountryText(
-                        appName: app.name, country: country.shortTitle, otherCount: otherCount
+                        appName: app.name, country: CountryNames.inSentence(country.id), otherCount: otherCount
                     ))
                 } actions: {
                     Button("Show All Countries") { options.storefrontCode = nil }

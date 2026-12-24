@@ -14,11 +14,21 @@ struct AppRefreshProblemTests {
         #expect(AppRefreshProblem(makeResult(["a": nil, "b": nil]), of: request, after: old) == nil)
     }
 
-    /// The page counts failed keywords itself, also those of the nightly refresh.
     @Test
-    func failedKeywordsAreNoProblemOfTheRefresh() {
+    func failedKeywordsAreRememberedWithTheirReason() throws {
         let request = makeRequest(["a", "b"], ratings: true)
-        #expect(AppRefreshProblem(makeResult(["a": .rateLimited, "b": nil]), of: request, after: nil) == nil)
+        let problem = try #require(
+            AppRefreshProblem(makeResult(["a": .rateLimited, "b": nil]), of: request, after: nil)
+        )
+        #expect(problem.keywords == ["a": ErrorText(OpenASOError.rateLimited)])
+        #expect(problem.ratings == nil)
+        #expect(problem.summary == "1 of 2 keywords could not be updated")
+    }
+
+    @Test
+    func aKeywordThatWasDeletedMeanwhileIsNoProblem() {
+        let request = makeRequest(["a", "b"], ratings: true)
+        #expect(AppRefreshProblem(makeResult(["a": .appNotFound, "b": nil]), of: request, after: nil) == nil)
     }
 
     @Test
@@ -75,7 +85,7 @@ struct AppRefreshProblemTests {
             keywordOutcomes: keywords.map { KeywordBackgroundRefreshOutcome(trackIdentityKey: $0.key, error: $0.value) },
             ratingOutcomes: [AppStorefrontRatingRefreshOutcome(storefront: "us", result: nil, error: ratings)],
             reviewOutcomes: [],
-            firstError: keywords.values.lazy.compactMap { $0 }.first ?? ratings
+            firstError: keywords.values.lazy.compactMap { $0 }.first { $0 != .appNotFound } ?? ratings
         )
     }
 }

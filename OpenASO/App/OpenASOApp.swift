@@ -207,8 +207,9 @@ struct OpenASOApp: App {
             return WindowPlacement(size: fittedSize)
         }
         .commands {
+            AppCommands()
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates...", action: updaterController.checkForUpdates)
+                Button("Check for Updates…", action: updaterController.checkForUpdates)
                     .keyboardShortcut("u", modifiers: [.command, .option])
             }
         }
@@ -223,9 +224,10 @@ struct OpenASOApp: App {
             try await services.storefrontCatalog.seedIfNeeded(using: backgroundModelStore)
             return nil
         } catch {
+            OpenASOLog.appDetail.error("Country list not saved: \(error.localizedDescription, privacy: .public)")
             return AppLaunchAlertContext(
-                title: "Country List Failed",
-                message: OpenASOError.map(error).localizedDescription
+                title: "The list of countries couldn't be saved",
+                message: "Quit OpenASO and open it again. Your data is safe."
             )
         }
     }
@@ -247,16 +249,16 @@ private struct StoragePreparationView: View {
     let progress: StoragePreparationProgress
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             switch progress {
             case .archiving(let completed, let total):
-                ProgressView("Compressing rating history…", value: Double(completed), total: Double(max(total, 1)))
-                Text("\(completed.formatted()) of \(total.formatted()) rating records processed")
-                    .font(.caption).foregroundStyle(.secondary)
+                ProgressView("Compressing your ratings…", value: Double(completed), total: Double(max(total, 1)))
+                Text("\(completed.formatted()) of \(total.formatted()) ratings")
+                    .captionText()
             case .packing(let share):
                 ProgressView("Compressing your data…", value: share)
                 Text("This happens once and can take a few minutes. Everything you collected stays.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionText()
             case .compacting:
                 ProgressView("Freeing up disk space…")
             case .waitingForClients:

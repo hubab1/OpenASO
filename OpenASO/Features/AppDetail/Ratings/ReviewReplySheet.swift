@@ -17,10 +17,12 @@ struct ReviewReplySheet: View {
         self.review = review
         self.showsTranslation = showsTranslation
         self.send = send
-        _reply = State(initialValue: ReviewReplyText(sentText: review.reply))
+        _reply = State(initialValue: ReviewReplyText(
+            sentText: review.reply, wasRemoved: review.replyState == .removed
+        ))
     }
 
-    private var isNew: Bool { review.reply == nil }
+    private var isNew: Bool { !review.isAnswered }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -55,6 +57,13 @@ struct ReviewReplySheet: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!reply.canBeSent || isSending)
+            }
+            .background {
+                // Return starts a new line in the text box.
+                Button(sendTitle) { Task { await submit() } }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!reply.canBeSent || isSending)
+                    .hidden()
             }
         }
         .padding(20)

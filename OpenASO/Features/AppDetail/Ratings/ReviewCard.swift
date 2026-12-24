@@ -90,7 +90,7 @@ struct ReviewCard: View {
     }
 
     private var replyButton: some View {
-        Button(review.reply == nil ? "Reply…" : "Edit Reply…", action: actions.reply)
+        Button(review.isAnswered ? "Edit Reply…" : "Reply…", action: actions.reply)
             .disabled(appStoreConnectStatus != .owned)
     }
 

@@ -8,7 +8,6 @@ struct AppDetailView: View {
     let trackedApp: TrackedApp
 
     @State private var options = AppDetailOptions()
-    @State private var refresh = AppDetailRefreshModel()
     @State private var transfer = AppDetailTransfer()
     @State private var hasRoomForChart = false
 
@@ -18,6 +17,7 @@ struct AppDetailView: View {
     private nonisolated static let minHeightForChart: CGFloat = 850
 
     var body: some View {
+        let refresh = services.appRefresh
         let app = AppDetailRefreshAppSnapshot(trackedApp)
         let workspace = services.keywordWorkspaces.workspace(for: app.appStoreID)
 
@@ -46,8 +46,8 @@ struct AppDetailView: View {
         }
         .addKeywordsSheet(to: app, workspace: workspace, options: options, refresh: refresh)
         .appDetailTransfer(transfer, app: app, refresh: refresh)
+        .openAppCommands(OpenAppContext(app: app, options: options, transfer: transfer))
         .environment(options)
-        .environment(refresh)
         .onChange(of: app.appStoreID) { options.clearForNextApp() }
         .onChange(of: options.workspaceView, initial: true) { _, workspaceView in
             services.analyticsService.capture(.workspaceViewed(workspaceView))

@@ -16,7 +16,7 @@ struct KeywordResearchProjectBar: View {
             if !model.keywords.isEmpty {
                 SearchField("Search keywords", text: $model.searchText, isFocused: $isSearching)
                     .frame(minWidth: 120, maxWidth: 240)
-                    .background { searchShortcut }
+                    .focusedSceneValue(\.findAction, FindAction { isSearching = true })
                 LimitedWidth(limit: 220) {
                     CountryPicker(selectionOrAll: $model.country, counts: model.countryCounts)
                 }
@@ -68,13 +68,6 @@ struct KeywordResearchProjectBar: View {
         return name.count <= 28 ? name : name.prefix(27).trimmingCharacters(in: .whitespaces) + "…"
     }
 
-    private var searchShortcut: some View {
-        Button("Search Keywords") { isSearching = true }
-            .keyboardShortcut("f")
-            .opacity(0)
-            .accessibilityHidden(true)
-    }
-
     private var countText: String {
         let total = DisplayText.count(model.keywords.count, "keyword")
         return model.isFiltered ? "\(model.rows.count.formatted()) of \(total)" : total
@@ -109,12 +102,14 @@ struct KeywordResearchToolbar: ToolbarContent {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .padding(.leading, 10)
-                        Button("Stop", systemImage: "stop.fill", action: model.refresher.stop)
+                            // VoiceOver would call it "Stop", like the button of this toolbar item.
+                            .accessibilityHidden(true)
+                        Button("Stop", systemImage: "xmark", action: model.refresher.stop)
+                            .accessibilityValue(model.refresher.progressText)
                             .help("Stop checking. Everything that is checked already stays.")
                     }
                 } else {
                     Button("Refresh", systemImage: "arrow.clockwise") { perform(.refreshAll) }
-                        .keyboardShortcut("r")
                         .help("Check \(DisplayText.count(model.keywords.count, "keyword")) again")
                 }
             }

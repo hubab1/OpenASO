@@ -78,7 +78,7 @@ struct AppPurchasesTests {
         let purchases = AppPurchases([
             .init(code: "us", status: .failed(.unreadablePurchases)),
             country("fr", ["Monthly": "4,99 €"]),
-            .init(code: "de", status: .failed(.other(details: "HTTP 503"))),
+            .init(code: "de", status: .failed(.other(ErrorText("Try again.", details: "HTTP 503")))),
             .init(code: "jp", status: .failed(.unreadablePurchases))
         ])
 

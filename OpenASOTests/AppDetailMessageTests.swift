@@ -27,6 +27,7 @@ struct AppDetailMessageTests {
         #expect(message(.expired) == .keywordsNotRefreshed(failures))
         openFailures = nil
         #expect(message(.expired) == .appleAdsExpired)
+        #expect(message(.refused) == .appleAdsRefused)
         #expect(message(.missing) == .appleAdsMissing)
         #expect(message(.missing, offers: false) == nil)
         #expect(message(.connected) == nil)
@@ -43,6 +44,18 @@ struct AppDetailMessageTests {
         // A new sign-in solves both.
         #expect(message(.expired) == .appleAdsExpired)
         #expect(AppDetailMessage.forRatings(problem: problem) == nil)
+    }
+
+    @Test
+    func theKeywordsPageSaysThatTheInformationIsOld() {
+        let failure = FailedAppRefresh(
+            appStoreID: 1, name: "Budget", error: .networkUnavailable, parts: .init(includesInformation: true)
+        )
+        let message = AppDetailMessage.forKeywords(
+            problem: AppRefreshProblem(failure), loadError: nil, failures: nil, appleAds: .missing, offersAppleAds: true
+        )
+        #expect(message == .informationNotRefreshed(ErrorText(OpenASOError.networkUnavailable)))
+        #expect(message?.isInSidebar == true)
     }
 
     @Test
@@ -73,12 +86,12 @@ struct AppDetailMessageTests {
             failing("diary", at: 1), failing("budget", country: "de", at: 3, reason: "Your Mac is offline.")
         ]
         let everywhere = try #require(makeFailures(rows))
-        #expect(everywhere.text.message == "4 of 36 keywords could not be refreshed.")
+        #expect(everywhere.text.message == "4 of 36 keywords could not be updated.")
         #expect(everywhere.text.details == "Apple is limiting requests.\nYour Mac is offline.")
         #expect(everywhere.lastFailedAt == start.addingTimeInterval(3 * 3_600))
 
         let germany = try #require(makeFailures(rows, in: .storefront(code: "de", title: "Germany")))
-        #expect(germany.text == ErrorText("1 of 6 keywords could not be refreshed.", details: "Your Mac is offline."))
+        #expect(germany.text == ErrorText("1 of 6 keywords could not be updated.", details: "Your Mac is offline."))
         #expect(germany.keywordIDs == [rows[3].id])
         #expect(makeFailures(rows, in: .storefront(code: "fr", title: "France")) == nil)
     }

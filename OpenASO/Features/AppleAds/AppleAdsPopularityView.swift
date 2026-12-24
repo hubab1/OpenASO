@@ -16,7 +16,7 @@ struct AppleAdsPopularityView: View {
                 AppleAdsPopularityFields(model: model)
                 AppleAdsPopularityMessages(model: model)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
             .padding(.vertical, 12)
             Divider()
             content
@@ -42,7 +42,7 @@ struct AppleAdsPopularityView: View {
         } else if model.request == .running {
             DelayedProgressView(title: "Loading popularity…")
         } else if let failure = model.request.failure {
-            AppleAdsFailureView(title: "Couldn't load popularity", failure: failure, tryAgain: model.repeatSearch)
+            AppleAdsFailureView(title: "Popularity Could Not Be Loaded", failure: failure, tryAgain: model.repeatSearch)
         } else if let report = model.report {
             ContentUnavailableView {
                 Label(report.emptyTitle, systemImage: "chart.bar.xaxis")
@@ -84,6 +84,7 @@ private struct AppleAdsPopularityFields: View {
                 "meeting notes, voice memo", label: "Search Terms", text: $model.text,
                 maximumLines: 4, isFocused: $isFocused
             )
+            .answeringFind()
             CountryPicker(selection: $model.countryCode)
             Picker("Period", selection: $model.weekCount) {
                 ForEach(AppleAdsPopularityModel.weekCounts, id: \.self) { count in
@@ -115,7 +116,8 @@ private struct AppleAdsPopularityMessages: View {
         if let offer = model.offeredSelection {
             MessageRow(
                 .info, "You selected \(DisplayText.count(offer.keywords.count, "keyword")) in your app.",
-                action: .init("Use Them", perform: model.useOfferedSelection), close: model.closeOffer
+                action: .init(offer.keywords.count == 1 ? "Use It" : "Use Them", perform: model.useOfferedSelection),
+                close: model.closeOffer
             )
         }
         if model.hasTooManyTerms {

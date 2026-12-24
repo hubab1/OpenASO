@@ -126,7 +126,8 @@ struct KeywordFiguresTests {
         #expect(all(nothing.figures).map(\.subject) == subjects)
         #expect(all(nothing.figures).allSatisfy { $0.count == 0 })
         #expect(nothing.figures.median?.rankText == nil)
-        #expect(nothing.figures.median?.text == "No median rank, 0 of 0 keywords rank")
+        #expect(nothing.figures.median?.text == "No median rank, 0 keywords checked")
+        #expect(nothing.figures.median?.label == "0 checked")
     }
 
     @Test

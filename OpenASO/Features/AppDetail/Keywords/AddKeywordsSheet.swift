@@ -73,7 +73,7 @@ struct AddKeywordsSheet: View {
     private func add() {
         Task {
             guard let added = await model.add(services: services) else { return }
-            options?.show(added)
+            options?.show(added, ofApp: model.app.appStoreID)
             didAdd()
             dismiss()
         }
@@ -81,14 +81,16 @@ struct AddKeywordsSheet: View {
 }
 
 extension AppDetailOptions {
-    /// Makes sure that new keywords can be seen.
-    func show(_ added: [KeywordTrackSnapshot]) {
+    /// Makes sure that new keywords can be seen: the table selects them and scrolls to the first one.
+    func show(_ added: [KeywordTrackSnapshot], ofApp appStoreID: Int64) {
         workspaceView = .keywords
         if let storefrontCode, !added.contains(where: { $0.storefront == storefrontCode }) {
             self.storefrontCode = nil
         }
-        searchText = ""
-        keywordState.resetFilters()
+        clearKeywordFilters()
+        let table = keywordTable(for: appStoreID)
+        table.selection = Set(added.map(\.identityKey))
+        table.revealsSelection = true
     }
 }
 

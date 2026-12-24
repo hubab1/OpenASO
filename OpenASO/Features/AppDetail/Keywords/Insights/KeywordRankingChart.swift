@@ -115,6 +115,6 @@ private extension KeywordRankingChart.Line {
 extension KeywordRankingCrawlSummary {
     /// The App Store's page can show the app at another place.
     var isFromSearchService: Bool {
-        rank != nil && !source.isFromAppStorePage(rank: rank)
+        rank != nil && source.origin(ofRank: rank) == .iTunesFallback
     }
 }

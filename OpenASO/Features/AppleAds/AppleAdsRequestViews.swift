@@ -25,7 +25,7 @@ struct AppleAdsFailureView: View {
     @Environment(AppServices.self) private var services
     @Environment(\.openSettings) private var openSettings
 
-    /// "Couldn't load campaigns"
+    /// "The Campaigns Could Not Be Loaded"
     let title: String
     let failure: AppleAdsFailure
     let tryAgain: () -> Void

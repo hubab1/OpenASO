@@ -4,12 +4,14 @@ struct RootView: View {
     @Environment(AppServices.self) private var services
 
     @State private var navigation = MainNavigation()
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @State private var undoOffer = UndoOffer()
+    @State private var allApps = AllAppsModel()
     @State private var keywordResearchDetailModelCache =
         KeywordResearchProjectDetailModelCache()
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             RootSidebarView()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320)
         } detail: {
@@ -17,6 +19,8 @@ struct RootView: View {
                 switch navigation.page {
                 case .app:
                     RootDetailView(selectedApp: navigation.selectedApp, appCount: navigation.appCount)
+                case .allApps:
+                    AllAppsView(model: allApps)
                 case .keywordResearch:
                     KeywordResearchWorkspaceLauncher(
                         detailModelCache: keywordResearchDetailModelCache
@@ -28,8 +32,11 @@ struct RootView: View {
             .undoBar(undoOffer)
         }
         .navigationTitle("OpenASO")
+        .onChange(of: columnVisibility) { navigation.showsSidebar = columnVisibility != .detailOnly }
         .environment(navigation)
         .environment(undoOffer)
+        .environment(services.appRefresh)
+        .mainWindowCommands(MainWindowContext(navigation: navigation, services: services))
         .task {
             guard !Self.isRunningUnderTests else {
                 return

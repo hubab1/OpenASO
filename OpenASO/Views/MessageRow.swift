@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// False for a message that VoiceOver has read already, because it shows in another place, too.
+    @Entry var announcesFailures = true
+}
+
 /// Tells what happened and offers what to do about it. All pages use this row
 /// for errors and hints. It stays until the person closes it or solves the problem.
 struct MessageRow: View {
@@ -36,6 +41,7 @@ struct MessageRow: View {
     private let closeTitle: String
     private let close: (() -> Void)?
 
+    @Environment(\.announcesFailures) private var announcesFailures
     @State private var showsDetails = false
 
     /// - Parameters:
@@ -106,7 +112,7 @@ struct MessageRow: View {
         }
         .accessibilityElement(children: .contain)
         .onChange(of: text, initial: true) {
-            if kind == .failed {
+            if kind == .failed, announcesFailures {
                 AccessibilityNotification.Announcement(text.message).post()
             }
         }

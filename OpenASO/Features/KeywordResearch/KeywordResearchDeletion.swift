@@ -34,7 +34,7 @@ enum KeywordResearchDeletion: Equatable {
             default: " Your \(notesCount.formatted()) notes will be deleted."
             }
             if keywords.count == 1, let keyword = keywords.first {
-                let country = StorefrontCatalog.country(keyword.storefront).name
+                let country = CountryNames.inSentence(keyword.storefront)
                 return "It will no longer be in “\(project.name)” for \(country), \(keyword.platform.displayName).\(notesText)"
             }
             return "\(Self.list(of: keywords)) will no longer be in “\(project.name)”.\(notesText)"

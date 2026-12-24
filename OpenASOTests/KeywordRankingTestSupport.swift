@@ -48,10 +48,11 @@ extension KeywordRankingListLoader.Snapshot {
 
 extension KeywordRankingCrawlSummary {
     static func sample(
-        _ id: String, checkedAt: Date = .now, rank: Int? = nil, resultCount: Int = 200
+        _ id: String, checkedAt: Date = .now, rank: Int? = nil, resultCount: Int = 200,
+        source: RankingSource = .appStoreWeb
     ) -> KeywordRankingCrawlSummary {
         KeywordRankingCrawlSummary(
-            id: id, rank: rank, searchedAt: checkedAt, source: .appStoreWeb, resultCount: resultCount,
+            id: id, rank: rank, searchedAt: checkedAt, source: source, resultCount: resultCount,
             errorMessage: nil
         )
     }

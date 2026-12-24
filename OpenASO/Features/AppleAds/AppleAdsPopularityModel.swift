@@ -26,7 +26,9 @@ final class AppleAdsPopularityModel {
     /// The rows of the report in the order of the table.
     private(set) var rows: [AppleAdsPopularityRow] = []
     var selection: Set<AppleAdsPopularityRow.ID> = []
-    var sortOrder = [KeyPathComparator(\AppleAdsPopularityRow.popularitySortValue, order: .reverse)] {
+    var sortOrder = [
+        KeyPathComparator(\AppleAdsPopularityRow.popularity, comparator: MissingLastComparator<Int>(), order: .reverse)
+    ] {
         didSet { sortRows() }
     }
 

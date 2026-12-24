@@ -84,6 +84,11 @@ struct AppRatingsView: View {
             guard ownershipCheck != nil else { return }
             await checkAppStoreConnect()
         }
+        .onChange(of: services.appStoreConnectCredentialStore.lastCheck?.isAccepted) { _, isAccepted in
+            // Settings has found out that the key works after all.
+            guard isAccepted == true, ownershipCheck != nil, case .failed = appStoreConnectStatus else { return }
+            Task { await checkAppStoreConnect() }
+        }
     }
 
     private func checkAppStoreConnect() async {

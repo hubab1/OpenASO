@@ -7,6 +7,7 @@ import Observation
 final class MainNavigation {
     enum Page: Hashable {
         case app
+        case allApps
         case keywordResearch
         case appleAds
     }
@@ -35,6 +36,18 @@ final class MainNavigation {
         }
     }
 
+    struct KeywordRequest: Equatable {
+        let appStoreID: Int64
+        let keywordID: String
+        let storefrontCode: String
+    }
+
+    enum SheetRequest {
+        case addApp
+        case newFolder
+        case mcpServer
+    }
+
     private(set) var page = Page.app
     /// How many apps there are. Nil until they were read for the first time.
     private(set) var appCount: Int?
@@ -47,6 +60,14 @@ final class MainNavigation {
     /// Grows whenever an app opens, also when it was open already. The sidebar then scrolls to it.
     private(set) var openCount = 0
     private(set) var keywordDraft: KeywordDraft?
+    /// A keyword that its app selects as soon as it is open.
+    private(set) var keywordRequest: KeywordRequest?
+    /// A page that the app shows as soon as it is open.
+    private(set) var workspaceRequest: AppDetailWorkspaceView?
+    /// Without the sidebar nobody sees its cards.
+    var showsSidebar = true
+    /// A sheet that the menu bar asks the sidebar for.
+    var sheetRequest: SheetRequest?
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -77,6 +98,11 @@ final class MainNavigation {
         page = .app
     }
 
+    /// Shows another app because the open one was deleted. An open page such as Keyword Research stays.
+    func replaceOpenApp(with app: TrackedApp?) {
+        select(app)
+    }
+
     /// Opens an app that may have been added a moment ago.
     func openApp(withID appStoreID: Int64) {
         requestedAppStoreID = appStoreID
@@ -95,6 +121,26 @@ final class MainNavigation {
         if !didAdd {
             open(keywordDraft.origin)
         }
+    }
+
+    /// Opens an app with one of its keywords visible and selected.
+    func open(_ keyword: KeywordRequest) {
+        keywordRequest = keyword
+        openApp(withID: keyword.appStoreID)
+    }
+
+    func closeKeywordRequest() {
+        keywordRequest = nil
+    }
+
+    /// Opens the last app on one of its pages.
+    func open(_ workspaceView: AppDetailWorkspaceView) {
+        workspaceRequest = workspaceView
+        page = .app
+    }
+
+    func closeWorkspaceRequest() {
+        workspaceRequest = nil
     }
 
     /// Keeps the open app in step with the apps in the sidebar.

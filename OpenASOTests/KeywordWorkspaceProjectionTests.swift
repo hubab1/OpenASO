@@ -34,7 +34,7 @@ struct KeywordWorkspaceProjectionTests {
         #expect(focusRow.trendSnapshots.first?.id == "history-0")
         #expect(focusRow.trendSnapshots.last?.id == "history-9999")
         #expect(focusRow.trendPoints.count == 9_999)
-        #expect(focusRow.trendDelta == -99)
+        #expect(focusRow.movement?.places == -99)
 
         let ordered = KeywordWorkspaceProjection.orderedRows([focusRow, unrankedRow, habitRow])
         #expect(ordered.map { $0.track.term } == ["Habit Tracker", "Focus Timer", "Pomodoro"])
@@ -109,7 +109,7 @@ struct KeywordWorkspacePageTests {
             #expect(rows[0].currentRank == 1)
             #expect(rows[1].currentRank == 4)
             #expect(rows[1].latestSnapshot == archived.latestSnapshot)
-            #expect(rows[1].trendDelta == ([.last7Days, .last30Days].contains(period) ? nil : 5))
+            #expect(rows[1].movement?.places == ([.last7Days, .last30Days].contains(period) ? nil : 5))
         }
     }
 

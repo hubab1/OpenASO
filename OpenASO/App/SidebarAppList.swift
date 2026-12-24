@@ -1,162 +1,133 @@
+import SwiftData
 import SwiftUI
 
 extension RootSidebarView {
-    var header: some View {
-        HStack {
-            Text("Apps")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Button {
-                folderName = suggestedFolderName
-                selectedFolderColorRaw = SidebarFolderColor.defaultColor.rawValue
-                isPresentingNewFolder = true
-            } label: {
-                Image(systemName: "folder.badge.plus")
-            }
-            .buttonStyle(.borderless)
-            .help("New Folder")
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .dropDestination(for: String.self) { items, _ in
-            moveDraggedApps(items, to: nil, before: nil)
-        }
-    }
-
+    @ViewBuilder
     var appList: some View {
-        Group {
-            if isEmpty {
-                // The page next to the sidebar shows the first steps.
-                Color.clear
-            } else {
-                ScrollViewReader { scrollView in
-                    List(selection: listSelection) {
-                        ForEach(appFolders) { folder in
-                            DisclosureGroup(
-                                isExpanded: Binding(
-                                    get: { folder.isExpanded },
-                                    set: { isExpanded in
-                                        folder.isExpanded = isExpanded
-                                        saveSidebarChanges()
-                                    }
-                                )
-                            ) {
-                                ForEach(sortedApps(in: folder)) { trackedApp in
-                                    appRow(for: trackedApp)
-                                }
-                            } label: {
-                                folderLabel(for: folder)
-                            }
-                            .dropDestination(for: String.self) { items, _ in
-                                moveDraggedApps(items, to: folder, before: nil)
-                            }
-                        }
-
-                        ForEach(unfiledApps) { trackedApp in
-                            appRow(for: trackedApp)
-                        }
-                    }
-                    .listStyle(.sidebar)
-                    .modifier(SidebarScrolling(scrollView: scrollView))
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private var listSelection: Binding<TrackedApp?> {
-        Binding {
-            navigation.listSelection
-        } set: { app in
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { navigation.listSelection = app }
-        }
-    }
-
-    var unfiledApps: [TrackedApp] {
-        sortedApps(in: nil)
-    }
-
-    func sortedApps(in folder: AppFolder?) -> [TrackedApp] {
-        trackedApps
-            .filter { trackedApp in
-                guard !deletedAppIDs.contains(trackedApp.persistentModelID) else { return false }
-                return switch (trackedApp.folder, folder) {
-                case (nil, nil):
-                    true
-                case let (trackedFolder?, folder?):
-                    trackedFolder.id == folder.id
-                default:
-                    false
-                }
-            }
-            .sorted { first, second in
-                if first.isPinned != second.isPinned {
-                    return first.isPinned && !second.isPinned
-                }
-
-                if first.sidebarSortOrder == second.sidebarSortOrder {
-                    let nameComparison = first.name.localizedCaseInsensitiveCompare(second.name)
-                    if nameComparison != .orderedSame {
-                        return nameComparison == .orderedAscending
-                    }
-
-                    return first.appStoreID < second.appStoreID
-                }
-                return first.sidebarSortOrder < second.sidebarSortOrder
-            }
-    }
-
-    func moveDraggedApps(_ draggedAppIDs: [String], to folder: AppFolder?, before targetApp: TrackedApp?) -> Bool {
-        guard !draggedAppIDs.isEmpty else {
-            return false
-        }
-
-        let draggedApps = draggedAppIDs.compactMap { draggedAppID -> TrackedApp? in
-            guard let appStoreID = Int64(draggedAppID) else {
-                return nil
-            }
-            return trackedApps.first { $0.appStoreID == appStoreID }
-        }
-        guard !draggedApps.isEmpty else {
-            return false
-        }
-
-        var destinationApps = sortedApps(in: folder)
-            .filter { destinationApp in
-                !draggedApps.contains { $0.persistentModelID == destinationApp.persistentModelID }
-            }
-
-        let insertionIndex: Int
-        if let targetApp, let targetIndex = destinationApps.firstIndex(where: { $0.persistentModelID == targetApp.persistentModelID }) {
-            insertionIndex = targetIndex
+        if shownApps.isEmpty, appFolders.isEmpty {
+            // The page next to the sidebar shows the first steps.
+            Color.clear
         } else {
-            insertionIndex = destinationApps.endIndex
+            SidebarList(
+                tree: organizer.tree,
+                openApp: navigation.listSelection?.appStoreID,
+                openCount: navigation.openCount,
+                actions: SidebarListActions(
+                    open: open,
+                    setOpen: setOpen,
+                    move: { item, place in changeOrder { $0.move(item, to: place) } },
+                    delete: askToDelete,
+                    menu: menu
+                ),
+                row: row
+            )
         }
+    }
 
-        destinationApps.insert(contentsOf: draggedApps, at: insertionIndex)
+    var organizer: SidebarOrganizer {
+        SidebarOrganizer(apps: shownApps, folders: appFolders, pinnedOrder: pinnedOrder)
+    }
 
-        for draggedApp in draggedApps {
-            draggedApp.folder = folder
+    func app(_ id: Int64) -> TrackedApp? {
+        shownApps.first { $0.appStoreID == id }
+    }
+
+    func folder(_ id: UUID) -> AppFolder? {
+        appFolders.first { $0.id == id }
+    }
+
+    // MARK: - Rows
+
+    /// The list shows its rows outside of this view, so they get what they need from the environment by hand.
+    private func row(for item: SidebarItem, showsOpenApp: Bool) -> some View {
+        Group {
+            switch item {
+            case .pinnedTitle:
+                SidebarSectionTitle(title: "Pinned")
+            case .appsTitle:
+                SidebarSectionTitle(title: "Apps") {
+                    SidebarNewFolderButton(action: presentNewFolder)
+                }
+            case .app(let id):
+                if let app = app(id) {
+                    SidebarAppRow(app: app) { setPinned(!app.isPinned, app) }
+                }
+            case .folder(let id):
+                if let folder = folder(id) {
+                    SidebarFolderRow(folder: folder, showsOpenApp: showsOpenApp)
+                }
+            }
         }
+        .environment(services)
+        .environment(navigation)
+        .modelContext(modelContext)
+    }
 
-        normalizeSidebarOrder(for: destinationApps)
-        normalizeSidebarOrder(for: sortedApps(in: nil))
-        for appFolder in appFolders {
-            normalizeSidebarOrder(for: sortedApps(in: appFolder))
-        }
+    // MARK: - Changes
 
+    private func open(_ id: Int64) {
+        guard let app = app(id) else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { navigation.open(app) }
+    }
+
+    private func setOpen(_ isOpen: Bool, _ id: UUID) {
+        guard let folder = folder(id), folder.isExpanded != isOpen else { return }
+        folder.isExpanded = isOpen
         saveSidebarChanges()
-        return true
     }
 
-    private func normalizeSidebarOrder(for apps: [TrackedApp]) {
-        for (index, app) in apps.enumerated() {
-            app.sidebarSortOrder = index
+    func changeOrder(_ change: (inout SidebarTree) -> Void) {
+        var tree = organizer.tree
+        let oldTree = tree
+        change(&tree)
+        guard tree != oldTree else { return }
+        organizer.apply(tree)
+        if tree.pinned != oldTree.pinned { pinnedOrder = tree.pinned }
+        saveSidebarChanges()
+    }
+
+    func setPinned(_ isPinned: Bool, _ app: TrackedApp) {
+        if isPinned {
+            changeOrder { $0.move(.app(app.appStoreID), to: .pinned($0.pinned.count)) }
+        } else {
+            // It goes back to its old place in its folder.
+            app.isPinned = false
+            pinnedOrder.removeAll { $0 == app.appStoreID }
+            saveSidebarChanges()
         }
     }
+
+    func setFolder(_ folder: AppFolder?, of app: TrackedApp) {
+        organizer.setFolder(folder, of: app)
+        saveSidebarChanges()
+    }
+
+    func presentNewFolder() {
+        folderSheet = SidebarFolderSheetContext()
+    }
+
+    func saveFolder(_ draft: SidebarFolderDraft, for context: SidebarFolderSheetContext) {
+        if let folder = context.folder {
+            folder.name = draft.trimmedName
+            folder.colorRaw = draft.color.rawValue
+        } else {
+            let folder = AppFolder(
+                name: draft.trimmedName, sortOrder: organizer.nextFolderPosition, colorRaw: draft.color.rawValue
+            )
+            modelContext.insert(folder)
+            if let app = context.app { organizer.setFolder(folder, of: app) }
+        }
+        saveSidebarChanges()
+    }
+}
+
+/// What the sheet for folders is opened with.
+struct SidebarFolderSheetContext: Identifiable {
+    let id = UUID()
+    /// Nil for a new folder.
+    var folder: AppFolder?
+    /// The app that moves into the new folder.
+    var app: TrackedApp?
 }

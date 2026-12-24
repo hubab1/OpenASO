@@ -23,7 +23,7 @@ struct FirstStartNotesTests {
     @Test
     func tellsTheTimeOfTheDailyCheckAndAboutUsageData() {
         let notes = FirstStartNotes(
-            checkMinutes: 5 * 60, sendsUsageData: true, locale: Locale(identifier: "en_US@hours=h23"))
+            checkHour: 5, sendsUsageData: true, locale: Locale(identifier: "en_US@hours=h23"))
 
         #expect(notes.dailyCheck == "OpenASO checks your ranks once a day, after 05:00.")
         #expect(notes.usageData == "It sends anonymous usage data. You can turn this off in")
@@ -32,15 +32,15 @@ struct FirstStartNotesTests {
     @Test
     func theTimeFollowsTheFormatOfTheMac() {
         let notes = FirstStartNotes(
-            checkMinutes: 17 * 60 + 30, sendsUsageData: true, locale: Locale(identifier: "en_US"))
+            checkHour: 17, sendsUsageData: true, locale: Locale(identifier: "en_US"))
 
         // Some versions of macOS put a narrow space before AM and PM.
-        #expect(notes.dailyCheck?.replacing("\u{202F}", with: " ").hasSuffix("after 5:30 PM.") == true)
+        #expect(notes.dailyCheck?.replacing("\u{202F}", with: " ").hasSuffix("after 5 PM.") == true)
     }
 
     @Test
     func saysNothingAboutWhatIsSwitchedOff() {
-        let notes = FirstStartNotes(checkMinutes: nil, sendsUsageData: false)
+        let notes = FirstStartNotes(checkHour: nil, sendsUsageData: false)
 
         #expect(notes.dailyCheck == nil)
         #expect(notes.usageData == nil)
@@ -48,7 +48,7 @@ struct FirstStartNotesTests {
 
     @Test
     func namesOpenASOWhenTheLineBeforeIsMissing() {
-        let notes = FirstStartNotes(checkMinutes: nil, sendsUsageData: true)
+        let notes = FirstStartNotes(checkHour: nil, sendsUsageData: true)
 
         #expect(notes.usageData?.hasPrefix("OpenASO sends anonymous usage data.") == true)
     }

@@ -10,7 +10,9 @@ final class AppleAdsCampaignsModel {
     /// Apple sends no more campaigns than this at once.
     private static let maximumPageSize = 1_000
     /// Those that changed last first, the order in which Apple sends them.
-    private static let loadedOrder = [KeyPathComparator(\AppleAdsPlatformCampaignSummary.changedSortValue, order: .reverse)]
+    private static let loadedOrder = [KeyPathComparator(
+        \AppleAdsPlatformCampaignSummary.modifiedAt, comparator: MissingLastComparator<Date>(), order: .reverse
+    )]
 
     /// Nil before the first answer. It stays when Apple doesn't answer the next time.
     private(set) var list: AppleAdsCampaignList?

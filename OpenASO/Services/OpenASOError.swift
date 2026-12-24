@@ -105,6 +105,12 @@ extension OpenASOError {
             error.cause
         case let error as URLError:
             connectionFailed(error)
+        // A firewall that blocks the app or a cut connection comes as an error of the system, without a server.
+        case let error as POSIXError:
+            .networkUnavailable(ErrorText(
+                "OpenASO can't connect. Check your internet connection and your firewall, then try again.",
+                details: "NSPOSIXErrorDomain \(error.errorCode): \(error.localizedDescription)"
+            ))
         case let error as DecodingError:
             .decodingFailed(ErrorText(
                 "OpenASO can't read the answer. Check for an OpenASO update.",
@@ -179,7 +185,7 @@ extension OpenASOError {
 }
 
 /// What went wrong in one plain sentence, and the technical text behind it.
-struct ErrorText: Equatable, Sendable {
+struct ErrorText: Hashable, Sendable {
     let message: String
     let details: String?
 

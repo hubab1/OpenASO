@@ -92,12 +92,11 @@ struct AppleAdsSettingsTab: View {
         Link("Read the Guide", destination: Self.guideURL)
     }
 
-    /// When Apple last confirmed the connection. Older failures say nothing about it.
+    /// Since when the connection works. Older failures say nothing about it.
     private var connectedAt: Date? {
         switch source {
         case .key:
-            let check = services.appleAdsCredentialStore.lastAPICheck
-            return check?.isAccepted == true ? check?.date : nil
+            return services.appleAdsCredentialStore.lastAPICheck?.worksSince
         case .webAccess:
             return webAccess.state.isConnected ? services.appleAdsWebSessionStore.lastCheckedAt : nil
         case .none:

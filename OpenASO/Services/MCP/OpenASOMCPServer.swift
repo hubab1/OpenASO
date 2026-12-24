@@ -55,7 +55,13 @@ struct OpenASOMCPServerFactory: Sendable {
         }
 
         await server.withMethodHandler(CallTool.self) { parameters in
-            try await callTool(parameters)
+            do {
+                return try await callTool(parameters)
+            } catch let error as URLError where error.code != .cancelled {
+                throw OpenASOError.map(error)
+            } catch let error as POSIXError {
+                throw OpenASOError.map(error)
+            }
         }
     }
 
@@ -801,7 +807,7 @@ private extension OpenASOMCPServerFactory {
                 required: ["appStoreID"],
                 optional: ["appStoreID": .integer, "storefronts": .stringArray, "batch_page_count": .integer]
             ), readOnly: false, destructive: false, idempotent: false, openWorld: true),
-            tool("discover_keyword_landscape", "Run bounded onboarding discovery: seed keywords, verify a capped ranking sample, derive competitors, and optionally sample competitor reviews.", schema(
+            tool("discover_keyword_landscape", "Run bounded onboarding discovery: seed keywords, check the ranks of a capped sample, derive competitors, and optionally sample competitor reviews. Every checked keyword is added to the app's tracked keywords; notes says how many are new.", schema(
                 required: ["appStoreID"],
                 optional: commonAppFilters.merging([
                     "keyword_limit": .integer,
@@ -978,7 +984,7 @@ private extension OpenASOMCPServerFactory {
     }
 
     static let appIDSchema = schema(required: ["appStoreID"], optional: ["appStoreID": .integer])
-    static let rankingSourceNote = "source appStoreWebFirst11 means that positions 1 to 11 are the App Store page's own order and all others come from iTunesFallback, Apple's search service, which can order apps differently."
+    static let rankingSourceNote = "source appStoreWebFirst11 means that positions 1 to 11 are the App Store page's own order and all others come from iTunesFallback, Apple's search service, which can order apps differently. importedFile means that the rank came from a file that a person imported: nobody knows which list it is from, so don't compare it with other ranks."
     static let commonAppFilters: [String: JSONSchemaType] = [
         "appStoreID": .integer,
         "storefronts": .stringArray,

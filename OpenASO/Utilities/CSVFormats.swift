@@ -21,7 +21,8 @@ struct CSVDocument: FileDocument {
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(text.utf8))
+        // Without this mark, Excel takes the file for an old encoding and breaks accents and other scripts.
+        FileWrapper(regularFileWithContents: Data("\u{FEFF}\(text)".utf8))
     }
 }
 

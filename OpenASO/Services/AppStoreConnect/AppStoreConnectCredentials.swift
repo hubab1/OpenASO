@@ -82,6 +82,13 @@ final class AppStoreConnectCredentialStore {
         recordCheck(check)
     }
 
+    /// Keeps what Apple says about the key while other pages use it, so that Settings never claims something else.
+    /// Answers for a key that was replaced in the meantime don't count.
+    func recordCheck(_ check: SavedKeyCheck, of credentials: AppStoreConnectCredentials) {
+        guard credentials.trimmed == self.credentials else { return }
+        recordCheck(check)
+    }
+
     func recordCheck(_ check: SavedKeyCheck?) {
         defaults.setCodable(check, forKey: DefaultsKey.lastCheck)
         lastCheck = check

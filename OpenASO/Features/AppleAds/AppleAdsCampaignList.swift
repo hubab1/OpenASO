@@ -107,6 +107,4 @@ extension AppleAdsPlatformCampaignSummary {
         let words = code.replacing("_", with: " ").lowercased()
         return words.prefix(1).uppercased() + words.dropFirst()
     }
-
-    var changedSortValue: Date { modifiedAt ?? .distantPast }
 }
