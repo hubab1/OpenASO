@@ -64,6 +64,8 @@ final class MainNavigation {
     private(set) var keywordRequest: KeywordRequest?
     /// A page that the app shows as soon as it is open.
     private(set) var workspaceRequest: AppDetailWorkspaceView?
+    /// Without the sidebar nobody sees its cards.
+    var showsSidebar = true
     /// A sheet that the menu bar asks the sidebar for.
     var sheetRequest: SheetRequest?
 

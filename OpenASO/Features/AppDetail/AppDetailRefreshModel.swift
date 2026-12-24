@@ -36,6 +36,8 @@ final class AppDetailRefreshModel {
     private(set) var finishedCount = 0
 
     @ObservationIgnored private var cancelJob: [UUID: () -> Void] = [:]
+    /// The request that a job is working on.
+    @ObservationIgnored private var currentRequests: [UUID: Task<AppDetailRefreshResult, Never>] = [:]
     @ObservationIgnored private var progressStore: AppRefreshProgressStore?
 
     /// - Parameter settings: Keeps the result of the daily refresh. Nil in previews.
@@ -103,13 +105,23 @@ final class AppDetailRefreshModel {
         progressStore?.jobs.forEach { job in progressStore?.update(job.id) { $0.isStopping = true } }
     }
 
-    /// Stops what runs or waits only for this app, before the app is deleted.
+    /// Stops what runs or waits for this app, before the app is deleted. Other apps go on.
     func stop(ofApp appStoreID: Int64) {
         guard let progressStore else { return }
-        for job in progressStore.jobs where job.coversOnly(appStoreID) {
+        for job in progressStore.jobs where job.covers(appStoreID) {
             guard let cancel = cancelJob[job.id] else { continue }
-            cancel()
-            progressStore.update(job.id) { $0.isStopping = true }
+            let isWholeJob = job.coversOnly(appStoreID)
+            let isCurrent = job.steps.indices.contains(job.currentStep)
+                && job.steps[job.currentStep].appStoreID == appStoreID
+            progressStore.update(job.id) {
+                $0.deletedAppStoreIDs.insert(appStoreID)
+                if isWholeJob { $0.isStopping = true }
+            }
+            if isWholeJob {
+                cancel()
+            } else if isCurrent {
+                currentRequests[job.id]?.cancel()
+            }
         }
     }
 
@@ -134,7 +146,8 @@ final class AppDetailRefreshModel {
                 await refresh(requests, in: jobID, services: services) { [self] request in
                     if appStoreIDs.contains(request.app.appStoreID) { finishedCount += 1 }
                 }
-                for (index, step) in otherSteps.enumerated() where !Task.isCancelled {
+                for (index, step) in otherSteps.enumerated()
+                where !Task.isCancelled && !isDeleted(step.appStoreID, in: jobID) {
                     services.refreshProgressStore.update(jobID) { $0.currentStep = requests.count + index }
                     await work(step, jobID)
                 }
@@ -186,17 +199,29 @@ final class AppDetailRefreshModel {
         var results: [AppDetailRefreshResult] = []
         for (index, request) in requests.enumerated() {
             guard !Task.isCancelled, let refreshService = services.appDetailRefreshService else { break }
+            let appStoreID = request.app.appStoreID
+            guard !isDeleted(appStoreID, in: jobID) else { continue }
             services.refreshProgressStore.update(jobID) { $0.currentStep = index }
             checkingKeywordIDs.formUnion(request.trackIdentityKeys)
-            let result = await refreshService.refresh(request)
+            // A task of its own, because deleting its app stops only this request.
+            let task = Task { await refreshService.refresh(request) }
+            currentRequests[jobID] = task
+            let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+            currentRequests[jobID] = nil
             checkingKeywordIDs.subtract(request.trackIdentityKeys)
-            guard !result.wasCancelled, !Task.isCancelled else { break }
+            guard !Task.isCancelled else { break }
+            guard !isDeleted(appStoreID, in: jobID) else { continue }
+            guard !result.wasCancelled else { break }
             keep(result, of: request, in: jobID, services: services)
             didFinish(request)
             Self.log(result, of: request)
             results.append(result)
         }
         return results
+    }
+
+    private func isDeleted(_ appStoreID: Int64, in jobID: UUID) -> Bool {
+        progressStore?.jobs.first { $0.id == jobID }?.deletedAppStoreIDs.contains(appStoreID) == true
     }
 
     private func keep(
@@ -211,6 +236,8 @@ final class AppDetailRefreshModel {
     /// Nil when something did not work, because then the card with the problems says so.
     private func result(of jobID: UUID, services: AppServices) async -> RefreshJobResult? {
         guard let job = services.refreshProgressStore.jobs.first(where: { $0.id == jobID }) else { return nil }
+        // Nobody wants to hear about the apps that were just deleted.
+        guard job.deletedAppStoreIDs.isEmpty || !job.appStoreIDs.isEmpty else { return nil }
         if Task.isCancelled {
             guard services.refreshProgressStore.currentJob?.id == jobID, !job.steps.isEmpty else { return nil }
             return RefreshJobResult(stopped: job, updatedKeywordCount: await Self.updatedKeywordCount(of: job, services: services))

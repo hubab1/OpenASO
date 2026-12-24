@@ -43,6 +43,8 @@ struct RefreshJob: Identifiable, Equatable, Sendable {
     var failedAppStoreIDs: Set<Int64> = []
     /// Whether something failed that belongs to no app.
     var hasFailed = false
+    /// Apps that were deleted since it began. It leaves them out.
+    var deletedAppStoreIDs: Set<Int64> = []
 
     init(_ kind: Kind = .apps, steps: [Step] = [], of appStoreIDs: [Int64] = [], startedAt: Date = .now) {
         id = UUID()
@@ -55,7 +57,11 @@ struct RefreshJob: Identifiable, Equatable, Sendable {
     /// The apps in the order of their first step.
     var appStoreIDs: [Int64] {
         var seen = Set<Int64>()
-        return steps.map(\.appStoreID).filter { seen.insert($0).inserted }
+        return remainingSteps.map(\.appStoreID).filter { seen.insert($0).inserted }
+    }
+
+    private var remainingSteps: [Step] {
+        steps.filter { !deletedAppStoreIDs.contains($0.appStoreID) }
     }
 
     /// Whether it is about to find out what a card or sign says about an app.
@@ -65,15 +71,15 @@ struct RefreshJob: Identifiable, Equatable, Sendable {
 
     /// Whether nothing is left of it without this app.
     func coversOnly(_ appStoreID: Int64) -> Bool {
-        requestedAppStoreIDs.union(steps.map(\.appStoreID)) == [appStoreID]
+        requestedAppStoreIDs.union(steps.map(\.appStoreID)).subtracting(deletedAppStoreIDs) == [appStoreID]
     }
 
-    var keywordCount: Int { steps.reduce(0) { $0 + $1.keywordCount } }
+    var keywordCount: Int { remainingSteps.reduce(0) { $0 + $1.keywordCount } }
 
     /// The apps that still have something to do.
     var remainingAppCount: Int {
         if let daily { return max(1, (daily.plannedAppCount ?? 1) - daily.completedAppCount) }
-        return Set(steps.dropFirst(currentStep).map(\.appStoreID)).count
+        return Set(steps.dropFirst(currentStep).map(\.appStoreID)).subtracting(deletedAppStoreIDs).count
     }
 
     /// A few new keywords, for example.
@@ -112,8 +118,10 @@ extension RefreshJob {
             guard appCount > 1 else { return "Refreshing \(DisplayText.shortAppName(step.appName))" }
             // The ratings of all apps are looked up together.
             guard step.keywordCount > 0 else { return "Refreshing \(appCount.formatted()) Apps" }
-            let position = steps[...currentStep].count { $0.keywordCount > 0 }
-            return Self.title(position: position, of: appCount)
+            let position = steps[...currentStep].count {
+                $0.keywordCount > 0 && !deletedAppStoreIDs.contains($0.appStoreID)
+            }
+            return Self.title(position: max(1, position), of: appCount)
         }
     }
 

@@ -145,6 +145,34 @@ struct SidebarListTests {
         #expect(!list.outlineView(outlineView, shouldSelectItem: node))
     }
 
+    // MARK: - Scrolling
+
+    /// The app opens before the window has given the list its height.
+    @Test(arguments: [0.0, 9])
+    func theListStartsAtTheTopWhenTheOpenAppFits(firstHeight: Double) {
+        window.setContentSize(NSSize(width: 300, height: firstHeight))
+        show(tree(), openApp: 3)
+        #expect(outlineView.visibleRect.minY == 0)
+        window.setContentSize(NSSize(width: 300, height: outlineView.frame.height - 30))
+        window.layoutIfNeeded()
+        #expect(outlineView.visibleRect.minY == 0)
+    }
+
+    @Test
+    func theOpenAppComesIntoViewWhenTheListIsShort() throws {
+        window.setContentSize(.zero)
+        show(tree(), openApp: 4)
+        // The cards below the list appear a moment later.
+        for height in [170.0, 150] {
+            window.setContentSize(NSSize(width: 300, height: height))
+            window.layoutIfNeeded()
+        }
+        let row = outlineView.rect(ofRow: try #require(list.row(of: .app(4))))
+        #expect(outlineView.visibleRect.height > 0)
+        #expect(outlineView.visibleRect.minY <= row.minY)
+        #expect(outlineView.visibleRect.maxY >= row.maxY)
+    }
+
     // MARK: - Dragging
 
     /// Drags a row to the height of another one, where 0 is its upper edge and 1 its lower one.

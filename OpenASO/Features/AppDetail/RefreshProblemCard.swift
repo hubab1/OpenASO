@@ -75,8 +75,8 @@ struct RefreshProblemCard: Equatable {
         var messages: [String] = []
         for app in apps where !messages.contains(app.message) { messages.append(app.message) }
         return messages.map { message in
-            let names = apps.filter { $0.message == message }.map { DisplayText.shortAppName($0.name) }
-            return "\(LastRefresh.nameList(names)): \(message)"
+            let names = apps.filter { $0.message == message }.map(\.name)
+            return "\(LastRefresh.nameList(DisplayText.shortAppNames(names))): \(message)"
         }
     }
 

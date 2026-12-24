@@ -43,6 +43,8 @@ extension RootSidebarView {
         if wasOpen { navigation.replaceOpenApp(with: nextApp) }
         updateNavigation()
         services.appRefresh.stop(ofApp: id)
+        let information = services.appMetadataRefreshProgressStore
+        if information.batch?.request.appStoreID == id { information.cancel() }
 
         Task {
             do {

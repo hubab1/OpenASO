@@ -970,7 +970,7 @@ final class AppDetailRefreshService: Sendable {
         ratingOutcomes: [AppStorefrontRatingRefreshOutcome],
         reviewOutcomes: [AppStorefrontReviewRefreshOutcome]
     ) -> OpenASOError? {
-        let keywordError = keywordOutcomes.first(where: { $0.error != nil })?.error
+        let keywordError = keywordOutcomes.first(where: \.failed)?.error
         let ratingError = ratingOutcomes.first(where: { $0.error != nil })?.error
         let reviewError = reviewOutcomes.first(where: { $0.error != nil })?.error
 

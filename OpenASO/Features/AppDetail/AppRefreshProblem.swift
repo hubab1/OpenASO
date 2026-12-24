@@ -32,7 +32,7 @@ struct AppRefreshProblem: Equatable {
     /// - Parameter previous: What did not work until now. The refresh may cover only a part of it.
     init?(_ result: AppDetailRefreshResult, of request: AppDetailRefreshRequest, after previous: AppRefreshProblem?) {
         appName = request.app.name
-        let failedKeywords = result.keywordOutcomes.compactMap { outcome in
+        let failedKeywords = result.keywordOutcomes.filter(\.failed).compactMap { outcome in
             outcome.error.map { (outcome.trackIdentityKey, ErrorText($0)) }
         }
         let failedRatings = result.ratingOutcomes.compactMap { outcome in outcome.error.map { (outcome.storefront, $0) } }

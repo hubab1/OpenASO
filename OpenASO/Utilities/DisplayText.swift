@@ -17,6 +17,12 @@ enum DisplayText {
         return shortName.isEmpty ? name : shortName
     }
 
+    /// The short names of several apps. Two that would look the same keep their full names.
+    static func shortAppNames(_ names: [String]) -> [String] {
+        let counts = Dictionary(grouping: names, by: shortAppName).mapValues { Set($0).count }
+        return names.map { counts[shortAppName($0), default: 1] > 1 ? $0 : shortAppName($0) }
+    }
+
     /// A calendar day such as "17 Feb 2018".
     static func day(_ date: Date) -> String {
         date.formatted(date: .abbreviated, time: .omitted)

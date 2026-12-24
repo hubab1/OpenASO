@@ -73,13 +73,32 @@ struct AppDetailRefreshModelTests {
         #expect(services.refreshProgressStore.checkedAppID == 1)
 
         model.stop(ofApp: 1)
-        #expect(services.refreshProgressStore.jobs.filter(\.isStopping).map(\.appStoreIDs) == [[1]])
+        #expect(services.refreshProgressStore.jobs.filter(\.isStopping).map(\.deletedAppStoreIDs) == [[1]])
         #expect(!model.isStopping)
 
         // The other app is checked as if nothing happened. Its error shows that it was.
         await network.resume()
         try await eventually { !model.isBusy(services) }
         #expect(model.problems.keys.map(\.self) == [2])
+        #expect(services.refreshProgressStore.result == nil)
+    }
+
+    @Test
+    func aRefreshOfAllAppsGoesOnWithoutADeletedApp() async throws {
+        try await addApps([1, 2, 3])
+        model.start(.allApps, appStoreID: 1, workspace: .keywords, services: services)
+        await network.waitUntilUsed()
+
+        // The app that is refreshed at the moment, and one that waits.
+        model.stop(ofApp: 1)
+        model.stop(ofApp: 3)
+        #expect(services.refreshProgressStore.currentJob?.appStoreIDs == [2])
+        #expect(services.refreshProgressStore.currentJob?.isStopping == false)
+
+        await network.resume()
+        try await eventually { !model.isBusy(services) }
+        #expect(model.problems.keys.map(\.self) == [2])
+        #expect(model.checkingKeywordIDs.isEmpty)
     }
 
     @Test

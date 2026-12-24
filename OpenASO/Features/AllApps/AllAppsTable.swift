@@ -30,7 +30,7 @@ enum AllAppsColumn: String, CaseIterable {
         switch self {
         case .app: column(min: 120, ideal: 130, max: 360)
         case .keyword: column(min: 120, ideal: 130, max: 420)
-        case .country: column(min: 96, ideal: 116, max: 180)
+        case .country: column(min: 126, ideal: 126, max: 180)
         case .rank: column(min: 64, ideal: 68, max: 104, help: KeywordRankText.columnHelp)
         case .change:
             column(min: 84, ideal: 88, max: 120, help: "Lost keywords come first, then the biggest moves")

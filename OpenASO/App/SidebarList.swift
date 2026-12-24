@@ -69,6 +69,8 @@ final class SidebarListCoordinator: NSObject {
     private var openCount: Int?
     /// When the list appeared or an app opened.
     private var lastOpening = Date.distantPast
+    /// Whether the open app comes into view as soon as the list is high enough for a row.
+    private var scrollsLater = false
     private var draggedItem: SidebarItem?
     private var isUpdating = false
 
@@ -165,11 +167,15 @@ final class SidebarListCoordinator: NSObject {
     private func listDidResize() {
         // Otherwise the rows stay narrow on macOS 15.
         outlineView.sizeLastColumnToFit()
-        if lastOpening.timeIntervalSinceNow > -3 { scroll(to: openItem) }
+        if scrollsLater || lastOpening.timeIntervalSinceNow > -3 { scroll(to: openItem) }
     }
 
     private func scroll(to item: SidebarItem?) {
         guard let row = item.flatMap(row(of:)) else { return }
+        // While the window opens, the list has almost no height. It would start further down than it has to.
+        let height = outlineView.enclosingScrollView?.contentView.bounds.height ?? 0
+        scrollsLater = height < outlineView.rect(ofRow: row).height
+        guard !scrollsLater else { return }
         // The first row comes into view with the title above it.
         if row == 1 { outlineView.scrollRowToVisible(0) }
         outlineView.scrollRowToVisible(row)

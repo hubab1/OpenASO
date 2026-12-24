@@ -138,7 +138,7 @@ private struct RefreshCommands: View {
         Divider()
 
         Button("Stop") {
-            if let stopPage { stopPage() } else { window?.refresh.stop() }
+            if let stopPage { stopPage() } else { stopCards() }
         }
         .keyboardShortcut(".")
         .disabled(stopPage == nil && !canStop)
@@ -152,10 +152,21 @@ private struct RefreshCommands: View {
         page.flatMap { $0.isRunning ? $0.stop : nil }
     }
 
-    /// The cards in the sidebar can stop the same refreshes.
+    /// Whether a card in the sidebar has something to stop.
     private var canStop: Bool {
         guard let window else { return false }
-        return window.services.refreshProgressStore.hasJobs && !window.refresh.isStopping
+        let services = window.services
+        let downloads = services.screenshotDownloadProgressStore
+        return services.refreshProgressStore.hasJobs && !window.refresh.isStopping
+            || [.preparing, .refreshing].contains(services.appMetadataRefreshProgressStore.status)
+            || downloads.isDownloading && !downloads.isStopping
+    }
+
+    private func stopCards() {
+        guard let window else { return }
+        window.refresh.stop()
+        window.services.appMetadataRefreshProgressStore.cancel()
+        window.services.screenshotDownloadProgressStore.stop()
     }
 
     private var canRefreshPage: Bool {

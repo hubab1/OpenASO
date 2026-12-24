@@ -38,7 +38,7 @@ struct RootSidebarView: View {
             SidebarAllAppsRow()
             appList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            SidebarFooter(trackedApps: trackedApps) {
+            SidebarFooter(trackedApps: shownApps) {
                 isPresentingAddApp = true
             } openMCPServer: {
                 isPresentingMCPServer = true

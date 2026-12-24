@@ -44,7 +44,7 @@ struct KeywordFigureGroups: View {
 }
 
 /// Numbers with a common title. VoiceOver reads the title when it enters the group.
-private struct KeywordFigureGroup<Content: View>: View {
+struct KeywordFigureGroup<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
@@ -77,18 +77,9 @@ private struct KeywordFigureButton: View {
         ) {
             options.keywordState.toggle(figure.subject)
         } number: {
-            HStack(spacing: 1) {
-                if let systemImage = figure.subject.systemImage {
-                    Image(systemName: systemImage)
-                        .font(.callout.weight(.semibold))
-                }
-                ZStack(alignment: .leading) {
-                    // The width stays when a filter makes the number smaller.
-                    Text(figure.total.formatted()).hidden()
-                    Text(figure.count.formatted())
-                }
-            }
-            .foregroundStyle(figure.count == 0 ? AnyShapeStyle(.caption) : figure.subject.style)
+            KeywordChangeNumber(
+                change: figure.subject.change, count: figure.count, total: figure.total
+            )
         } label: {
             Text(figure.subject.label)
         }
@@ -99,6 +90,46 @@ private struct KeywordFigureButton: View {
         guard figure.subject.isUnknownChange else { return "Show Only These Keywords" }
         return "They were checked only once in this time, or their ranks come from different lists. "
             + "Click to show only these keywords."
+    }
+}
+
+/// How many keywords did something, with an arrow and a colour for what they did.
+struct KeywordChangeNumber: View {
+    /// Nil for numbers without a direction.
+    let change: KeywordChange?
+    let count: Int
+    /// The number without any filter. It decides how much room there is.
+    let total: Int
+
+    var body: some View {
+        HStack(spacing: 1) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.callout.weight(.semibold))
+            }
+            ZStack(alignment: .leading) {
+                // The width stays when a filter makes the number smaller.
+                Text(total.formatted()).hidden()
+                Text(count.formatted())
+            }
+        }
+        .foregroundStyle(count == 0 ? AnyShapeStyle(.caption) : style)
+    }
+
+    private var systemImage: String? {
+        switch change {
+        case .up: "arrow.up"
+        case .down: "arrow.down"
+        default: nil
+        }
+    }
+
+    private var style: AnyShapeStyle {
+        switch change {
+        case .up, .new: AnyShapeStyle(.positive)
+        case .down, .droppedOut: AnyShapeStyle(.negative)
+        case .same, .unknown, nil: AnyShapeStyle(.primary)
+        }
     }
 }
 
@@ -128,7 +159,7 @@ private struct KeywordMedianButton: View {
 }
 
 /// A number with a word below it. A click lists what it counts.
-private struct KeywordFigureLabelButton<Number: View, Label: View>: View {
+struct KeywordFigureLabelButton<Number: View, Label: View>: View {
     /// There is nothing to list.
     let isEmpty: Bool
     let isActive: Bool
@@ -200,22 +231,6 @@ private extension KeywordFigures.Subject {
     }
 
     var isUnknownChange: Bool { change == .unknown }
-
-    var systemImage: String? {
-        switch change {
-        case .up: "arrow.up"
-        case .down: "arrow.down"
-        default: nil
-        }
-    }
-
-    var style: AnyShapeStyle {
-        switch change {
-        case .up, .new: AnyShapeStyle(.positive)
-        case .down, .droppedOut: AnyShapeStyle(.negative)
-        case .same, .unknown, nil: AnyShapeStyle(.primary)
-        }
-    }
 }
 
 private extension KeywordFigures.Median {

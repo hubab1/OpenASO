@@ -117,7 +117,7 @@ struct FailedAppRefresh: Codable, Hashable, Sendable {
     }
 }
 
-private extension KeywordBackgroundRefreshOutcome {
+extension KeywordBackgroundRefreshOutcome {
     /// A keyword that was deleted in the meantime is no failure.
     var failed: Bool { error != nil && error != .appNotFound }
 }

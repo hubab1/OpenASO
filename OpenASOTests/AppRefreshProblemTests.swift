@@ -26,6 +26,12 @@ struct AppRefreshProblemTests {
     }
 
     @Test
+    func aKeywordThatWasDeletedMeanwhileIsNoProblem() {
+        let request = makeRequest(["a", "b"], ratings: true)
+        #expect(AppRefreshProblem(makeResult(["a": .appNotFound, "b": nil]), of: request, after: nil) == nil)
+    }
+
+    @Test
     func eachPageHasItsOwnReason() throws {
         let result = makeResult(["a": nil], ratings: .networkUnavailable)
         let problem = try #require(AppRefreshProblem(result, of: makeRequest(["a"], ratings: true), after: nil))
@@ -79,7 +85,7 @@ struct AppRefreshProblemTests {
             keywordOutcomes: keywords.map { KeywordBackgroundRefreshOutcome(trackIdentityKey: $0.key, error: $0.value) },
             ratingOutcomes: [AppStorefrontRatingRefreshOutcome(storefront: "us", result: nil, error: ratings)],
             reviewOutcomes: [],
-            firstError: keywords.values.lazy.compactMap { $0 }.first ?? ratings
+            firstError: keywords.values.lazy.compactMap { $0 }.first { $0 != .appNotFound } ?? ratings
         )
     }
 }

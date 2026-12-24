@@ -5,10 +5,20 @@ import SwiftUI
 struct SidebarInformationCard: View {
     @Environment(AppServices.self) private var services
 
+    let trackedApps: [TrackedApp]
+
     var body: some View {
-        if let appStoreID = services.appMetadataRefreshProgressStore.batch?.request.appStoreID {
-            NamedInformationCard(appStoreID: appStoreID, store: services.appMetadataRefreshProgressStore)
+        if let batch = services.appMetadataRefreshProgressStore.batch, !isOfDeletedApp(batch) {
+            NamedInformationCard(
+                appStoreID: batch.request.appStoreID, store: services.appMetadataRefreshProgressStore
+            )
         }
+    }
+
+    /// Competitors were never in the list.
+    private func isOfDeletedApp(_ batch: AppMetadataRefreshProgressStore.Batch) -> Bool {
+        batch.presentationScope == .trackedApp
+            && !trackedApps.contains { $0.appStoreID == batch.request.appStoreID }
     }
 }
 

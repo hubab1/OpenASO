@@ -115,12 +115,7 @@ struct AppIconImageView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .task(id: LoadID(request: request, isMissing: image == nil && loaded == nil)) {
-            if image == nil, let cachedImage {
-                // Another view loaded the icon after this one was drawn.
-                self.loaded = (request, cachedImage)
-            } else {
-                await loadImage()
-            }
+            await loadImage(isMissing: image == nil)
         }
     }
 
@@ -152,9 +147,15 @@ struct AppIconImageView: View {
         }
     }
 
-    private func loadImage() async {
+    /// - Parameter isMissing: Whether the view was drawn without the icon.
+    private func loadImage(isMissing: Bool) async {
         let request = request
-        guard cachedImage == nil, loaded?.request != request else { return }
+        guard loaded?.request != request else { return }
+        if let cachedImage {
+            // Another view loaded it since then, and nothing else would draw this one again.
+            if isMissing { loaded = (request, cachedImage) }
+            return
+        }
         let image: CGImage?
         do {
             image = try await appIconStore.image(

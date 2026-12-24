@@ -6,9 +6,9 @@ struct SidebarAllAppsRow: View {
     @Environment(MainNavigation.self) private var navigation
 
     var body: some View {
-        if services.keywordWorkspaces.hasSeveralAppsWithKeywords {
-            let isOpen = navigation.page == .allApps
+        let isOpen = navigation.page == .allApps
 
+        if isOpen || services.keywordWorkspaces.hasSeveralAppsWithKeywords {
             Button {
                 navigation.open(.allApps)
             } label: {
@@ -17,7 +17,8 @@ struct SidebarAllAppsRow: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(isOpen ? .isSelected : [])
             .help("What Moved in All Your Apps")
-            .padding(.horizontal, 16)
+            // As wide as the rows of the list below.
+            .padding(.horizontal, 10)
             .padding(.top, 8)
         }
     }

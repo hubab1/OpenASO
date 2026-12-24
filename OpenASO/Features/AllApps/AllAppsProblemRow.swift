@@ -3,31 +3,24 @@ import SwiftUI
 /// What the last refresh could not do, or that the page could not be read again.
 struct AllAppsProblemRow: View {
     @Environment(AppServices.self) private var services
+    @Environment(MainNavigation.self) private var navigation
     @Environment(AppDetailRefreshModel.self) private var refresh
 
     /// Set while older content stays on screen.
     let loadError: ErrorText?
     let load: () -> Void
 
-    private var failedApps: [(appStoreID: Int64, reason: ErrorText)] {
-        refresh.problems
-            // A deleted app has nothing to refresh any more.
-            .filter { services.keywordWorkspaces.keywordCounts[$0.key] != nil }
-            .compactMap { appStoreID, problem in problem.reason(on: .keywords).map { (appStoreID, $0) } }
-            .sorted { $0.0 < $1.0 }
-    }
-
     var body: some View {
         Group {
             if let loadError {
                 MessageRow(error: loadError, action: .tryAgain(load))
-            } else if !refresh.isRefreshing, let error = Self.message(for: failedApps.map(\.reason)) {
-                MessageRow(error: error, action: .tryAgain {
-                    refresh.tryAgain(failedApps.map(\.appStoreID), services: services)
+            } else if !navigation.showsSidebar, !refresh.isRefreshing, let card = problemCard {
+                // The card in the sidebar says the same while the sidebar is open.
+                MessageRow(error: Self.message(for: card), action: .tryAgain {
+                    refresh.tryAgain(card.appStoreIDs, services: services)
                 }, close: {
-                    failedApps.forEach { refresh.closeProblem(ofApp: $0.appStoreID, on: .keywords) }
+                    card.appStoreIDs.forEach(refresh.closeProblem)
                 })
-                // The card in the sidebar does that.
                 .environment(\.announcesFailures, false)
             }
         }
@@ -35,10 +28,17 @@ struct AllAppsProblemRow: View {
         .padding(.vertical, 10)
     }
 
-    /// "3 apps could not be refreshed. The App Store could not be reached."
-    static func message(for reasons: [ErrorText]) -> ErrorText? {
-        guard let reason = reasons.first else { return nil }
-        let apps = DisplayText.count(reasons.count, "app")
-        return ErrorText("\(apps) could not be refreshed. \(reason.message)", details: reason.details)
+    private var problemCard: RefreshProblemCard? {
+        RefreshProblemCard(
+            // A deleted app has nothing to refresh any more.
+            problems: refresh.problems.filter { services.keywordWorkspaces.keywordCounts[$0.key] != nil },
+            lastRun: refresh.problemStore.lastRun
+        )
+    }
+
+    /// The words of the card in one line: "10 apps updated, 2 failed. Otter and Fireflies: Apple is limiting requests."
+    static func message(for card: RefreshProblemCard) -> ErrorText {
+        let title = card.text.map { "\(card.title): \($0.prefix(1).lowercased())\($0.dropFirst())" } ?? card.title
+        return ErrorText(([title] + card.reasons).joinedSentences, details: card.details)
     }
 }

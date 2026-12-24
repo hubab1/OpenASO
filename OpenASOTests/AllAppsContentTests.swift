@@ -125,14 +125,19 @@ struct AllAppsContentTests {
 /// Filters, numbers and order of the page.
 @MainActor
 struct AllAppsPageTests {
-    @Test func refreshProblemsOfAllAppsAreOneMessage() {
-        let offline = ErrorText("The App Store could not be reached.", details: "Timeout")
+    @Test func refreshProblemsOfAllAppsAreOneMessage() throws {
+        let offline = OpenASOError.offline
+        let reason = ErrorText(offline).message
+        let one = try #require(RefreshProblemCard(problems: [1: AppRefreshProblem(offline, appName: "Otter - Notes")]))
+        let two = try #require(RefreshProblemCard(problems: [
+            1: AppRefreshProblem(offline, appName: "Otter - Notes"),
+            2: AppRefreshProblem(offline, appName: "Otter - Voice")
+        ]))
 
-        #expect(AllAppsProblemRow.message(for: []) == nil)
-        #expect(AllAppsProblemRow.message(for: [offline])?.message
-            == "1 app could not be refreshed. The App Store could not be reached.")
-        #expect(AllAppsProblemRow.message(for: [offline, offline])
-            == ErrorText("2 apps could not be refreshed. The App Store could not be reached.", details: "Timeout"))
+        #expect(AllAppsProblemRow.message(for: one).message == "Otter: could not be updated. \(reason)")
+        // Names that would look the same are not shortened.
+        #expect(AllAppsProblemRow.message(for: two).message
+            == "2 apps could not be updated. Otter - Notes and Otter - Voice: \(reason)")
     }
 
     @Test func lostKeywordsComeFirstThenTheBiggestMoves() {

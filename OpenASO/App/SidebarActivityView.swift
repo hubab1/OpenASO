@@ -12,7 +12,7 @@ struct SidebarActivityView: View {
     var body: some View {
         SidebarRefreshCard()
         SidebarRefreshProblemCards(trackedApps: trackedApps)
-        SidebarInformationCard()
+        SidebarInformationCard(trackedApps: trackedApps)
         ScreenshotDownloadStatusView(progressStore: services.screenshotDownloadProgressStore, placement: .sidebar)
     }
 }
