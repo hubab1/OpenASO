@@ -124,13 +124,52 @@ struct CloseButton: View {
 /// Closes a sheet without its changes. Escape does the same.
 struct CancelButton: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var question: DiscardQuestion?
+    @State private var isAsking = false
 
-    /// Takes the place of closing the sheet, for example to ask first.
-    var action: (() -> Void)?
+    private let makeQuestion: () -> DiscardQuestion?
+
+    /// - Parameter question: Asked first if there is one. It has to read the typed text itself, because Escape can
+    ///   run an older copy of this button. The sheet needs `interactiveDismissDisabled()` as well.
+    init(question: @escaping () -> DiscardQuestion? = { nil }) {
+        makeQuestion = question
+    }
 
     var body: some View {
-        Button("Cancel", role: .cancel) { action?() ?? dismiss() }
-            .keyboardShortcut(.cancelAction)
+        Button("Cancel", role: .cancel) {
+            question = makeQuestion()
+            if question == nil { dismiss() } else { isAsking = true }
+        }
+        .keyboardShortcut(.cancelAction)
+        .confirmationDialog(question?.title ?? "", isPresented: $isAsking, presenting: question) { question in
+            Button(question.discardTitle, role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        } message: { question in
+            Text(question.message)
+        }
+    }
+}
+
+/// Asked before somebody loses what they typed.
+struct DiscardQuestion {
+    var title = "Discard your changes?"
+    var discardTitle = "Discard Changes"
+    let message: String
+
+    /// Nil when there are so few that they are quickly typed again.
+    static func keywords(_ count: Int) -> Self? {
+        guard count > 3 else { return nil }
+        return Self(
+            title: "Discard these keywords?", discardTitle: "Discard Keywords",
+            message: "The \(DisplayText.count(count, "keyword")) you typed won't be added."
+        )
+    }
+
+    /// Nil while the notes are the saved ones.
+    static func notes(_ notes: String, saved: String) -> Self? {
+        let saved = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard notes.trimmingCharacters(in: .whitespacesAndNewlines) != saved else { return nil }
+        return Self(message: saved.isEmpty ? "The text you wrote will be lost." : "What you saved before stays as it is.")
     }
 }
 

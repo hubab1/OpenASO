@@ -42,7 +42,7 @@ struct KeywordResearchEditKeywordSheet: View {
             message
 
             SheetFooter {
-                CancelButton()
+                CancelButton { .notes(draft.notes, saved: keyword.notes) }
                 KeywordResearchSaveButton(title: "Save", save: save)
                     .disabled(!canSave)
             }
@@ -50,7 +50,7 @@ struct KeywordResearchEditKeywordSheet: View {
         .padding(20)
         .frame(width: 440)
         .disabled(isSaving)
-        .interactiveDismissDisabled(isSaving)
+        .interactiveDismissDisabled()
     }
 
     @ViewBuilder

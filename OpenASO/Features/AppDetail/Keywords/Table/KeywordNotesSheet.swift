@@ -34,7 +34,7 @@ struct KeywordNotesSheet: View {
             }
 
             SheetFooter {
-                CancelButton()
+                CancelButton { .notes(notes, saved: row.track.notes) }
                 Button("Save", action: submit)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
@@ -49,7 +49,7 @@ struct KeywordNotesSheet: View {
         }
         .padding(20)
         .frame(width: 540)
-        .interactiveDismissDisabled(isSaving)
+        .interactiveDismissDisabled()
         .onAppear { isEditing = true }
     }
 

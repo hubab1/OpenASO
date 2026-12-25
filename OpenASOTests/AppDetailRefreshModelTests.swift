@@ -209,11 +209,11 @@ struct AppDetailRefreshModelTests {
         try await addApps([1])
         let sheet = try await makeSheet(app: 1, keywords: ["a", "b", "c", "d"])
         #expect(sheet.plan.keywords.count == 4)
-        #expect(!sheet.asksBeforeClosing)
+        #expect(sheet.discardQuestion == nil)
         sheet.text += "\ne"
-        #expect(sheet.asksBeforeClosing)
+        #expect(sheet.discardQuestion?.message == "The 5 keywords you typed won't be added.")
         sheet.text = "a, b, c"
-        #expect(!sheet.asksBeforeClosing)
+        #expect(sheet.discardQuestion == nil)
     }
 
     @Test

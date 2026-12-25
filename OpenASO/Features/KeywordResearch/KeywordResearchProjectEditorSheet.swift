@@ -122,7 +122,7 @@ struct KeywordResearchProjectEditorSheet: View {
             }
 
             SheetFooter {
-                CancelButton()
+                CancelButton { .notes(draft.notes, saved: context.initialDraft.notes) }
                 KeywordResearchSaveButton(title: context.project == nil ? "Create Project" : "Save", save: submit)
             }
             .disabled(isSaving)
@@ -134,7 +134,7 @@ struct KeywordResearchProjectEditorSheet: View {
             refreshesDaily = services.keywordResearchProjectSettings.dailyRefreshProjectIDs.contains(context.id)
             focusedField = .name
         }
-        .interactiveDismissDisabled(isSaving)
+        .interactiveDismissDisabled()
     }
 
     private func submit() {
