@@ -139,6 +139,22 @@ struct DisplayTextTests {
     }
 }
 
+struct DiscardQuestionTests {
+    @Test
+    func onlyNewNotesNeedAQuestion() {
+        #expect(DiscardQuestion.notes("Tested in May\n", saved: "Tested in May ") == nil)
+        #expect(DiscardQuestion.notes("  ", saved: "") == nil)
+        #expect(DiscardQuestion.notes("Tested in May", saved: "")?.message == "The text you wrote will be lost.")
+        #expect(DiscardQuestion.notes("", saved: "Tested in May")?.message == "What you saved before stays as it is.")
+    }
+
+    @Test
+    func aFewKeywordsNeedNoQuestion() {
+        #expect(DiscardQuestion.keywords(3) == nil)
+        #expect(DiscardQuestion.keywords(4)?.message == "The 4 keywords you typed won't be added.")
+    }
+}
+
 @MainActor
 struct UndoOfferTests {
     @Test
@@ -204,6 +220,21 @@ struct UndoOfferTests {
         #expect(restored == 1)
         #expect(offer.message == nil)
         #expect(!undoManager.canUndo)
+    }
+
+    @Test
+    func theUndoCommandWorksWhenTheViewThatOfferedItIsGone() async throws {
+        let undoManager = UndoManager()
+        var offer: UndoOffer? = UndoOffer()
+        weak let remains = offer
+        var restored = 0
+        offer?.show("App deleted", undoManager: undoManager) { restored += 1 }
+        offer = nil
+
+        undoManager.undo()
+
+        #expect(restored == 1)
+        try await eventually { remains == nil }
     }
 
     @Test

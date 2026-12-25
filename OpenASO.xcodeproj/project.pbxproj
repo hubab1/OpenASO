@@ -283,7 +283,6 @@
 		BEEF00000000000000000016 /* TrackedKeywordRankedResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEEF00000000000000000015 /* TrackedKeywordRankedResult.swift */; };
 		BEEF00000000000000000018 /* AppStorefrontMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEEF00000000000000000017 /* AppStorefrontMetadata.swift */; };
 		BEEF0000000000000000001A /* AppStoreScreenshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEEF00000000000000000019 /* AppStoreScreenshot.swift */; };
-		C0DEC0DE0000000000000002 /* CustomSegmentedPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000001 /* CustomSegmentedPicker.swift */; };
 		C0DEC0DE0000000000000004 /* PinIconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000003 /* PinIconButton.swift */; };
 		C0DEC0DE0000000000000006 /* IconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000005 /* IconButton.swift */; };
 		C0DEC0DE0000000000000008 /* Tooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000007 /* Tooltip.swift */; };
@@ -797,6 +796,8 @@
 		D6BE574296D6847EC0C1C4D9 /* AppAdderRankingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */; };
 		CB49A2D5715BA48093E33384 /* AppWithoutSubtitleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */; };
 		C6064D5C062FF34201769342 /* MenuBarShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8C57C27C2FB46420ACEBE96 /* MenuBarShortcuts.swift */; };
+		655BF4743C01B555E4F614EC /* TextBoxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E833A6C02767E3BCDCDD568 /* TextBoxTests.swift */; };
+		F6824E9912B8ACABE70642F3 /* AppRatingsLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A542E1DB1ADF729782BB3910 /* AppRatingsLayoutTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1046,7 +1047,6 @@
 		BEEF00000000000000000015 /* TrackedKeywordRankedResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackedKeywordRankedResult.swift; sourceTree = "<group>"; };
 		BEEF00000000000000000017 /* AppStorefrontMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStorefrontMetadata.swift; sourceTree = "<group>"; };
 		BEEF00000000000000000019 /* AppStoreScreenshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreScreenshot.swift; sourceTree = "<group>"; };
-		C0DEC0DE0000000000000001 /* CustomSegmentedPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomSegmentedPicker.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000003 /* PinIconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinIconButton.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000005 /* IconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconButton.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000007 /* Tooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tooltip.swift; sourceTree = "<group>"; };
@@ -1512,6 +1512,8 @@
 		9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAdderRankingTests.swift; sourceTree = "<group>"; };
 		B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWithoutSubtitleTests.swift; sourceTree = "<group>"; };
 		C8C57C27C2FB46420ACEBE96 /* MenuBarShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarShortcuts.swift; sourceTree = "<group>"; };
+		7E833A6C02767E3BCDCDD568 /* TextBoxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextBoxTests.swift; sourceTree = "<group>"; };
+		A542E1DB1ADF729782BB3910 /* AppRatingsLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRatingsLayoutTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1566,6 +1568,7 @@
 				7D57E989FC8480B314A6EA60 /* AppleAdsWorkspaceModelTests.swift */,
 				4103D4A1FF62C59AA9FFDAAD /* AppPricesModelTests.swift */,
 				18C232CF628821EB7A2A4235 /* AppPurchasesTests.swift */,
+				A542E1DB1ADF729782BB3910 /* AppRatingsLayoutTests.swift */,
 				E03EB1C603E7B4E1C7F304EE /* AppRefreshProblemTests.swift */,
 				6D2600552AFA82315FA10B1A /* AppStoreFirstAppsTests.swift */,
 				08ECE69A5051EE6116C3DC61 /* AppleAdsWebAccessTests.swift */,
@@ -1711,6 +1714,7 @@
 				D34J00000000000000000012 /* KeywordResearchProjectCopyServiceTests.swift */,
 				D34K00000000000000000013 /* KeywordResearchProjectCopyModelTests.swift */,
 				F19C14A9114D40EACD16B9DF /* StoreUserTests.swift */,
+				7E833A6C02767E3BCDCDD568 /* TextBoxTests.swift */,
 				D09D00000000000000000007 /* TrackedKeywordRefreshStatusTests.swift */,
 				D20B00000000000000000015 /* EstimatedKeywordDifficultyStoreTests.swift */,
 				D02000000000000000000004 /* v0.3.2-v1 */,
@@ -2096,7 +2100,6 @@
 				D944840B07B9455A91BA6A59 /* DatabaseFollower.swift */,
 				D2A2F7E26A0AE69B81C05E47 /* FlowLayout.swift */,
 				12814F497C014482B6096F2B /* HistoryChartAxes.swift */,
-				C0DEC0DE0000000000000001 /* CustomSegmentedPicker.swift */,
 				51923C26EB7F1C6C8C7C9A3C /* DelayedProgressView.swift */,
 				02CAE0E835241013015AD466 /* DevicePicker.swift */,
 				0DC9EC0C5F4313A9A4DEF5E0 /* FormField.swift */,
@@ -3064,7 +3067,6 @@
 				51D3EE4AF0404448B0DA04FA /* KeywordWorkspacePage.swift in Sources */,
 				BFFB10BD50BB4B35AA1173C9 /* KeywordCSVExport.swift in Sources */,
 				B70000000000000000000002 /* KeywordWorkspaceProjection.swift in Sources */,
-				C0DEC0DE0000000000000002 /* CustomSegmentedPicker.swift in Sources */,
 				C0DEC0DE0000000000000008 /* Tooltip.swift in Sources */,
 				FEAE526BDAAC6C7B67A731ED /* OpenASOApp.swift in Sources */,
 				DA7A00000000000000000002 /* PersistentStoreRecoveryView.swift in Sources */,
@@ -3133,6 +3135,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F6824E9912B8ACABE70642F3 /* AppRatingsLayoutTests.swift in Sources */,
+				655BF4743C01B555E4F614EC /* TextBoxTests.swift in Sources */,
 				CB49A2D5715BA48093E33384 /* AppWithoutSubtitleTests.swift in Sources */,
 				D6BE574296D6847EC0C1C4D9 /* AppAdderRankingTests.swift in Sources */,
 				F8F648CA28F74B89148BDA7B /* KeyAnswerTests.swift in Sources */,
@@ -3465,7 +3469,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 85BF4D5D6B;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -3484,7 +3488,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.4.6;
+				MARKETING_VERSION = 0.4.7;
 				POSTHOG_HOST = "";
 				POSTHOG_PROJECT_TOKEN = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.thirdtech.openaso.dev;
@@ -3694,7 +3698,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 85BF4D5D6B;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -3714,7 +3718,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.4.6;
+				MARKETING_VERSION = 0.4.7;
 				POSTHOG_HOST = "";
 				POSTHOG_PROJECT_TOKEN = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.thirdtech.openaso;

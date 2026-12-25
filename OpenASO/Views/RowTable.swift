@@ -23,7 +23,7 @@ struct RowTableColumn<Row> {
     /// - Parameters:
     ///   - symbol: The SF Symbol of a column that is too narrow for its title.
     ///   - alignment: Of the title and the cells.
-    ///   - help: The tooltip of the title.
+    ///   - help: The tooltip of the title. A column without a title needs one, because VoiceOver reads it.
     ///   - fillsWidth: Whether the column takes the width that the others leave, within its limits.
     init(
         _ title: String,
@@ -52,6 +52,14 @@ extension EnvironmentValues {
     /// Whether another page covers this one. Tables hide then, so that they do
     /// not get keyboard events.
     @Entry var isCovered = false
+}
+
+extension View {
+    /// For what another view covers. `accessibilityHidden(false)` would bring back the symbols in it that hide
+    /// themselves, and VoiceOver would read them out.
+    func hiddenFromVoiceOver(_ isHidden: Bool) -> some View {
+        accessibilityHidden(true, isEnabled: isHidden)
+    }
 }
 
 indirect enum RowTableMenuItem {
@@ -91,6 +99,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     fileprivate var space: (([Row]) -> Void)?
     fileprivate var copiedText: (([Row]) -> String)?
     fileprivate var headerMenu: (() -> [RowTableMenuItem])?
+    fileprivate var name: String?
     fileprivate var rowLabel: ((Row) -> String)?
     fileprivate var scrollTarget: Row.ID?
     fileprivate var takesFocus = false
@@ -163,6 +172,13 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         return table
     }
 
+    /// What VoiceOver calls the table.
+    func named(_ name: String) -> Self {
+        var table = self
+        table.name = name
+        return table
+    }
+
     /// What VoiceOver calls the cells of a row that have no name themselves.
     func rowLabel(_ label: @escaping (Row) -> String) -> Self {
         var table = self
@@ -217,13 +233,20 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        let isCovered = context.environment.isCovered
-        if scrollView.isHidden, !isCovered { context.coordinator.comesBack() }
-        // A hidden table must not lose rows: AppKit then asks the page around it
-        // for its VoiceOver elements, and the page waits for this update forever.
-        if !isCovered { scrollView.isHidden = false }
-        context.coordinator.update(to: self)
-        if isCovered { scrollView.isHidden = true }
+        let coordinator = context.coordinator
+        coordinator.isCovered = context.environment.isCovered
+        if !coordinator.isCovered {
+            if scrollView.isHidden { coordinator.comesBack() }
+            // A hidden table must not lose rows: AppKit then asks the page around it
+            // for its VoiceOver elements, and the page waits for this update forever.
+            scrollView.isHidden = false
+        }
+        coordinator.update(to: self)
+        if coordinator.isCovered, !scrollView.isHidden {
+            // Not in this update: when the table has the keyboard focus, AppKit asks
+            // the page for the next view that takes it, with the same endless wait.
+            Task { coordinator.hideIfCovered() }
+        }
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
@@ -252,6 +275,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         private var filledWidth: CGFloat?
         private var needsFocus: Bool
         private var isUpdating = false
+        fileprivate(set) var isCovered = false
 
         private var content: RowTable { source.content }
 
@@ -269,6 +293,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             tableView.allowsColumnReordering = false
             tableView.allowsMultipleSelection = !content.selectsOneRow
             tableView.selectionHighlightStyle = content.selection == nil ? .none : .regular
+            tableView.setAccessibilityLabel(content.name)
             if content.menu != nil { tableView.menu = makeMenu() }
             if content.headerMenu != nil { tableView.headerView?.menu = makeMenu() }
             tableView.target = self
@@ -340,6 +365,16 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             finishLayout()
         }
 
+        /// The keyboard focus goes to the window, because macOS 15 gives it to the next control and the table would not
+        /// get it back.
+        func hideIfCovered() {
+            guard isCovered, let scrollView = tableView.enclosingScrollView else { return }
+            if let window = tableView.window, (window.firstResponder as? NSView)?.isDescendant(of: scrollView) == true {
+                window.makeFirstResponder(nil)
+            }
+            scrollView.isHidden = true
+        }
+
         /// When the page that covered the table is gone. Somebody who goes through the pages with the keyboard keeps the
         /// focus where it is.
         func comesBack() {
@@ -357,7 +392,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         /// Does not take the focus from a field in which a person types already. Any other control only has it because
         /// the system gives it to the first one of a window.
         private func takeFocus() {
-            guard needsFocus, let window = tableView.window else { return }
+            guard needsFocus, !isCovered, let window = tableView.window else { return }
             needsFocus = false
             if !(window.firstResponder is NSText) { window.makeFirstResponder(tableView) }
         }
@@ -543,9 +578,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             let indexes = selectedIDs.isEmpty
                 ? IndexSet()
                 : IndexSet(content.rows.indices.filter { selectedIDs.contains(content.rows[$0].id) })
-            if tableView.selectedRowIndexes != indexes {
-                tableView.selectRowIndexes(indexes, byExtendingSelection: false)
-            }
+            tableView.selectDuringUpdate(indexes)
         }
 
         /// `chooseClickedRow` decides about a click on a choice.
@@ -929,6 +962,26 @@ private final class RowTableView: NSTableView {
         case #selector(delete(_:)): commands?(.delete) != nil
         default: super.validateUserInterfaceItem(item)
         }
+    }
+}
+
+extension NSTableView {
+    /// Selects these rows while SwiftUI updates the page around the table.
+    ///
+    /// When a control in another row has the keyboard focus, AppKit looks for one in the newly selected row. On macOS 15
+    /// SwiftUI never answers that during an update, so the table takes the focus before.
+    func selectDuringUpdate(_ rows: IndexSet) {
+        guard selectedRowIndexes != rows else { return }
+        takeFocusFromRows(except: rows)
+        selectRowIndexes(rows, byExtendingSelection: false)
+    }
+
+    /// Gives the table the keyboard focus that a control in one of its rows has.
+    func takeFocusFromRows(except keptRows: IndexSet = []) {
+        guard let window, let control = window.firstResponder as? NSView, control !== self, control.isDescendant(of: self),
+              !keptRows.contains(row(for: control))
+        else { return }
+        window.makeFirstResponder(self)
     }
 }
 

@@ -10,7 +10,6 @@ struct ReviewReplySheet: View {
     @State private var reply: ReviewReplyText
     @State private var failure: AppStoreConnectFailure?
     @State private var isSending = false
-    @State private var asksBeforeClosing = false
     @FocusState private var isEditing: Bool
 
     init(review: AppStoreReviewValue, showsTranslation: Bool, send: @escaping (String) async throws -> Void) {
@@ -50,8 +49,7 @@ struct ReviewReplySheet: View {
             }
 
             SheetFooter {
-                Button("Cancel", role: .cancel, action: cancel)
-                    .keyboardShortcut(.cancelAction)
+                CancelButton { discardQuestion }
                     .disabled(isSending)
                 Button(sendTitle) { Task { await submit() } }
                     .buttonStyle(.borderedProminent)
@@ -70,12 +68,6 @@ struct ReviewReplySheet: View {
         .frame(width: 560)
         .interactiveDismissDisabled()
         .onAppear { isEditing = true }
-        .confirmationDialog(isNew ? "Discard your reply?" : "Discard your changes?", isPresented: $asksBeforeClosing) {
-            Button(isNew ? "Discard Reply" : "Discard Changes", role: .destructive) { dismiss() }
-            Button("Keep Editing", role: .cancel) {}
-        } message: {
-            Text(isNew ? "The text you wrote will be lost." : "The reply on the App Store stays as it is.")
-        }
     }
 
     private var sendTitle: String {
@@ -83,12 +75,12 @@ struct ReviewReplySheet: View {
         return isNew ? "Send Reply" : "Update Reply"
     }
 
-    private func cancel() {
-        if reply.hasChanges {
-            asksBeforeClosing = true
-        } else {
-            dismiss()
-        }
+    private var discardQuestion: DiscardQuestion? {
+        guard reply.hasChanges else { return nil }
+        guard isNew else { return DiscardQuestion(message: "The reply on the App Store stays as it is.") }
+        return DiscardQuestion(
+            title: "Discard your reply?", discardTitle: "Discard Reply", message: "The text you wrote will be lost."
+        )
     }
 
     private func submit() async {

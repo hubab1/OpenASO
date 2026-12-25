@@ -268,6 +268,7 @@ private struct CountryPopover: View {
                                 }
                             }
                         }
+                        .accessibilityLabel("Countries")
                         .padding(6)
                     }
                     .onChange(of: highlighted) {
@@ -406,6 +407,7 @@ struct CountryChecklist: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .accessibilityLabel("Countries")
             }
             .inputBox()
         }

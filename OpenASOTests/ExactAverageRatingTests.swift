@@ -119,6 +119,25 @@ struct ExactAverageRatingTests {
         #expect(page.records == history)
     }
 
+    /// Before the first refresh after an update the latest rating is still the old one.
+    @Test
+    func theLatestRatingOfAnOlderVersionDoesNotMoveTheAverage() throws {
+        let modelContext = try makeModelContext()
+        let days = [
+            makeRoundedRating(day: "2026-07-01", at: noon.addingTimeInterval(-86_400)),
+            makeRoundedRating(day: "2026-07-02", at: noon),
+        ]
+        try insertRatings(days, in: modelContext)
+        let latest = LatestAppRating(appStoreID: 1, storefront: "us", ratingCount: nil, averageRating: nil)
+        days[1].apply(to: latest, storeApp: nil)
+        modelContext.insert(latest)
+        try modelContext.save()
+
+        let ratings = try AppRatings.load(appStoreID: 1, in: modelContext)
+        #expect(latest.averageRating == 4.8)
+        #expect(ratings.checks(in: "us").map(\.rating.average) == [4.7728, 4.7728])
+    }
+
     private func makeModelContext() throws -> ModelContext {
         ModelContext(try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: true))
     }

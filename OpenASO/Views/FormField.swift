@@ -60,6 +60,7 @@ struct TextBox: View {
     let name: String
     let prompt: String
     @Binding var text: String
+    @Environment(\.undoManager) private var undoManager
 
     /// - Parameter name: What VoiceOver calls the box.
     init(_ name: String, prompt: String = "", text: Binding<String>) {
@@ -94,6 +95,10 @@ struct TextBox: View {
                     NSApp.keyWindow?.selectNextKeyView(nil)
                 }
                 return .handled
+            }
+            .onDisappear {
+                // On macOS 15 the window would keep what was typed here, and ⌘Z would crash.
+                undoManager?.removeAllActions()
             }
     }
 }

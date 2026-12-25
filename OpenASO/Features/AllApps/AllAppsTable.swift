@@ -87,6 +87,7 @@ struct AllAppsTable: View {
         }
         .onOpen { if let row = $0.first { open(row) } }
         .copying(Self.text)
+        .named("Keywords")
         .rowLabel { "\($0.keyword.track.term), \($0.app.name)" }
         .onChange(of: page.rows) { _, rows in
             guard !model.selection.isEmpty else { return }

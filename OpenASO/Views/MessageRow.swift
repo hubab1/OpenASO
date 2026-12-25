@@ -73,7 +73,8 @@ struct MessageRow: View {
             Image(systemName: kind.systemImage)
                 .foregroundStyle(kind.style)
                 .frame(width: 16)
-                .accessibilityLabel(kind.accessibilityLabel)
+                .accessibilityLabel(kind.accessibilityLabel ?? "")
+                .accessibilityHidden(kind.accessibilityLabel == nil)
 
             VStack(alignment: .leading, spacing: 2) {
                 message
@@ -142,12 +143,13 @@ private extension MessageRow.Kind {
         }
     }
 
-    var accessibilityLabel: String {
+    /// Nil for a symbol that says nothing more than the message.
+    var accessibilityLabel: String? {
         switch self {
         case .failed: "Failed"
         case .needsYou: "Needs attention"
         case .done: "Done"
-        case .info: "Note"
+        case .info: nil
         }
     }
 }

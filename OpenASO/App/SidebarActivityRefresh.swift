@@ -148,17 +148,19 @@ struct SidebarProblemSign: View {
     let appStoreID: Int64
 
     var body: some View {
-        if let text {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .imageScale(.small)
-                .foregroundStyle(.attention)
-                .help(text)
-                .accessibilityLabel(text)
+        if let problem = services.appRefresh.problems[appStoreID] {
+            // VoiceOver reads it each time it comes to the app, so it leaves out the reasons.
+            sign(problem.fullText, spokenText: problem.summary)
+        } else if let text = services.appMetadataRefreshProgressStore.problemText(ofApp: appStoreID) {
+            sign(text, spokenText: text)
         }
     }
 
-    private var text: String? {
-        if let problem = services.appRefresh.problems[appStoreID] { return problem.fullText }
-        return services.appMetadataRefreshProgressStore.problemText(ofApp: appStoreID)
+    private func sign(_ text: String, spokenText: String) -> some View {
+        Image(systemName: "exclamationmark.triangle.fill")
+            .imageScale(.small)
+            .foregroundStyle(.attention)
+            .help(text)
+            .accessibilityLabel(spokenText)
     }
 }

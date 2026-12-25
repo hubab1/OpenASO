@@ -65,7 +65,6 @@ struct SettingsDisclosureStyle: DisclosureGroupStyle {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
 
             if configuration.isExpanded {
                 configuration.content

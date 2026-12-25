@@ -25,6 +25,14 @@ struct SidebarOrganizer {
         )
     }
 
+    /// All apps from top to bottom, also those in closed folders.
+    var listedApps: [TrackedApp] {
+        let apps = Dictionary(apps.map { ($0.appStoreID, $0) }) { first, _ in first }
+        return tree.allItems.compactMap { item in
+            if case .app(let id) = item { apps[id] } else { nil }
+        }
+    }
+
     /// Takes over a new order. Only what changed is written.
     func apply(_ tree: SidebarTree) {
         let apps = Dictionary(apps.map { ($0.appStoreID, $0) }) { first, _ in first }

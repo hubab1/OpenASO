@@ -64,9 +64,8 @@ final class AddKeywordsModel {
 
     // MARK: - Saving
 
-    /// Whether so much was typed that closing the sheet needs a question.
-    var asksBeforeClosing: Bool {
-        text != initialText && plan.keywords.count > 3
+    var discardQuestion: DiscardQuestion? {
+        text == initialText ? nil : .keywords(plan.keywords.count)
     }
 
     /// Saves the keywords and returns the new ones. Nil if that did not work.

@@ -30,6 +30,8 @@ struct RootView: View {
                 }
             }
             .undoBar(undoOffer)
+            // Before macOS 26 a window is gray, and the lists are white.
+            .background(.background)
         }
         .navigationTitle("OpenASO")
         .onChange(of: columnVisibility) { navigation.showsSidebar = columnVisibility != .detailOnly }
@@ -38,13 +40,13 @@ struct RootView: View {
         .environment(services.appRefresh)
         .mainWindowCommands(MainWindowContext(navigation: navigation, services: services))
         .task {
-            guard !Self.isRunningUnderTests else {
+            guard !OpenASOExecutionMode.isRunningTests else {
                 return
             }
             await services.observeHeadlessRefreshes()
         }
         .task(id: services.inAppDailyRefreshConfiguration) {
-            guard !Self.isRunningUnderTests else {
+            guard !OpenASOExecutionMode.isRunningTests else {
                 return
             }
             guard !services.backgroundRefreshAgentController.isEnabled else {
@@ -52,10 +54,6 @@ struct RootView: View {
             }
             await services.dailyRefreshScheduler?.run()
         }
-    }
-
-    private static var isRunningUnderTests: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 }
 

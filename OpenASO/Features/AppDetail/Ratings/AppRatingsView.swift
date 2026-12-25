@@ -4,8 +4,12 @@ import SwiftUI
 /// The ratings page. One instance shows every app and only takes over their
 /// values, because building the lists anew takes much longer.
 struct AppRatingsView: View {
-    /// The overview needs 459 points, the reviews 420 and the line between them one.
-    private nonisolated static let minWidthForBoth: CGFloat = 880
+    private static let minReviewsWidth: CGFloat = 420
+    /// Next to a scroll bar that is always visible, the countries need its width in addition.
+    private static var minOverviewWidth: CGFloat {
+        let hasScrollBar = NSScroller.preferredScrollerStyle == .legacy
+        return 459 + (hasScrollBar ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
+    }
 
     @Environment(AppServices.self) private var services
     @Environment(AppDetailOptions.self) private var options
@@ -35,6 +39,8 @@ struct AppRatingsView: View {
     var body: some View {
         // Nil when the overview and the reviews are next to each other.
         let section = showsBoth ? nil : options.ratingsSection
+        // The line between them and the gap next to the sidebar take one point each.
+        let minWidthForBoth = Self.minOverviewWidth + Self.minReviewsWidth + 2
 
         VStack(spacing: 0) {
             RatingsFilterBar(
@@ -57,7 +63,10 @@ struct AppRatingsView: View {
                     ) { code in
                         options.storefrontCode = code
                     }
-                    .frame(minWidth: showsBoth && isRoomy ? 540 : 459, maxWidth: showsBoth ? 640 : .infinity, maxHeight: .infinity)
+                    .frame(
+                        minWidth: showsBoth && isRoomy ? 540 : Self.minOverviewWidth,
+                        maxWidth: showsBoth ? 640 : .infinity, maxHeight: .infinity
+                    )
                 }
                 if section != .overview {
                     RatingsReviewsView(
@@ -68,13 +77,16 @@ struct AppRatingsView: View {
                         showsFilters: showsBoth,
                         checkAppStoreConnect: { Task { await checkAppStoreConnect() } }
                     )
-                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: Self.minReviewsWidth, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             // Without it the two pages side by side would set the narrowest window.
-            .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            // Next to the sidebar, the split view of macOS 26 goes on below it, takes that part for its own
+            // and leaves a gap at the right edge. It stays clear of the sidebar when it doesn't touch it.
+            .padding(.leading, 1)
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.minWidthForBoth } action: { showsBoth = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= minWidthForBoth } action: { showsBoth = $0 }
         .onGeometryChange(for: Bool.self) { $0.size.width >= 1_100 } action: { isRoomy = $0 }
         // Every country of a refresh is stored at once.
         .followDatabase(model.appStoreID, every: .seconds(2)) { _ in

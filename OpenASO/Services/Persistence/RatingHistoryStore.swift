@@ -29,6 +29,35 @@ struct RatingHistoryRecord: Codable, Equatable, Sendable {
     }
 }
 
+/// A day of the history or the latest rating of a country.
+protocol StoredRating {
+    var ratingCount: Int? { get }
+    var averageRating: Double? { get }
+    var oneStarRatingCount: Int? { get }
+    var twoStarRatingCount: Int? { get }
+    var threeStarRatingCount: Int? { get }
+    var fourStarRatingCount: Int? { get }
+    var fiveStarRatingCount: Int? { get }
+    var source: AppStorefrontSource { get }
+}
+
+extension StoredRating {
+    /// Older versions stored the average of the App Store page, which has one
+    /// decimal only, and 0 for an app without ratings. A day then looked as if
+    /// the average had changed.
+    var exactAverageRating: Double? {
+        guard ratingCount != 0 else { return nil }
+        guard source == .appStorePage else { return averageRating }
+        return AppStoreRatingCounts(
+            oneStar: oneStarRatingCount, twoStar: twoStarRatingCount, threeStar: threeStarRatingCount,
+            fourStar: fourStarRatingCount, fiveStar: fiveStarRatingCount
+        ).average ?? averageRating
+    }
+}
+
+extension RatingHistoryRecord: StoredRating {}
+extension LatestAppRating: StoredRating {}
+
 extension RatingHistoryRecord: ExactlyPacked {
     var texts: [String?] { [identityKey, storefront, ratingDate, confidenceRaw, sourceRaw] }
 
@@ -81,19 +110,9 @@ extension RatingHistoryRecord {
 
     var scopeKey: String { LatestAppRating.makeIdentityKey(appStoreID: appStoreID, storefront: storefront) }
 
-    /// Older versions stored the average of the App Store page, which has one
-    /// decimal only, and 0 for an app without ratings. A day then looked as if
-    /// the average had changed.
     var withExactAverage: RatingHistoryRecord {
         var record = self
-        if ratingCount == 0 {
-            record.averageRating = nil
-        } else if source == .appStorePage {
-            record.averageRating = AppStoreRatingCounts(
-                oneStar: oneStarRatingCount, twoStar: twoStarRatingCount, threeStar: threeStarRatingCount,
-                fourStar: fourStarRatingCount, fiveStar: fiveStarRatingCount
-            ).average ?? averageRating
-        }
+        record.averageRating = exactAverageRating
         return record
     }
 

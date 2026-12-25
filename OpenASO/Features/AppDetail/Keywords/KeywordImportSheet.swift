@@ -231,7 +231,7 @@ private struct KeywordImportApps: View {
     let openAppID: Int64
 
     var body: some View {
-        KeywordImportList(count: apps.count, rowHeight: 40) {
+        KeywordImportList(name: "Apps", count: apps.count, rowHeight: 40) {
             ForEach(apps) { app in
                 HStack(spacing: 10) {
                     AppIconView(appStoreID: app.id, size: 28, cornerRadius: 6)
@@ -270,7 +270,7 @@ private struct KeywordImportSkippedRows: View {
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.attention)
             }
-            KeywordImportList(count: rows.count, rowHeight: 24) {
+            KeywordImportList(name: "Skipped Rows", count: rows.count, rowHeight: 24) {
                 ForEach(rows, id: \.number) { row in
                     Text(row.text)
                         .lineLimit(1)
@@ -285,6 +285,7 @@ private struct KeywordImportSkippedRows: View {
 
 /// A box as high as its rows, which scrolls when there are many.
 private struct KeywordImportList<Rows: View>: View {
+    let name: String
     let count: Int
     let rowHeight: CGFloat
     @ViewBuilder let rows: Rows
@@ -294,6 +295,7 @@ private struct KeywordImportList<Rows: View>: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) { rows }
+                .accessibilityLabel(name)
                 .padding(.vertical, 4)
         }
         .frame(height: min(CGFloat(count) * rowHeight + 8, Self.maxHeight))

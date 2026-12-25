@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import Testing
 @testable import OpenASO
@@ -30,6 +31,7 @@ struct RowTableTests {
         var textFillsWidth = false
         var takesFocus = false
         var hasThirdColumn = false
+        var hasControls = false
         var cellState = 0
     }
 
@@ -44,6 +46,12 @@ struct RowTableTests {
         func updateNSView(_ field: NSTextField, context: Context) {
             field.integerValue = number
         }
+    }
+
+    /// Stands for a button in a cell.
+    private struct ControlCell: NSViewRepresentable {
+        func makeNSView(context: Context) -> FocusableView { FocusableView() }
+        func updateNSView(_ view: FocusableView, context: Context) {}
     }
 
     private struct TestView: View {
@@ -74,6 +82,7 @@ struct RowTableTests {
                 Text(item.id, format: .number)
                 if content.hasThirdColumn { Text("Third") }
                 NumberCell(number: cellState)
+                    .background { if content.hasControls { ControlCell() } }
             }
             .onOpen { content.opened = $0.map(\.id) }
             .onDelete { content.deleted = $0.map(\.id) }
@@ -92,6 +101,11 @@ struct RowTableTests {
     /// Tables ignore a click in a window that is not in front, and this one never is.
     private final class FrontWindow: NSWindow {
         override var isKeyWindow: Bool { true }
+    }
+
+    private final class FocusableView: NSView {
+        override var acceptsFirstResponder: Bool { true }
+        override var canBecomeKeyView: Bool { true }
     }
 
     private let content = Content()
@@ -275,6 +289,91 @@ struct RowTableTests {
         #expect(window.firstResponder === table)
     }
 
+    /// For a table with the focus AppKit asks the page for the next view that takes it. On macOS 15 an answer in the
+    /// middle of an update never came.
+    @Test
+    func aCoveredTableHidesOnlyAfterTheUpdateOfItsPage() async throws {
+        content.takesFocus = true
+        let (table, scrollView) = try show()
+        #expect(window.firstResponder === table)
+
+        let caller = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+        let observation = scrollView.observe(\.isHidden) { _, _ in caller.withLock { $0 = Thread.callStackSymbols } }
+        defer { observation.invalidate() }
+        content.isCovered = true
+        try await eventually { scrollView.isHidden }
+        // Every update of SwiftUI runs in this framework.
+        #expect(try !#require(caller.withLock { $0 }).contains { $0.contains("AttributeGraph") })
+    }
+
+    @Test
+    func theLastOfManyQuickChangesDecidesWhetherTheTableIsHidden() async throws {
+        let (_, scrollView) = try show()
+        for isCovered in [true, false, true, false] {
+            content.isCovered = isCovered
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!scrollView.isHidden)
+    }
+
+    @Test
+    func noOtherControlGetsTheFocusOfACoveredTable() async throws {
+        content.takesFocus = true
+        let (table, scrollView) = try show()
+        let control = FocusableView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        window.contentView?.addSubview(control)
+        table.nextKeyView = control
+
+        content.isCovered = true
+        try await eventually { scrollView.isHidden }
+        #expect(window.firstResponder === window)
+        content.isCovered = false
+        try await eventually { !scrollView.isHidden }
+        #expect(window.firstResponder === table)
+    }
+
+    @Test
+    func aTableThatIsCoveredFromTheStartWaitsWithTheFocus() async throws {
+        content.takesFocus = true
+        content.isCovered = true
+        let (table, scrollView) = try show()
+        #expect(window.firstResponder !== table)
+        try await eventually { scrollView.isHidden }
+        content.isCovered = false
+        try await eventually { !scrollView.isHidden }
+        #expect(window.firstResponder === table)
+    }
+
+    private func findControl(in view: NSView) -> FocusableView? {
+        view as? FocusableView ?? view.subviews.lazy.compactMap(findControl).first
+    }
+
+    /// Otherwise AppKit looks for a control in the newly selected row. On macOS 15 this never ended.
+    @Test
+    func theTableTakesTheFocusFromACellBeforeItSelectsAnotherRow() async throws {
+        content.hasControls = true
+        let (table, _) = try show()
+        let row = try #require(table.rowView(atRow: 2, makeIfNecessary: true))
+        window.layoutIfNeeded()
+        let control = try #require(findControl(in: row))
+        #expect(window.makeFirstResponder(control))
+
+        content.selection = [2, 3]
+        try await eventually { table.selectedRowIndexes == [2, 3] }
+        #expect(window.firstResponder === control)
+
+        let selectedRows = OSAllocatedUnfairLock<IndexSet?>(initialState: nil)
+        let observation = window.observe(\.firstResponder) { _, _ in
+            MainActor.assumeIsolated { selectedRows.withLock { [rows = table.selectedRowIndexes] in $0 = rows } }
+        }
+        defer { observation.invalidate() }
+        content.selection = [5]
+        try await eventually { table.selectedRowIndexes == [5] }
+        #expect(window.firstResponder === table)
+        #expect(selectedRows.withLock { $0 } == [2, 3])
+    }
+
     @Test
     func theTableStartsAtItsTargetAndFollowsANewOne() async throws {
         content.scrollTarget = 60
@@ -386,12 +485,8 @@ struct RowTableTests {
 
     @Test
     func theTableTakesTheFocusFromAControlThatOnlyComesFirst() throws {
-        final class Control: NSView {
-            override var acceptsFirstResponder: Bool { true }
-        }
-
         content.takesFocus = true
-        let control = Control(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let control = FocusableView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         window.isReleasedWhenClosed = false
         window.contentView = control
         #expect(window.makeFirstResponder(control))

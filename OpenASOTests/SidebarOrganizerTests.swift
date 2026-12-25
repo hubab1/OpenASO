@@ -45,6 +45,14 @@ struct SidebarOrganizerTests {
     }
 
     @Test
+    func appsAreListedFromTopToBottom() throws {
+        var tree = try organizer().tree
+        tree.move(.app(5), to: .pinned(0))
+        try organizer().apply(tree)
+        #expect(try organizer().listedApps.map(\.appStoreID) == [5, 0, 1, 2, 3, 4])
+    }
+
+    @Test
     func onlyWhatChangedIsWritten() throws {
         var tree = try organizer().tree
         try organizer().apply(tree)

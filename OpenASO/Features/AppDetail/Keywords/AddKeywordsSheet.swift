@@ -8,7 +8,6 @@ struct AddKeywordsSheet: View {
 
     /// Only the first one counts: another app can open behind the sheet.
     @State private var model: AddKeywordsModel
-    @State private var asksToDiscard = false
     @FocusState private var isTyping: Bool
 
     let refresh: AppDetailRefreshModel
@@ -46,7 +45,7 @@ struct AddKeywordsSheet: View {
             }
 
             AddKeywordsStatus(model: model, refresh: refresh)
-            AddKeywordsFooter(model: model, cancel: cancel, add: add)
+            AddKeywordsFooter(model: model, add: add)
         }
         .padding(20)
         .frame(width: 750, height: 640)
@@ -54,20 +53,6 @@ struct AddKeywordsSheet: View {
         .interactiveDismissDisabled()
         .onAppear { isTyping = true }
         .onChange(of: model.workspace.rows) { _, rows in model.update(rows: rows) }
-        .confirmationDialog("Discard these keywords?", isPresented: $asksToDiscard) {
-            Button("Discard Keywords", role: .destructive) { dismiss() }
-            Button("Keep Editing", role: .cancel) {}
-        } message: {
-            Text("The \(DisplayText.count(model.plan.keywords.count, "keyword")) you typed won't be added.")
-        }
-    }
-
-    private func cancel() {
-        if model.asksBeforeClosing {
-            asksToDiscard = true
-        } else {
-            dismiss()
-        }
     }
 
     private func add() {
@@ -175,12 +160,11 @@ private struct AddKeywordsStatus: View {
 
 private struct AddKeywordsFooter: View {
     let model: AddKeywordsModel
-    let cancel: () -> Void
     let add: () -> Void
 
     var body: some View {
         SheetFooter {
-            CancelButton(action: cancel)
+            CancelButton { model.discardQuestion }
             Button(model.plan.addTitle, action: add)
                 .buttonStyle(.borderedProminent)
                 // Return alone starts a new line in the editor.

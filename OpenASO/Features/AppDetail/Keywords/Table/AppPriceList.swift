@@ -59,6 +59,7 @@ struct AppPriceList: View {
                                 Divider()
                             }
                         }
+                        .accessibilityLabel("Prices")
                         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: model.openIDs)
                         // As wide as the titles, so that the prices keep their place when a scroll bar takes room.
                         // It then stands in the margin.

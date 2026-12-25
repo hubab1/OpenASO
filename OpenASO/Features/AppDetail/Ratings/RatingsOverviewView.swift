@@ -43,7 +43,7 @@ struct RatingsOverviewView: View {
             Divider()
             RatingsFooter(countryCount: overview.rows.count, showAllCountries: countryCode == nil ? nil : { choose(nil) })
         }
-        .accessibilityHidden(isEmpty)
+        .hiddenFromVoiceOver(isEmpty)
         .overlay {
             if isEmpty {
                 // Without a state of its own, it still covers what is below.

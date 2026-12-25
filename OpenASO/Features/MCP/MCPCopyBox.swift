@@ -22,6 +22,8 @@ struct MCPCopyBox: View {
                 CopyButton(name: copyName, text: text)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
+                    // Return can run an older copy of this button, so another text needs another button.
+                    .id(text)
             } else {
                 CopyButton(name: copyName, text: text)
             }

@@ -142,6 +142,7 @@ private struct AppleAdsOwnedAppsTable: View {
         .copying { apps in
             apps.map { "\($0.appName)\t\($0.developerName)\t\($0.adamId)" }.joined(separator: "\n")
         }
+        .named("Apps")
         .rowLabel { "\($0.appName), \(trackedIDs.contains($0.adamId) ? "in OpenASO" : "not in OpenASO")" }
     }
 
@@ -151,7 +152,7 @@ private struct AppleAdsOwnedAppsTable: View {
             "App", sortedBy: KeyPathComparator(\.appName, comparator: .localizedStandard), min: 220, ideal: 340
         ),
         RowTableColumn("App Store ID", sortedBy: KeyPathComparator(\.adamId), min: 100, ideal: 100, max: 180),
-        RowTableColumn("", min: 90, ideal: 100, max: 100, alignment: .trailing)
+        RowTableColumn("", min: 90, ideal: 100, max: 100, alignment: .trailing, help: "Open or add")
     ]
 
     private func menuItems(for apps: [AppleAdsPromotedApp]) -> [RowTableMenuItem] {

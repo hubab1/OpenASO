@@ -36,8 +36,8 @@ struct AllAppsView: View {
                     }
                 }
         }
-        .frame(minWidth: 640, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.background)
+        // The window keeps its size when one of the apps opens.
+        .frame(minWidth: AppDetailView.minWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .navigationTitle("All Apps")
         .navigationSubtitle(subtitle)
         .toolbar {

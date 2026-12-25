@@ -56,6 +56,7 @@ struct KeywordRankingTable: View {
         .onSpace { apps.toggleTicks(of: $0.map(\.id)) }
         .copying(KeywordRankingMenu.copiedText(for:))
         .headerMenu(columnMenu)
+        .named("Apps")
         .rowLabel { "Rank \($0.rank), \($0.name)" }
         .scrolls(to: apps.ownAppStoreID)
         .takingFocus()
