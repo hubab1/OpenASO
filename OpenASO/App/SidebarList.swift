@@ -136,6 +136,8 @@ final class SidebarListCoordinator: NSObject {
         if hasOtherRows {
             let items = Set(newTree.allItems)
             nodes = nodes.filter { items.contains($0.key) }
+            // Otherwise the window gets the focus when the row with it is made again.
+            outlineView.takeFocusFromRows()
             outlineView.reloadData()
         }
         for folder in newTree.folders {
@@ -184,10 +186,7 @@ final class SidebarListCoordinator: NSObject {
     }
 
     private func select(_ item: SidebarItem?) {
-        let indexes = item.flatMap(row(of:)).map { IndexSet(integer: $0) } ?? []
-        if outlineView.selectedRowIndexes != indexes {
-            outlineView.selectRowIndexes(indexes, byExtendingSelection: false)
-        }
+        outlineView.selectDuringUpdate(item.flatMap(row(of:)).map { IndexSet(integer: $0) } ?? [])
     }
 
     /// The open app stays marked while the arrow keys are on a folder.

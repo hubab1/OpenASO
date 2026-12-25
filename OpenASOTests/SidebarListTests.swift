@@ -1,4 +1,6 @@
 import AppKit
+import os
+import SwiftUI
 import Testing
 @testable import OpenASO
 
@@ -162,6 +164,63 @@ struct SidebarListTests {
         #expect(outlineView.level(forRow: row) == 0)
         show(tree(appFolder: folder), openApp: 1)
         #expect(outlineView.level(forRow: row) == 1)
+    }
+
+    // MARK: - Keyboard focus
+
+    /// Stands for the pin in a row.
+    private struct Pin: NSViewRepresentable {
+        final class FocusableView: NSView {
+            override var acceptsFirstResponder: Bool { true }
+            override var canBecomeKeyView: Bool { true }
+        }
+
+        func makeNSView(context: Context) -> FocusableView { FocusableView() }
+        func updateNSView(_ view: FocusableView, context: Context) {}
+    }
+
+    private func findPin(in view: NSView) -> NSView? {
+        view as? Pin.FocusableView ?? view.subviews.lazy.compactMap(findPin).first
+    }
+
+    private func focusPin(of item: SidebarItem) throws {
+        let row = try #require(list.row(of: item))
+        let rowView = try #require(outlineView.rowView(atRow: row, makeIfNecessary: true))
+        window.layoutIfNeeded()
+        let pin = try #require(findPin(in: rowView))
+        #expect(window.makeFirstResponder(pin))
+    }
+
+    /// Otherwise AppKit looks for a control in the newly selected row. On macOS 15 this never ended.
+    @Test
+    func theListTakesTheFocusFromAPinBeforeItSelectsAnotherRow() throws {
+        list.makeRow = { _, _ in AnyView(Pin()) }
+        show(tree(isOpen: false), openApp: 2)
+        let folderRow = outlineView.selectedRowIndexes
+        try focusPin(of: .folder(folder))
+        show(tree(isOpen: false), openApp: 2)
+        #expect(window.firstResponder is Pin.FocusableView)
+
+        let selectedRows = OSAllocatedUnfairLock<IndexSet?>(initialState: nil)
+        let observation = window.observe(\.firstResponder) { [outlineView] _, _ in
+            MainActor.assumeIsolated { selectedRows.withLock { [rows = outlineView.selectedRowIndexes] in $0 = rows } }
+        }
+        defer { observation.invalidate() }
+        // The app is selected in place of its folder.
+        show(tree(), openApp: 2)
+        #expect(isSelected(.app(2)))
+        #expect(window.firstResponder === outlineView)
+        #expect(selectedRows.withLock { $0 } == folderRow)
+    }
+
+    @Test
+    func theListTakesTheFocusFromAPinWhenRowsChangeTheirPlaces() throws {
+        list.makeRow = { _, _ in AnyView(Pin()) }
+        show(tree(), openApp: 3)
+        try focusPin(of: .app(4))
+        show(tree(extraFolder: UUID()), openApp: 3)
+        #expect(isSelected(.app(3)))
+        #expect(window.firstResponder === outlineView)
     }
 
     // MARK: - Scrolling

@@ -578,9 +578,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             let indexes = selectedIDs.isEmpty
                 ? IndexSet()
                 : IndexSet(content.rows.indices.filter { selectedIDs.contains(content.rows[$0].id) })
-            if tableView.selectedRowIndexes != indexes {
-                tableView.selectRowIndexes(indexes, byExtendingSelection: false)
-            }
+            tableView.selectDuringUpdate(indexes)
         }
 
         /// `chooseClickedRow` decides about a click on a choice.
@@ -964,6 +962,26 @@ private final class RowTableView: NSTableView {
         case #selector(delete(_:)): commands?(.delete) != nil
         default: super.validateUserInterfaceItem(item)
         }
+    }
+}
+
+extension NSTableView {
+    /// Selects these rows while SwiftUI updates the page around the table.
+    ///
+    /// When a control in another row has the keyboard focus, AppKit looks for one in the newly selected row. On macOS 15
+    /// SwiftUI never answers that during an update, so the table takes the focus before.
+    func selectDuringUpdate(_ rows: IndexSet) {
+        guard selectedRowIndexes != rows else { return }
+        takeFocusFromRows(except: rows)
+        selectRowIndexes(rows, byExtendingSelection: false)
+    }
+
+    /// Gives the table the keyboard focus that a control in one of its rows has.
+    func takeFocusFromRows(except keptRows: IndexSet = []) {
+        guard let window, let control = window.firstResponder as? NSView, control !== self, control.isDescendant(of: self),
+              !keptRows.contains(row(for: control))
+        else { return }
+        window.makeFirstResponder(self)
     }
 }
 

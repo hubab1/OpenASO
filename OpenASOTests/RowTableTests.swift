@@ -31,6 +31,7 @@ struct RowTableTests {
         var textFillsWidth = false
         var takesFocus = false
         var hasThirdColumn = false
+        var hasControls = false
         var cellState = 0
     }
 
@@ -45,6 +46,12 @@ struct RowTableTests {
         func updateNSView(_ field: NSTextField, context: Context) {
             field.integerValue = number
         }
+    }
+
+    /// Stands for a button in a cell.
+    private struct ControlCell: NSViewRepresentable {
+        func makeNSView(context: Context) -> FocusableView { FocusableView() }
+        func updateNSView(_ view: FocusableView, context: Context) {}
     }
 
     private struct TestView: View {
@@ -75,6 +82,7 @@ struct RowTableTests {
                 Text(item.id, format: .number)
                 if content.hasThirdColumn { Text("Third") }
                 NumberCell(number: cellState)
+                    .background { if content.hasControls { ControlCell() } }
             }
             .onOpen { content.opened = $0.map(\.id) }
             .onDelete { content.deleted = $0.map(\.id) }
@@ -97,6 +105,7 @@ struct RowTableTests {
 
     private final class FocusableView: NSView {
         override var acceptsFirstResponder: Bool { true }
+        override var canBecomeKeyView: Bool { true }
     }
 
     private let content = Content()
@@ -334,6 +343,35 @@ struct RowTableTests {
         content.isCovered = false
         try await eventually { !scrollView.isHidden }
         #expect(window.firstResponder === table)
+    }
+
+    private func findControl(in view: NSView) -> FocusableView? {
+        view as? FocusableView ?? view.subviews.lazy.compactMap(findControl).first
+    }
+
+    /// Otherwise AppKit looks for a control in the newly selected row. On macOS 15 this never ended.
+    @Test
+    func theTableTakesTheFocusFromACellBeforeItSelectsAnotherRow() async throws {
+        content.hasControls = true
+        let (table, _) = try show()
+        let row = try #require(table.rowView(atRow: 2, makeIfNecessary: true))
+        window.layoutIfNeeded()
+        let control = try #require(findControl(in: row))
+        #expect(window.makeFirstResponder(control))
+
+        content.selection = [2, 3]
+        try await eventually { table.selectedRowIndexes == [2, 3] }
+        #expect(window.firstResponder === control)
+
+        let selectedRows = OSAllocatedUnfairLock<IndexSet?>(initialState: nil)
+        let observation = window.observe(\.firstResponder) { _, _ in
+            MainActor.assumeIsolated { selectedRows.withLock { [rows = table.selectedRowIndexes] in $0 = rows } }
+        }
+        defer { observation.invalidate() }
+        content.selection = [5]
+        try await eventually { table.selectedRowIndexes == [5] }
+        #expect(window.firstResponder === table)
+        #expect(selectedRows.withLock { $0 } == [2, 3])
     }
 
     @Test
