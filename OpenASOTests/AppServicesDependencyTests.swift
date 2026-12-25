@@ -826,6 +826,8 @@ struct AppServicesDependencyTests {
         let defaults = Self.makeDefaults()
         let keychain = InMemoryKeychainService()
         let namespace = AppNamespace(bundleIdentifier: "com.thirdtech.openaso.tests.cleanup.\(UUID().uuidString)")
+        let containerURL = try namespace.applicationSupportDirectoryURL().deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: containerURL) }
         let credentialStore = AppleAdsCredentialStore(
             defaults: defaults,
             keychain: keychain,

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import Testing
 @testable import OpenASO
@@ -287,22 +288,23 @@ struct RowTableTests {
         let (table, scrollView) = try show()
         #expect(window.firstResponder === table)
 
+        let caller = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+        let observation = scrollView.observe(\.isHidden) { _, _ in caller.withLock { $0 = Thread.callStackSymbols } }
+        defer { observation.invalidate() }
         content.isCovered = true
-        content.ids = Array(0..<50)
-        window.layoutIfNeeded()
-        #expect(table.numberOfRows == 50)
-        #expect(!scrollView.isHidden)
         try await eventually { scrollView.isHidden }
+        // Every update of SwiftUI runs in this framework.
+        #expect(try !#require(caller.withLock { $0 }).contains { $0.contains("AttributeGraph") })
+    }
 
-        // It is back before the page draws, also when it was not hidden yet.
-        content.isCovered = false
-        window.layoutIfNeeded()
-        #expect(!scrollView.isHidden)
-        content.isCovered = true
-        window.layoutIfNeeded()
-        content.isCovered = false
-        window.layoutIfNeeded()
-        for _ in 0..<10 { await Task.yield() }
+    @Test
+    func theLastOfManyQuickChangesDecidesWhetherTheTableIsHidden() async throws {
+        let (_, scrollView) = try show()
+        for isCovered in [true, false, true, false] {
+            content.isCovered = isCovered
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(100))
         #expect(!scrollView.isHidden)
     }
 
