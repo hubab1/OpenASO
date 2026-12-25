@@ -33,13 +33,17 @@ struct AppServicesDependencyTests {
     @Test
     func theAppLeavesItsDatabaseAloneWhileTestsRun() throws {
         let folder = try AppNamespace.current.applicationSupportDirectoryURL().path
+        // A runner with pipes for stdout and stderr may have no open paths of its own.
+        let executable = try #require(Bundle.main.executableURL)
+        let control = try FileHandle(forReadingFrom: executable)
+        defer { try? control.close() }
         let openFiles = (0..<min(getdtablesize(), 10_240)).compactMap { descriptor -> String? in
             var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
             guard fcntl(descriptor, F_GETPATH, &path) != -1 else { return nil }
             return String(decoding: path.prefix { $0 != 0 }, as: UTF8.self)
         }
 
-        #expect(!openFiles.isEmpty)
+        #expect(openFiles.contains(executable.resolvingSymlinksInPath().path))
         #expect(openFiles.filter { $0.hasPrefix(folder) && $0.contains("default.store") } == [])
     }
 
