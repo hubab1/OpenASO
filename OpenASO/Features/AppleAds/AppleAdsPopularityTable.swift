@@ -47,7 +47,7 @@ struct AppleAdsPopularityTable: View {
     /// The ideal widths fit into the smallest window. The table only makes columns wider by itself.
     private var columns: [RowTableColumn<AppleAdsPopularityRow>] {
         [
-            RowTableColumn("", min: 18, ideal: 18, max: 18),
+            RowTableColumn("", min: 18, ideal: 18, max: 18, help: "Selected"),
             RowTableColumn(
                 "Search Term", sortedBy: KeyPathComparator(\.term, comparator: .localizedStandard),
                 min: 200, ideal: 200

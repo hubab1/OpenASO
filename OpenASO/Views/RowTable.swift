@@ -23,7 +23,7 @@ struct RowTableColumn<Row> {
     /// - Parameters:
     ///   - symbol: The SF Symbol of a column that is too narrow for its title.
     ///   - alignment: Of the title and the cells.
-    ///   - help: The tooltip of the title.
+    ///   - help: The tooltip of the title. A column without a title needs one, because VoiceOver reads it.
     ///   - fillsWidth: Whether the column takes the width that the others leave, within its limits.
     init(
         _ title: String,

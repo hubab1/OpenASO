@@ -152,7 +152,7 @@ private struct AppleAdsOwnedAppsTable: View {
             "App", sortedBy: KeyPathComparator(\.appName, comparator: .localizedStandard), min: 220, ideal: 340
         ),
         RowTableColumn("App Store ID", sortedBy: KeyPathComparator(\.adamId), min: 100, ideal: 100, max: 180),
-        RowTableColumn("", min: 90, ideal: 100, max: 100, alignment: .trailing)
+        RowTableColumn("", min: 90, ideal: 100, max: 100, alignment: .trailing, help: "Open or add")
     ]
 
     private func menuItems(for apps: [AppleAdsPromotedApp]) -> [RowTableMenuItem] {

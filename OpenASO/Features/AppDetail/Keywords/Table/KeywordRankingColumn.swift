@@ -38,7 +38,7 @@ enum KeywordRankingColumn: String, CaseIterable {
     func tableColumn(showsScreenshots: Bool) -> RowTableColumn<Row> {
         switch self {
         case .tick:
-            RowTableColumn(rawValue, min: 18, ideal: 18, max: 18)
+            RowTableColumn(rawValue, min: 18, ideal: 18, max: 18, help: "Compare prices")
         case .rank:
             RowTableColumn(
                 rawValue, sortedBy: KeyPathComparator(\.rank), min: 58, ideal: 58, max: 58, alignment: .trailing
