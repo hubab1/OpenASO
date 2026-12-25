@@ -102,8 +102,9 @@ struct RootSidebarView: View {
         }
     }
 
+    /// In the order of the list, because its first app opens when there is none from last time.
     func updateNavigation() {
-        navigation.update(apps: shownApps)
+        navigation.update(apps: organizer.listedApps)
     }
 }
 
