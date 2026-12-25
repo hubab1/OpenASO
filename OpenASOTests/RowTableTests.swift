@@ -94,6 +94,10 @@ struct RowTableTests {
         override var isKeyWindow: Bool { true }
     }
 
+    private final class FocusableView: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+
     private let content = Content()
     private let window = FrontWindow(
         contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: .titled, backing: .buffered, defer: false
@@ -275,6 +279,61 @@ struct RowTableTests {
         #expect(window.firstResponder === table)
     }
 
+    /// For a table with the focus AppKit asks the page for the next view that takes it. On macOS 15 an answer in the
+    /// middle of an update never came.
+    @Test
+    func aCoveredTableHidesOnlyAfterTheUpdateOfItsPage() async throws {
+        content.takesFocus = true
+        let (table, scrollView) = try show()
+        #expect(window.firstResponder === table)
+
+        content.isCovered = true
+        content.ids = Array(0..<50)
+        window.layoutIfNeeded()
+        #expect(table.numberOfRows == 50)
+        #expect(!scrollView.isHidden)
+        try await eventually { scrollView.isHidden }
+
+        // It is back before the page draws, also when it was not hidden yet.
+        content.isCovered = false
+        window.layoutIfNeeded()
+        #expect(!scrollView.isHidden)
+        content.isCovered = true
+        window.layoutIfNeeded()
+        content.isCovered = false
+        window.layoutIfNeeded()
+        for _ in 0..<10 { await Task.yield() }
+        #expect(!scrollView.isHidden)
+    }
+
+    @Test
+    func noOtherControlGetsTheFocusOfACoveredTable() async throws {
+        content.takesFocus = true
+        let (table, scrollView) = try show()
+        let control = FocusableView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        window.contentView?.addSubview(control)
+        table.nextKeyView = control
+
+        content.isCovered = true
+        try await eventually { scrollView.isHidden }
+        #expect(window.firstResponder === window)
+        content.isCovered = false
+        try await eventually { !scrollView.isHidden }
+        #expect(window.firstResponder === table)
+    }
+
+    @Test
+    func aTableThatIsCoveredFromTheStartWaitsWithTheFocus() async throws {
+        content.takesFocus = true
+        content.isCovered = true
+        let (table, scrollView) = try show()
+        #expect(window.firstResponder !== table)
+        try await eventually { scrollView.isHidden }
+        content.isCovered = false
+        try await eventually { !scrollView.isHidden }
+        #expect(window.firstResponder === table)
+    }
+
     @Test
     func theTableStartsAtItsTargetAndFollowsANewOne() async throws {
         content.scrollTarget = 60
@@ -386,12 +445,8 @@ struct RowTableTests {
 
     @Test
     func theTableTakesTheFocusFromAControlThatOnlyComesFirst() throws {
-        final class Control: NSView {
-            override var acceptsFirstResponder: Bool { true }
-        }
-
         content.takesFocus = true
-        let control = Control(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let control = FocusableView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         window.isReleasedWhenClosed = false
         window.contentView = control
         #expect(window.makeFirstResponder(control))

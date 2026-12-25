@@ -217,13 +217,20 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        let isCovered = context.environment.isCovered
-        if scrollView.isHidden, !isCovered { context.coordinator.comesBack() }
-        // A hidden table must not lose rows: AppKit then asks the page around it
-        // for its VoiceOver elements, and the page waits for this update forever.
-        if !isCovered { scrollView.isHidden = false }
-        context.coordinator.update(to: self)
-        if isCovered { scrollView.isHidden = true }
+        let coordinator = context.coordinator
+        coordinator.isCovered = context.environment.isCovered
+        if !coordinator.isCovered {
+            if scrollView.isHidden { coordinator.comesBack() }
+            // A hidden table must not lose rows: AppKit then asks the page around it
+            // for its VoiceOver elements, and the page waits for this update forever.
+            scrollView.isHidden = false
+        }
+        coordinator.update(to: self)
+        if coordinator.isCovered, !scrollView.isHidden {
+            // Not in this update: when the table has the keyboard focus, AppKit asks
+            // the page for the next view that takes it, with the same endless wait.
+            Task { coordinator.hideIfCovered() }
+        }
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
@@ -252,6 +259,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         private var filledWidth: CGFloat?
         private var needsFocus: Bool
         private var isUpdating = false
+        fileprivate(set) var isCovered = false
 
         private var content: RowTable { source.content }
 
@@ -340,6 +348,16 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             finishLayout()
         }
 
+        /// The keyboard focus goes to the window, because macOS 15 gives it to the next control and the table would not
+        /// get it back.
+        func hideIfCovered() {
+            guard isCovered, let scrollView = tableView.enclosingScrollView else { return }
+            if let window = tableView.window, (window.firstResponder as? NSView)?.isDescendant(of: scrollView) == true {
+                window.makeFirstResponder(nil)
+            }
+            scrollView.isHidden = true
+        }
+
         /// When the page that covered the table is gone. Somebody who goes through the pages with the keyboard keeps the
         /// focus where it is.
         func comesBack() {
@@ -357,7 +375,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
         /// Does not take the focus from a field in which a person types already. Any other control only has it because
         /// the system gives it to the first one of a window.
         private func takeFocus() {
-            guard needsFocus, let window = tableView.window else { return }
+            guard needsFocus, !isCovered, let window = tableView.window else { return }
             needsFocus = false
             if !(window.firstResponder is NSText) { window.makeFirstResponder(tableView) }
         }
