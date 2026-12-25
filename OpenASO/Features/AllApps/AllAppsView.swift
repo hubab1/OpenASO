@@ -38,7 +38,6 @@ struct AllAppsView: View {
         }
         // The window keeps its size when one of the apps opens.
         .frame(minWidth: AppDetailView.minWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.background)
         .navigationTitle("All Apps")
         .navigationSubtitle(subtitle)
         .toolbar {

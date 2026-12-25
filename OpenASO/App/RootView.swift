@@ -30,6 +30,8 @@ struct RootView: View {
                 }
             }
             .undoBar(undoOffer)
+            // Before macOS 26 a window is gray, and the lists are white.
+            .background(.background)
         }
         .navigationTitle("OpenASO")
         .onChange(of: columnVisibility) { navigation.showsSidebar = columnVisibility != .detailOnly }
