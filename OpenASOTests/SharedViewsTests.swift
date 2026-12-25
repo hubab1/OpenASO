@@ -207,6 +207,21 @@ struct UndoOfferTests {
     }
 
     @Test
+    func theUndoCommandWorksWhenTheViewThatOfferedItIsGone() async throws {
+        let undoManager = UndoManager()
+        var offer: UndoOffer? = UndoOffer()
+        weak let remains = offer
+        var restored = 0
+        offer?.show("App deleted", undoManager: undoManager) { restored += 1 }
+        offer = nil
+
+        undoManager.undo()
+
+        #expect(restored == 1)
+        try await eventually { remains == nil }
+    }
+
+    @Test
     func theOfferEndsByItself() async throws {
         let undoManager = UndoManager()
         undoManager.groupsByEvent = false

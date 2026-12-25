@@ -797,6 +797,7 @@
 		D6BE574296D6847EC0C1C4D9 /* AppAdderRankingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */; };
 		CB49A2D5715BA48093E33384 /* AppWithoutSubtitleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */; };
 		C6064D5C062FF34201769342 /* MenuBarShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8C57C27C2FB46420ACEBE96 /* MenuBarShortcuts.swift */; };
+		655BF4743C01B555E4F614EC /* TextBoxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E833A6C02767E3BCDCDD568 /* TextBoxTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1512,6 +1513,7 @@
 		9BF6A23272CBBCCDADC315A1 /* AppAdderRankingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAdderRankingTests.swift; sourceTree = "<group>"; };
 		B0724EC0C02B0BE430191894 /* AppWithoutSubtitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWithoutSubtitleTests.swift; sourceTree = "<group>"; };
 		C8C57C27C2FB46420ACEBE96 /* MenuBarShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarShortcuts.swift; sourceTree = "<group>"; };
+		7E833A6C02767E3BCDCDD568 /* TextBoxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextBoxTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1711,6 +1713,7 @@
 				D34J00000000000000000012 /* KeywordResearchProjectCopyServiceTests.swift */,
 				D34K00000000000000000013 /* KeywordResearchProjectCopyModelTests.swift */,
 				F19C14A9114D40EACD16B9DF /* StoreUserTests.swift */,
+				7E833A6C02767E3BCDCDD568 /* TextBoxTests.swift */,
 				D09D00000000000000000007 /* TrackedKeywordRefreshStatusTests.swift */,
 				D20B00000000000000000015 /* EstimatedKeywordDifficultyStoreTests.swift */,
 				D02000000000000000000004 /* v0.3.2-v1 */,
@@ -3133,6 +3136,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				655BF4743C01B555E4F614EC /* TextBoxTests.swift in Sources */,
 				CB49A2D5715BA48093E33384 /* AppWithoutSubtitleTests.swift in Sources */,
 				D6BE574296D6847EC0C1C4D9 /* AppAdderRankingTests.swift in Sources */,
 				F8F648CA28F74B89148BDA7B /* KeyAnswerTests.swift in Sources */,

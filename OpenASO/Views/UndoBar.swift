@@ -43,9 +43,10 @@ final class UndoOffer {
         count += 1
         self.actionTitle = actionTitle
         self.action = action
-        expiry = Task { [weak self] in
+        // This keeps the offer alive while it stands. The undo manager doesn't, and ⌘Z would crash without it.
+        expiry = Task {
             try? await Task.sleep(for: duration)
-            if !Task.isCancelled { self?.close() }
+            if !Task.isCancelled { close() }
         }
     }
 
