@@ -103,8 +103,8 @@ struct SearchField: View {
             if placesCursor, editor.selectedRange().length == length {
                 editor.setSelectedRange(NSRange(location: length, length: 0))
             }
-            // Before macOS 26 the lines keep the length they had when the field was wider or narrower.
-            if #unavailable(macOS 26.0) {
+            // Before macOS 27 the lines keep the length they had when the field was wider or narrower.
+            if #unavailable(macOS 27.0) {
                 editor.textContainer?.size.width = editor.frame.width
             }
         }
