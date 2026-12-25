@@ -25,10 +25,14 @@ struct KeywordResearchAddKeywordsSheet: View {
         _hasLookedForApp = State(initialValue: model.project.bundleID == nil)
     }
 
-    var body: some View {
-        let plan = KeywordResearchKeywordsPlan(
+    private var plan: KeywordResearchKeywordsPlan {
+        KeywordResearchKeywordsPlan(
             text: text, countries: countries, platform: platform, notes: notes, projectKeywords: model.keywords
         )
+    }
+
+    var body: some View {
+        let plan = plan
 
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(
@@ -68,14 +72,12 @@ struct KeywordResearchAddKeywordsSheet: View {
             }
 
             SheetFooter {
-                CancelButton()
+                CancelButton { .keywords(self.plan.typedKeywords.count) ?? .notes(notes, saved: "") }
                     .disabled(isSaving)
-                if let keyword = plan.onlyExistingKeyword, let replacement = plan.noteReplacement {
-                    mainButton(keyword.notes.isEmpty ? "Add Note" : "Replace Note") {
-                        try await model.update(keyword, to: replacement)
-                    }
+                if let keyword = plan.onlyExistingKeyword, plan.canReplaceNote {
+                    KeywordResearchSaveButton(title: keyword.notes.isEmpty ? "Add Note" : "Replace Note", save: save)
                 } else {
-                    mainButton(plan.addTitle) { try await model.add(plan.newKeywords) }
+                    KeywordResearchSaveButton(title: plan.addTitle, save: save)
                         .disabled(!plan.canAdd)
                 }
             }
@@ -83,7 +85,7 @@ struct KeywordResearchAddKeywordsSheet: View {
         .padding(20)
         .frame(width: 720, height: app == nil && hasLookedForApp ? 540 : 640)
         .disabled(isSaving)
-        .interactiveDismissDisabled(isSaving)
+        .interactiveDismissDisabled()
         .onAppear { isTypingKeywords = true }
         .task {
             app = await services.trackedApp(withBundleID: model.project.bundleID)
@@ -112,19 +114,23 @@ struct KeywordResearchAddKeywordsSheet: View {
         return keyword.notes.isEmpty ? text : "\(text) Its note is “\(keyword.notes)”."
     }
 
-    private func mainButton(_ title: String, save: @escaping @MainActor () async throws -> Void) -> some View {
-        KeywordResearchSaveButton(title: title) {
-            isSaving = true
-            error = nil
-            Task {
-                do {
-                    try await save()
-                    dismiss()
-                } catch {
-                    self.error = .research(error)
+    private func save() {
+        // Made again, because ⌘Return can run an older copy of the button.
+        let plan = plan
+        isSaving = true
+        error = nil
+        Task {
+            do {
+                if let keyword = plan.onlyExistingKeyword, let replacement = plan.noteReplacement {
+                    try await model.update(keyword, to: replacement)
+                } else {
+                    try await model.add(plan.newKeywords)
                 }
-                isSaving = false
+                dismiss()
+            } catch {
+                self.error = .research(error)
             }
+            isSaving = false
         }
     }
 }

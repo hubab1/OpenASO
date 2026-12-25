@@ -30,7 +30,7 @@ struct TextBoxTests {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: TestView(page: page))
         window.layoutIfNeeded()
-        let textView = try #require(window.contentView.flatMap(findTextView))
+        let textView = try #require(window.contentView?.textView)
         let undoManager = try #require(window.undoManager)
 
         #expect(window.makeFirstResponder(textView))
@@ -41,8 +41,11 @@ struct TextBoxTests {
         page.hasBox = false
         try await eventually { !undoManager.canUndo }
     }
+}
 
-    private func findTextView(in view: NSView) -> NSTextView? {
-        view as? NSTextView ?? view.subviews.lazy.compactMap(findTextView).first
+extension NSView {
+    /// The first text box in this view.
+    var textView: NSTextView? {
+        self as? NSTextView ?? subviews.lazy.compactMap(\.textView).first
     }
 }

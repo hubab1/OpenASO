@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import SwiftData
+import SwiftUI
 import Testing
 @testable import OpenASO
 
@@ -180,6 +181,43 @@ struct KeywordResearchProjectDetailModelTests {
         }
         #expect(model.rows.count == 20)
         #expect(Set(model.rows.map(\.id)).count == 20)
+    }
+
+    /// From the first key with ⌘ on, SwiftUI keeps the action of a button as long as its title stays the same.
+    @Test
+    func commandReturnAddsTheTextOnScreen() async throws {
+        let model = try await makeModel()
+        let services = AppServices.mocked(
+            httpClient: MockHTTPClient { _ in throw OpenASOError.networkUnavailable }, modelContainer: container
+        )
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 720, height: 640), styleMask: .titled, backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(
+            rootView: KeywordResearchAddKeywordsSheet(model: model).environment(services)
+        )
+        window.layoutIfNeeded()
+        let textView = try #require(window.contentView?.textView)
+        func press(_ key: String) -> Bool {
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0
+            ).map(window.performKeyEquivalent) ?? false
+        }
+
+        textView.insertText("one, tw", replacementRange: textView.selectedRange())
+        try await Task.sleep(for: .milliseconds(200))
+        _ = press("c")
+        textView.insertText("o", replacementRange: textView.selectedRange())
+        try await eventually { press("\r") }
+
+        try await eventually { model.rows.count == 2 }
+        #expect(terms(model) == ["one", "two"])
+        try await eventually { requests.checks.count == 2 }
+        requests.answerCheck("one")
+        requests.answerCheck("two")
+        try await eventually { !model.refresher.isRunning }
     }
 
     @Test
