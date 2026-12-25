@@ -54,8 +54,10 @@ struct OpenASOApp: App {
             () -> Result<ModelContainer, PersistentStoreError> in
             defer { continuation.finish() }
             do {
-                return .success(try ModelContainerFactory.makeModelContainer(isStoredInMemoryOnly: false,
-                    progress: { continuation.yield($0) }))
+                return .success(try ModelContainerFactory.makeModelContainer(
+                    isStoredInMemoryOnly: OpenASOExecutionMode.isRunningTests,
+                    progress: { continuation.yield($0) }
+                ))
             } catch let error as PersistentStoreError {
                 return .failure(error)
             } catch {
@@ -149,11 +151,10 @@ struct OpenASOApp: App {
                     .modelContainer(modelContainer)
                     .frame(idealWidth: 1440, idealHeight: 900)
                     .task {
-                        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
-                            await services.backgroundRefreshAgentController.reconcile(
-                                isEnabled: services.settingsStore.isAutomaticRefreshEnabled
-                            )
-                        }
+                        guard !OpenASOExecutionMode.isRunningTests else { return }
+                        await services.backgroundRefreshAgentController.reconcile(
+                            isEnabled: services.settingsStore.isAutomaticRefreshEnabled
+                        )
                         services.analyticsService.captureLaunch()
                         launchAlert = await Self.seedStorefrontCatalogIfNeeded(using: services)
                         if let modelStore = services.backgroundModelStore {

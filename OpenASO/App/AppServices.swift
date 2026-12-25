@@ -672,7 +672,7 @@ final class AppServices {
     }
 
     static func appLaunch(modelContainer: ModelContainer? = nil) -> AppServices {
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        if OpenASOExecutionMode.isRunningTests {
             return mocked(httpClient: PreviewHTTPClient(), modelContainer: modelContainer)
         }
 

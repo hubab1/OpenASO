@@ -29,6 +29,20 @@ struct AppServicesDependencyTests {
         #expect(container.migrationPlan != nil)
     }
 
+    /// The tests run inside the app, on the Mac of a developer who has a database for it.
+    @Test
+    func theAppLeavesItsDatabaseAloneWhileTestsRun() throws {
+        let folder = try AppNamespace.current.applicationSupportDirectoryURL().path
+        let openFiles = (0..<min(getdtablesize(), 10_240)).compactMap { descriptor -> String? in
+            var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(descriptor, F_GETPATH, &path) != -1 else { return nil }
+            return String(decoding: path.prefix { $0 != 0 }, as: UTF8.self)
+        }
+
+        #expect(!openFiles.isEmpty)
+        #expect(openFiles.filter { $0.hasPrefix(folder) && $0.contains("default.store") } == [])
+    }
+
     @Test
     func failedPersistentStoreOpenPreservesStoreAndSidecars() throws {
         for simulatedFailure in SimulatedPersistentStoreFailure.allCases {
