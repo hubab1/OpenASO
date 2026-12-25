@@ -283,7 +283,6 @@
 		BEEF00000000000000000016 /* TrackedKeywordRankedResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEEF00000000000000000015 /* TrackedKeywordRankedResult.swift */; };
 		BEEF00000000000000000018 /* AppStorefrontMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEEF00000000000000000017 /* AppStorefrontMetadata.swift */; };
 		BEEF0000000000000000001A /* AppStoreScreenshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEEF00000000000000000019 /* AppStoreScreenshot.swift */; };
-		C0DEC0DE0000000000000002 /* CustomSegmentedPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000001 /* CustomSegmentedPicker.swift */; };
 		C0DEC0DE0000000000000004 /* PinIconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000003 /* PinIconButton.swift */; };
 		C0DEC0DE0000000000000006 /* IconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000005 /* IconButton.swift */; };
 		C0DEC0DE0000000000000008 /* Tooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000007 /* Tooltip.swift */; };
@@ -1048,7 +1047,6 @@
 		BEEF00000000000000000015 /* TrackedKeywordRankedResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackedKeywordRankedResult.swift; sourceTree = "<group>"; };
 		BEEF00000000000000000017 /* AppStorefrontMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStorefrontMetadata.swift; sourceTree = "<group>"; };
 		BEEF00000000000000000019 /* AppStoreScreenshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreScreenshot.swift; sourceTree = "<group>"; };
-		C0DEC0DE0000000000000001 /* CustomSegmentedPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomSegmentedPicker.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000003 /* PinIconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinIconButton.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000005 /* IconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconButton.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000007 /* Tooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tooltip.swift; sourceTree = "<group>"; };
@@ -2102,7 +2100,6 @@
 				D944840B07B9455A91BA6A59 /* DatabaseFollower.swift */,
 				D2A2F7E26A0AE69B81C05E47 /* FlowLayout.swift */,
 				12814F497C014482B6096F2B /* HistoryChartAxes.swift */,
-				C0DEC0DE0000000000000001 /* CustomSegmentedPicker.swift */,
 				51923C26EB7F1C6C8C7C9A3C /* DelayedProgressView.swift */,
 				02CAE0E835241013015AD466 /* DevicePicker.swift */,
 				0DC9EC0C5F4313A9A4DEF5E0 /* FormField.swift */,
@@ -3070,7 +3067,6 @@
 				51D3EE4AF0404448B0DA04FA /* KeywordWorkspacePage.swift in Sources */,
 				BFFB10BD50BB4B35AA1173C9 /* KeywordCSVExport.swift in Sources */,
 				B70000000000000000000002 /* KeywordWorkspaceProjection.swift in Sources */,
-				C0DEC0DE0000000000000002 /* CustomSegmentedPicker.swift in Sources */,
 				C0DEC0DE0000000000000008 /* Tooltip.swift in Sources */,
 				FEAE526BDAAC6C7B67A731ED /* OpenASOApp.swift in Sources */,
 				DA7A00000000000000000002 /* PersistentStoreRecoveryView.swift in Sources */,
