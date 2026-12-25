@@ -24,7 +24,7 @@ struct AppDetailRatingLatestValue: Sendable {
         self.appStoreID = latest.appStoreID
         self.storefront = latest.storefront
         self.ratingCount = latest.ratingCount
-        self.averageRating = latest.averageRating
+        self.averageRating = latest.exactAverageRating
         self.oneStarRatingCount = latest.oneStarRatingCount
         self.twoStarRatingCount = latest.twoStarRatingCount
         self.threeStarRatingCount = latest.threeStarRatingCount

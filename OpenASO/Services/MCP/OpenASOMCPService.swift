@@ -4316,7 +4316,7 @@ extension OpenASOMCPService {
     OpenASOMCPRatingSummary(
       storefront: rating.storefront,
       ratingCount: rating.ratingCount,
-      averageRating: rating.averageRating,
+      averageRating: rating.exactAverageRating,
       oneStarRatingCount: rating.oneStarRatingCount,
       twoStarRatingCount: rating.twoStarRatingCount,
       threeStarRatingCount: rating.threeStarRatingCount,

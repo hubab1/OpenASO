@@ -179,6 +179,6 @@ struct RatingLatestDisplayValue: Sendable {
     init(_ latest: LatestAppRating) {
         self.appStoreID = latest.appStoreID
         self.ratingCount = latest.ratingCount
-        self.averageRating = latest.averageRating
+        self.averageRating = latest.exactAverageRating
     }
 }

@@ -118,7 +118,7 @@ extension AppRatings {
         }
         for latest in latest {
             checks[latest.storefront, default: []].append(Check(
-                date: latest.observedAt, rating: Rating(count: latest.ratingCount, average: latest.averageRating)
+                date: latest.observedAt, rating: Rating(count: latest.ratingCount, average: latest.exactAverageRating)
             ))
         }
         self.init(checks)
