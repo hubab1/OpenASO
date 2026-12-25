@@ -29,6 +29,26 @@ struct AppRatingsLayoutTests {
         )
     }
 
+    @Test
+    func switchingPagesReleasesTheChartPickerBeforeDisablingIt() throws {
+        final class Picker: NSSegmentedControl {
+            override var acceptsFirstResponder: Bool { true }
+        }
+
+        let options = AppDetailOptions()
+        options.workspaceView = .ratings
+        let content = NSView()
+        window.contentView = content
+        options.pageAnchor = content
+        let picker = Picker()
+        content.addSubview(picker)
+        try #require(window.makeFirstResponder(picker))
+        options.workspaceView = .ratings
+        #expect(window.firstResponder === picker)
+        options.workspaceView = .keywords
+        #expect(window.firstResponder !== picker)
+    }
+
     /// The split view of macOS 26 took the part below the sidebar for its own and left a gap at the right edge.
     @Test
     func theReviewsReachTheRightEdge() async throws {

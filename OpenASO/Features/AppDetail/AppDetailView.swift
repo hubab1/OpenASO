@@ -143,6 +143,7 @@ private struct AppDetailPages: View {
                 ))
             }
         }
+        .background(PageWindowReader(options: options))
         .onChange(of: showsRatings) {
             hasShownRatings = true
         }
@@ -150,6 +151,17 @@ private struct AppDetailPages: View {
             // Its page then opens with numbers.
             if ratings.ratings == nil { await ratings.reload() }
         }
+    }
+}
+
+/// Track this window only, even when a different window is in front.
+private struct PageWindowReader: NSViewRepresentable {
+    let options: AppDetailOptions
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        options.pageAnchor = view
     }
 }
 

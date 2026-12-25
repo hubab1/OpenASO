@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 /// What the person chose on the pages of an app in one window. Each view reads only what it
@@ -6,7 +6,18 @@ import Observation
 @Observable
 @MainActor
 final class AppDetailOptions {
-    var workspaceView = AppDetailWorkspaceView.keywords
+    @ObservationIgnored weak var pageAnchor: NSView?
+
+    var workspaceView = AppDetailWorkspaceView.keywords {
+        willSet {
+            // On macOS 15, disabling a focused segmented picker can make AppKit
+            // search for the next key view forever during SwiftUI's update.
+            guard newValue != workspaceView, let window = pageAnchor?.window,
+                  let picker = window.firstResponder as? NSSegmentedControl,
+                  let content = window.contentView, picker.isDescendant(of: content) else { return }
+            window.makeFirstResponder(nil)
+        }
+    }
     var ratingsSection = RatingsSection.overview
     /// The chosen country, the same on all pages.
     var storefront = StorefrontFilter.all
