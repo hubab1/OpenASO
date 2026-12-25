@@ -11,8 +11,9 @@ struct AppDetailView: View {
     @State private var transfer = AppDetailTransfer()
     @State private var hasRoomForChart = false
 
-    /// The page is a little wider in the smallest window, next to the sidebar.
-    private static let minWidth: CGFloat = 640
+    /// Narrower, the filter tags would take so many lines that the window grows, and
+    /// macOS 26 would hide the button for new keywords.
+    static let minWidth: CGFloat = 648
     /// Below this height of the window, the chart would leave only a few keywords visible.
     private nonisolated static let minHeightForChart: CGFloat = 850
 
@@ -32,7 +33,6 @@ struct AppDetailView: View {
                 hasRoomForChart: hasRoomForChart
             )
         }
-        // Narrower, the filter tags would take so many lines that the window grows.
         .frame(minWidth: Self.minWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onGeometryChange(for: Bool.self) { page in
             page.size.height + page.safeAreaInsets.top >= Self.minHeightForChart
