@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.7 - 2026-12-25
+
+OpenASO 0.4.7 brings ranking changes across your apps into one view and makes it easier to work with keywords, ratings and reviews.
+
+- Open All Apps to see which keywords moved across your portfolio, then jump to the relevant app.
+- Organize apps in sidebar folders, pin favorites and switch between Keywords and Ratings with keyboard shortcuts.
+- Compare apps in search results, look through their screenshots and prices, and copy research keywords to an app.
+- Review ratings and replies side by side in wider windows. Narrow windows keep the main actions within reach.
+- Get clearer VoiceOver labels for lists, menus and table columns. Edited notes now prompt before they are discarded.
+- Fix freezes during keyboard navigation on macOS 15 and a crash when using Undo after closing a text field.
+- See what anonymous analytics sends in General Settings and turn it off there.
+
+The first launch upgrades your local database. Large histories may take a few minutes to process. Let the upgrade finish before quitting OpenASO.
+
 ## 0.4.6 - 2026-10-26
 
 OpenASO 0.4.6 improves keyword discovery, metadata targeting, and responsiveness for large research workspaces.
