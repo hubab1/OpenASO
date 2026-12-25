@@ -67,6 +67,7 @@ struct RatingsCountryTable: View {
         .selectingOneRow()
         .shrinkingColumns(spacing: 9)
         .copying { $0.map(\.copiedText).joined(separator: "\n") }
+        .named("Countries")
         .rowLabel(\.name)
         .scrolls(to: scrollTarget)
     }

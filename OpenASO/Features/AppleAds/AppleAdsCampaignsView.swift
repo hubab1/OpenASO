@@ -99,6 +99,7 @@ private struct AppleAdsCampaignsTable: View {
                 .monospacedDigit()
         }
         .copying(AppleAdsCampaignList.text)
+        .named("Campaigns")
         .rowLabel { "\($0.name), \($0.statusTitle)" }
     }
 

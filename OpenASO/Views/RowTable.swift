@@ -54,6 +54,14 @@ extension EnvironmentValues {
     @Entry var isCovered = false
 }
 
+extension View {
+    /// For what another view covers. `accessibilityHidden(false)` would bring back the symbols in it that hide
+    /// themselves, and VoiceOver would read them out.
+    func hiddenFromVoiceOver(_ isHidden: Bool) -> some View {
+        accessibilityHidden(true, isEnabled: isHidden)
+    }
+}
+
 indirect enum RowTableMenuItem {
     /// - Parameter isOn: Draws a tick in front of the title.
     case action(String, isOn: Bool = false, isEnabled: Bool = true, perform: () -> Void)
@@ -91,6 +99,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     fileprivate var space: (([Row]) -> Void)?
     fileprivate var copiedText: (([Row]) -> String)?
     fileprivate var headerMenu: (() -> [RowTableMenuItem])?
+    fileprivate var name: String?
     fileprivate var rowLabel: ((Row) -> String)?
     fileprivate var scrollTarget: Row.ID?
     fileprivate var takesFocus = false
@@ -160,6 +169,13 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
     func headerMenu(_ items: @escaping () -> [RowTableMenuItem]) -> Self {
         var table = self
         table.headerMenu = items
+        return table
+    }
+
+    /// What VoiceOver calls the table.
+    func named(_ name: String) -> Self {
+        var table = self
+        table.name = name
         return table
     }
 
@@ -277,6 +293,7 @@ struct RowTable<Row: Identifiable & Equatable, CellState: Equatable, Action, Cel
             tableView.allowsColumnReordering = false
             tableView.allowsMultipleSelection = !content.selectsOneRow
             tableView.selectionHighlightStyle = content.selection == nil ? .none : .regular
+            tableView.setAccessibilityLabel(content.name)
             if content.menu != nil { tableView.menu = makeMenu() }
             if content.headerMenu != nil { tableView.headerView?.menu = makeMenu() }
             tableView.target = self

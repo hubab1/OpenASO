@@ -98,6 +98,7 @@ private struct AppleAdsAccountPicker: View {
             }
         }
         .pickerStyle(.menu)
+        .accessibilityLabel("Ad Account")
         .help(help)
     }
 

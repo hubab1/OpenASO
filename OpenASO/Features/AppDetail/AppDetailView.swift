@@ -166,7 +166,7 @@ private struct PausablePage<Content: View>: View {
             .allowsHitTesting(isActive)
             // Otherwise the Tab key goes to its fields, which nobody sees.
             .disabled(!isActive)
-            .accessibilityHidden(!isActive)
+            .hiddenFromVoiceOver(!isActive)
             .zIndex(isActive ? 1 : 0)
     }
 }

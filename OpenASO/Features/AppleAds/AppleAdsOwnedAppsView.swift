@@ -142,6 +142,7 @@ private struct AppleAdsOwnedAppsTable: View {
         .copying { apps in
             apps.map { "\($0.appName)\t\($0.developerName)\t\($0.adamId)" }.joined(separator: "\n")
         }
+        .named("Apps")
         .rowLabel { "\($0.appName), \(trackedIDs.contains($0.adamId) ? "in OpenASO" : "not in OpenASO")" }
     }
 

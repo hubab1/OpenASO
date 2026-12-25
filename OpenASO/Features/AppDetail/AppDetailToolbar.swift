@@ -85,6 +85,7 @@ private struct AppDetailRefreshButton: View {
             }
         }
         .disabled(refresh.isStopping)
+        .accessibilityLabel(refresh.isRefreshing ? "Stop" : "Refresh")
         .help(refresh.isRefreshing ? "Stop Refreshing" : "Refresh \(app.name)")
     }
 
@@ -124,7 +125,12 @@ private struct AppDetailTransferMenu: View {
                 Button("Export Reviews…") { export(.reviews) }
             }
         } label: {
-            Label("Import and Export", systemImage: "square.and.arrow.up")
+            Label {
+                Text("Import and Export")
+            } icon: {
+                // Before macOS 26 VoiceOver reads the name of the symbol, "Share".
+                Image(systemName: "square.and.arrow.up").accessibilityLabel("Import and Export")
+            }
         }
         .help(options.workspaceView == .keywords ? "Import or Export CSV Files" : "Export CSV Files")
     }

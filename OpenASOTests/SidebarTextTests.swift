@@ -36,10 +36,10 @@ struct SidebarTextTests {
 
     @Test
     func voiceOverHearsWhereTheOpenAppIs() {
-        #expect(SidebarFolderRow.accessibilityLabel(name: "Competitors", isOpen: false, showsOpenApp: true)
-            == "Competitors, folder, closed, contains the open app")
-        #expect(SidebarFolderRow.accessibilityLabel(name: "Competitors", isOpen: true, showsOpenApp: false)
-            == "Competitors, folder, open")
+        #expect(SidebarFolderRow.accessibilityLabel(name: "Competitors", containsOpenApp: true)
+            == "Competitors, folder, contains the open app")
+        #expect(SidebarFolderRow.accessibilityLabel(name: "Competitors", containsOpenApp: false)
+            == "Competitors, folder")
     }
 
     @Test

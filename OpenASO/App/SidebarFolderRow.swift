@@ -22,12 +22,12 @@ struct SidebarFolderRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.accessibilityLabel(
-            name: folder.name, isOpen: folder.isExpanded, showsOpenApp: showsOpenApp
+            name: folder.name, containsOpenApp: showsOpenApp && !folder.isExpanded
         ))
     }
 
-    static func accessibilityLabel(name: String, isOpen: Bool, showsOpenApp: Bool) -> String {
-        let parts = [name, "folder", isOpen ? "open" : "closed", showsOpenApp && !isOpen ? "contains the open app" : nil]
-        return parts.compactMap(\.self).joined(separator: ", ")
+    /// The list itself says whether the folder is open.
+    static func accessibilityLabel(name: String, containsOpenApp: Bool) -> String {
+        containsOpenApp ? "\(name), folder, contains the open app" : "\(name), folder"
     }
 }

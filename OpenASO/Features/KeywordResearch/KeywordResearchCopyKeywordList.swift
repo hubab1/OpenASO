@@ -57,6 +57,7 @@ struct KeywordResearchCopyKeywordList: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .accessibilityLabel("Keywords")
             .focused($isFocused)
             .onKeyPress(.space, action: tickSelectedRows)
             .onAppear { isFocused = true }

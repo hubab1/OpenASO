@@ -121,6 +121,7 @@ private struct ReviewList: View {
                         }
                         ReviewListFooter(list: list)
                     }
+                    .accessibilityLabel("Reviews")
                     .padding(EdgeInsets(top: 2, leading: 20, bottom: 20, trailing: 20))
                 }
                 // Other reviews begin at the top.

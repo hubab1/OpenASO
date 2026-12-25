@@ -71,6 +71,7 @@ struct AddAppResultsView: View {
                         )
                     }
                 }
+                .accessibilityLabel("Results")
                 .disabled(isOutdated)
                 .opacity(isOutdated ? 0.4 : 1)
                 // A scroll bar that is always visible covers the margin instead of moving the buttons.

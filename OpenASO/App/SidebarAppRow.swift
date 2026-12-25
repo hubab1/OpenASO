@@ -45,7 +45,11 @@ struct SidebarAppRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(app.isPinned ? "pinned" : "")
+        // As a value, VoiceOver would read it instead of the name.
+        .accessibilityLabel { name in
+            name
+            if app.isPinned { Text("pinned") }
+        }
         .accessibilityAction(named: app.isPinned ? "Unpin App" : "Pin App", togglePinned)
         .overlay(alignment: .trailing) {
             PinIconButton(

@@ -67,6 +67,7 @@ struct KeywordResearchKeywordTable: View {
         .onDelete { perform(.removeKeywords(Set($0.map(\.id)))) }
         .onSpace { perform(.toggleTicks(Set($0.map(\.id)))) }
         .copying { $0.map(\.keyword.term).joined(separator: "\n") }
+        .named("Keywords")
         .rowLabel { $0.accessibilityLabel(isTicked: model.tickedIDs.contains($0.id)) }
         .onGeometryChange(for: Bool.self) { $0.size.width < 840 } action: { isNarrow = $0 }
     }

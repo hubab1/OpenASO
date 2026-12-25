@@ -35,21 +35,28 @@ private struct CheckMenu: View {
 
     var body: some View {
         TimelineView(.everyMinute) { timeline in
-            let title = checks.olderCheck == nil
-                ? "Checked \(DisplayText.age(of: shown.searchedAt, now: timeline.date))"
-                : "Checked \(DisplayText.day(shown.searchedAt))"
+            let title = title(now: timeline.date)
             if let all = checks.checks, all.count > 1 {
-                Menu(title) {
+                Menu {
                     items(KeywordRankingCheckList(all))
+                } label: {
+                    title
                 }
                 .menuStyle(.button)
                 .buttonStyle(.borderless)
                 .help("\(DisplayText.moment(shown.searchedAt)). Click to open an older check.")
             } else {
-                Text(title).help(DisplayText.moment(shown.searchedAt))
+                title.help(DisplayText.moment(shown.searchedAt))
             }
         }
         .monospacedDigit()
+    }
+
+    private func title(now: Date) -> Text {
+        let date = shown.searchedAt
+        guard checks.olderCheck == nil else { return Text("Checked \(DisplayText.day(date))") }
+        return Text("Checked \(DisplayText.age(of: date, now: now))")
+            .accessibilityLabel(Text("Checked \(DisplayText.spokenAge(of: date, now: now))"))
     }
 
     @ViewBuilder

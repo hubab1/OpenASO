@@ -71,7 +71,7 @@ struct AppKeywordsView: View {
                     chartPlaces[chartSelectionKey] = chartSelection.places.map(\.value)
                 }
                 .environment(\.isCovered, isCovered || content != .table)
-                .accessibilityHidden(content != .table)
+                .hiddenFromVoiceOver(content != .table)
 
                 if content != .table {
                     // It covers the table, which stays for the next app.

@@ -151,7 +151,7 @@ private extension View {
     func shown(_ isShown: Bool) -> some View {
         opacity(isShown ? 1 : 0)
             .disabled(!isShown)
-            .accessibilityHidden(!isShown)
+            .hiddenFromVoiceOver(!isShown)
     }
 }
 

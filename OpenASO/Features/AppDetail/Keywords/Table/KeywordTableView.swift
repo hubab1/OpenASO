@@ -117,6 +117,7 @@ struct KeywordTableView: View {
         .headerMenu {
             $hiddenColumns.menuItems(for: KeywordTableColumn.allCases.filter(\.canBeHidden).map(\.rawValue))
         }
+        .named("Keywords")
         .rowLabel { "\($0.row.track.term), \($0.countrySortValue)" }
         .scrolls(to: scrollTarget)
         .shrinkingColumns(spacing: KeywordTableColumn.spacing)

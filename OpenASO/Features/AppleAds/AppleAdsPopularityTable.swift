@@ -40,6 +40,7 @@ struct AppleAdsPopularityTable: View {
             AppleAdsGenreRankCell(ranks: row.ranks)
         }
         .copying(AppleAdsPopularityReport.text)
+        .named("Search Terms")
         .rowLabel(\.accessibilityText)
     }
 

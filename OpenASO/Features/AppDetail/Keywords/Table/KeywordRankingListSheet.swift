@@ -113,7 +113,7 @@ private struct KeywordRankingSheetContent: View {
                     .environment(\.isCovered, showsPrices)
                     .opacity(showsPrices ? 0 : 1)
                     .disabled(showsPrices)
-                    .accessibilityHidden(showsPrices)
+                    .hiddenFromVoiceOver(showsPrices)
                 if !model.comparedApps.isEmpty {
                     AppPricesView(
                         apps: model.comparedApps, storefrontCode: model.keyword.storefrontCode,

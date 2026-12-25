@@ -111,6 +111,7 @@ private struct KeywordSuggestionList: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .accessibilityLabel("Suggestions")
         } else {
             Text("Choose a country to see suggestions.")
                 .captionText()

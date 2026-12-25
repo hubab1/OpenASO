@@ -56,10 +56,9 @@ struct KeywordResearchProjectBar: View {
                 .baselineOffset(1)
                 .foregroundStyle(.secondary)
             Text("\(shortProjectName)  \(arrow)")
+                .accessibilityLabel(Text("Project, \(model.project.name)"))
         }
         .menuIndicator(.hidden)
-        .accessibilityLabel("Project")
-        .accessibilityValue(model.project.name)
         .help(model.project.notes.isEmpty ? model.project.name : "\(model.project.name)\n\(model.project.notes)")
     }
 
